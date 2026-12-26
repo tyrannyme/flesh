@@ -1,0 +1,31 @@
+namespace flesh
+
+test "the floor's shade fades evenly under a floating ball, and is sharp where something stands" {
+    let ball = ico(1.0, 12)
+    for v in 0..ball.verts() { ball.co[v * 3 + 1] = ball.co[v * 3 + 1] + 1.6 }
+    let tri = ball.triangles()
+    let sky = Sky.around(ball, tri, Vec.filled<bool>(tri.len() / 3, false))
+    let middle = v3(0.0, 0.0, 0.0)
+    let wide = 160u64
+    let lit = sky.floor(ball, tri, Vec.filled<bool>(tri.len() / 3, true), middle, 0.0, 5.0, wide)
+    // Outward from the middle it only gets lighter, in any direction.
+    for way in [1u64, wide, wide + 1] {
+        let last = lit[wide / 2 * wide + wide / 2]
+        assert last < 0.7
+        let at = wide / 2 * wide + wide / 2
+        for _k in 0..70u64 {
+            at += way
+            assert lit[at] > last - 0.002
+            assert lit[at] < last + 0.05
+            last = lit[at]
+        }
+        assert last > 0.9
+    }
+    // Under a post that stands on the floor there is no light, and two squares away there is.
+    let post = box(1.0, 1.0, 1.0)
+    for v in 0..8u64 { post.co[v * 3 + 1] = if post.co[v * 3 + 1] > 0.0 { 1.0 } else { 0.0 } }
+    let under = sky.floor(post, post.triangles(), Vec.filled<bool>(12, true), middle, 0.0, 5.0, wide)
+    let row = wide / 2 * wide
+    assert under[row + wide / 2 + 6] < 0.1
+    assert under[row + wide / 2 + 10] > 0.3
+}

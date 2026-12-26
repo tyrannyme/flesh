@@ -296,29 +296,30 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
         let from = Shade.new(v3(flat * cos, y, flat * sin), mid, reach * 1.03, MAP, 0)
         s.push(from, 4.0 / many.to_f64())
         seen_from(m, from, mut at)
-        cover_all(m, tri, casts, at, mut s.depth, k * MAP * MAP)
+        cover_all(m, tri, casts, at, MAP, mut s.depth, k * MAP * MAP)
     }
     s
 }
 
 /// Where a vertex lands on a map, and the first column and row whose middle it doesn't pass.
 @derive(Copy)
-struct Landed { p: V3, x: i32, y: i32 }
+pub struct Landed { p: V3, x: i32, y: i32 }
+
+@inline(always) pub fn landed(p: V3) -> Landed { Landed { p: p, x: std.f64.ceil(p.x - 0.5).to_i32(), y: std.f64.ceil(p.y - 0.5).to_i32() } }
 
 @overflow(wrap) @inline(never) priv fn seen_from(m: Mesh, from: Shade, mut at: [Landed]) {
     for v in 0..at.len() {
-        let p = from.of(m.at(v))
-        at[v] = Landed { p: p, x: std.f64.ceil(p.x - 0.5).to_i32(), y: std.f64.ceil(p.y - 0.5).to_i32() }
+        at[v] = landed(from.of(m.at(v)))
     }
 }
 
-@overflow(wrap) @inline(never) priv fn cover_all(m: Mesh, tri: [u64], casts: [bool], at: [Landed], mut depth: [f32], start: u64) {
+@overflow(wrap) @inline(never) pub fn cover_all(m: Mesh, tri: [u64], casts: [bool], at: [Landed], size: u64, mut depth: [f32], start: u64) {
     for t in 0..casts.len() {
         if !casts[t] { continue }
         let (a, b, c) = (at[m.corners[tri[t * 3]]], at[m.corners[tri[t * 3 + 1]]], at[m.corners[tri[t * 3 + 2]]])
         // Most triangles are so small on the map that they lie between the middles of its squares.
         if a.x == b.x && a.x == c.x || a.y == b.y && a.y == c.y { continue }
-        cover(mut depth, start, MAP, a.p, b.p, c.p)
+        cover(mut depth, start, size, a.p, b.p, c.p)
     }
 }
 
@@ -742,33 +743,9 @@ priv fn tones() -> Vec<f64> {
     let light = Light { sky: move sky, sun: move sun, busy: move busy, reach: reach }
 
     // Light on the floor, once for all views.
-    let wide = 96u64
+    let wide = 160u64
     let span = reach * 3.2
-    let spots = Asks.new(v3(0.0, 0.0, 0.0), 0.0)
-    for j in 0..wide {
-        for i in 0..wide { spots.push(v3(mid.x + ((i.to_f64() + 0.5) / wide.to_f64() * 2.0 - 1.0) * span, floor, mid.z + ((j.to_f64() + 0.5) / wide.to_f64() * 2.0 - 1.0) * span), v3(0.0, 1.0, 0.0)) }
-    }
-    let pool = [x.to_f64() for x in light.sky.each(spots, reach * 0.012)]
-
-    // Far from the model, the sky's few directions would show as rays. Shade that faint is spread out instead.
-    let calm = pool.clone()
-    let row = Vec.filled<f64>(wide, 0.0)
-    for pass in 0..12u64 {
-        let step = if pass % 2 == 0 { 1u64 } else { wide }
-        let line = if pass % 2 == 0 { wide } else { 1u64 }
-        for j in 0..wide {
-            for i in 0..wide {
-                let a = calm[j * line + (if i > 0 { i - 1 } else { 0 }) * step]
-                let b = calm[j * line + std.num.min(i + 1, wide - 1) * step]
-                row[i] = (a + b) * 0.25 + calm[j * line + i * step] * 0.5
-            }
-            for i in 0..wide { calm[j * line + i * step] = row[i] }
-        }
-    }
-    for k in 0..pool.len() {
-        let near = std.f64.smoothstep(0.06, 0.3, 1.0 - pool[k])
-        pool[k] = pool[k] * near + calm[k] * (1.0 - near)
-    }
+    let pool = light.sky.floor(m, corners, [looks[t.look].clear <= 0.0 for t in tris], mid, floor, span, wide)
 
     let table = tones()
     let empty = toned(table, back)
