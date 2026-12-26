@@ -786,12 +786,15 @@ priv fn merged(tris: [[u64; 3]], dots: [Dot]) -> Vec<Vec<u64>> {
     seals.sort_by { (x: Seal, y: Seal) -> std.Ordering =>
         if x.flat != y.flat { if x.flat { std.Ordering.Less } else { std.Ordering.Greater } } else if x.long != y.long { first_by(y.long, x.long, 0, 0) } else if x.x != y.x { x.x.cmp(y.x) } else { x.a.cmp(y.a) }
     }
-    for s in seals {
+    let mark = Vec.filled<u64>(dots.len(), NONE)
+    for i in 0..seals.len() {
+        let s = seals[i]
         let x = root(mut up, s.x)
         let y = root(mut up, s.y)
         if x == y { continue }
         let common = 0u64
-        for v in loops[y] { if loops[x].contains(v) { common += 1 } }
+        for v in loops[x] { mark[v] = i }
+        for v in loops[y] { if mark[v] == i { common += 1 } }
         if common != 2 { continue }
         let one = std.mem.take(mut loops[x])
         let two = std.mem.take(mut loops[y])

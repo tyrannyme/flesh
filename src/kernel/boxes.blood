@@ -8,10 +8,12 @@ pub struct Boxes {
     /// The boxes, in the order of the leaves.
     order: Vec<u64>
     nodes: Vec<Node>
+    /// Boxes with the same number here are never paired. `NONE` pairs with all.
+    part: Vec<u64>
 }
 
 @derive(Copy)
-priv struct Node { low: V3, high: V3, from: u64, to: u64, right: u64 }
+priv struct Node { low: V3, high: V3, from: u64, to: u64, right: u64, part: u64 }
 
 const LEAF: u64 = 4
 
@@ -27,9 +29,9 @@ const LEAF: u64 = 4
 @inline(always) pub fn V3.least(a: V3, b: V3) -> V3 { v3(std.f64.min(a.x, b.x), std.f64.min(a.y, b.y), std.f64.min(a.z, b.z)) }
 @inline(always) pub fn V3.most(a: V3, b: V3) -> V3 { v3(std.f64.max(a.x, b.x), std.f64.max(a.y, b.y), std.f64.max(a.z, b.z)) }
 
-pub fn Boxes.new(move low: Vec<V3>, move high: Vec<V3>) -> Boxes {
+pub fn Boxes.new(move low: Vec<V3>, move high: Vec<V3>, part: [u64]) -> Boxes {
     let n = low.len()
-    let b = Boxes { low: move low, high: move high, order: Vec.with_capacity<u64>(n), nodes: Vec.with_capacity<Node>(n) }
+    let b = Boxes { low: move low, high: move high, order: Vec.with_capacity<u64>(n), nodes: Vec.with_capacity<Node>(n), part: part.to_vec() }
     if n == 0 { return b }
     let from = b.low[0]
     let to = b.high[0]
@@ -53,16 +55,19 @@ pub fn Boxes.new(move low: Vec<V3>, move high: Vec<V3>) -> Boxes {
 priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64) -> u64 {
     let at = b.nodes.len()
     let z = v3(0.0, 0.0, 0.0)
-    b.nodes.push(Node { low: z, high: z, from: from, to: to, right: 0 })
+    b.nodes.push(Node { low: z, high: z, from: from, to: to, right: 0, part: NONE })
     if to - from <= LEAF {
         let low = b.low[b.order[from]]
         let high = b.high[b.order[from]]
+        let part = b.part[b.order[from]]
         for k in from..to {
+            if b.part[b.order[k]] != part { part = NONE }
             low = low.least(b.low[b.order[k]])
             high = high.most(b.high[b.order[k]])
         }
         b.nodes[at].low = low
         b.nodes[at].high = high
+        b.nodes[at].part = part
         return at
     }
     let middle = (from + to) / 2
@@ -71,6 +76,7 @@ priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64) -> u64 {
     b.nodes[at].low = b.nodes[l].low.least(b.nodes[r].low)
     b.nodes[at].high = b.nodes[l].high.most(b.nodes[r].high)
     b.nodes[at].right = r
+    b.nodes[at].part = if b.nodes[l].part == b.nodes[r].part { b.nodes[l].part } else { NONE }
     at
 }
 
@@ -91,12 +97,13 @@ pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
         left.truncate(left.len() - 1)
         let x = b.nodes[p.a]
         if p.a == p.b {
+            if x.part != NONE { continue }
             if x.right == 0 {
                 for i in x.from..x.to {
                     let s = b.order[i]
                     for k in (i + 1)..x.to {
                         let t = b.order[k]
-                        if meets(b.low[s], b.high[s], b.low[t], b.high[t]) { out.push(Pair { a: s, b: t }) }
+                        if meets(b.low[s], b.high[s], b.low[t], b.high[t]) && (b.part[s] == NONE || b.part[s] != b.part[t]) { out.push(Pair { a: s, b: t }) }
                     }
                 }
             } else {
@@ -107,7 +114,7 @@ pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
             continue
         }
         let y = b.nodes[p.b]
-        if !meets(x.low, x.high, y.low, y.high) { continue }
+        if !meets(x.low, x.high, y.low, y.high) || (x.part != NONE && x.part == y.part) { continue }
         if x.right == 0 && y.right == 0 {
             for i in x.from..x.to {
                 let s = b.order[i]
@@ -116,7 +123,7 @@ pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
                 if !meets(sl, sh, y.low, y.high) { continue }
                 for k in y.from..y.to {
                     let t = b.order[k]
-                    if meets(sl, sh, b.low[t], b.high[t]) { out.push(Pair { a: s, b: t }) }
+                    if meets(sl, sh, b.low[t], b.high[t]) && (b.part[s] == NONE || b.part[s] != b.part[t]) { out.push(Pair { a: s, b: t }) }
                 }
             }
         } else if y.right == 0 || (x.right != 0 && x.to - x.from >= y.to - y.from) {

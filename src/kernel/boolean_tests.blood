@@ -70,3 +70,16 @@ test "boxes side by side, on an edge and on a corner" {
     assert holds_up(corner, 2.0)
     assert corner.mesh.verts() == 16
 }
+
+test "faces back to back hold nothing and disturb nothing" {
+    let flat = Mesh.empty()
+    let a = flat.vert(v3(-0.2, 0.0, -0.2))
+    let b = flat.vert(v3(0.3, 0.0, -0.2))
+    let c = flat.vert(v3(0.0, 0.0, 0.4))
+    flat.face([a, b, c])
+    flat.face([a, c, b])
+    let same = boolean([box(1.0, 1.0, 1.0), flat.clone()], UNION)
+    assert holds_up(same, 1.0)
+    assert same.mesh.faces() == 6
+    assert boolean([flat.clone(), box(1.0, 1.0, 1.0)], DIFFERENCE).mesh.faces() == 0
+}

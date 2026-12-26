@@ -55,3 +55,18 @@ test "one place reached two ways is one point" {
     let third = g.crossing(b, c, g.wall(a, g.whole(v3(1.0, 2.0, 0.0)), 2))
     assert third == g.meeting(floor, two, g.wall(a, g.whole(v3(7.0, 14.0, 0.0)), 2))
 }
+
+test "a height worked out and a height given are the same height" {
+    let g = Exact.new(16)
+    let low = g.whole(v3(-486984309551.0, 82463372.0, 234182151156.0))
+    let high = g.whole(v3(-486984309551.0, 82463372.0, 865329476620.0))
+    let a = g.whole(v3(-137438953472.0, 54975581.0, -311704563535.0))
+    let b = g.whole(v3(412316860416.0, 82463372.0, 640500437875.0))
+    let c = g.whole(v3(-962072674304.0, 82463372.0, 640500437875.0))
+    let q = g.through(a, b, c)
+    // Its distances along X and Y are exact, the one along Z is rounded.
+    let x = g.crossing(low, high, q)
+    assert g.order(x, b, 2) == 0
+    assert g.order(x, b, 1) == 0
+    assert g.order(x, b, 0) == -1
+}

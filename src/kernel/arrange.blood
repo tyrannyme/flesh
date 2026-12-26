@@ -47,6 +47,10 @@ pub struct Job {
     seams: Vec<Seam>
     crossed: Map<Key, u64>
     sheet: Vec<u64>
+    /// Shared planes square to an axis, by axis and distance.
+    level: Map<Key, u64>
+    /// For each face, the convex part it belongs to, or `NONE`.
+    round: Vec<u64>
     // Pieces: loops of points, left around the plane's normal, and the triangles that lie there.
     piece_loops: Vec<u64>
     loop_starts: Vec<u64>
@@ -108,8 +112,8 @@ pub fn Job.new(shapes: [Mesh]) -> Job {
     let j = Job {
         g: Exact.new(corners / 2 + 16), grid: [], place: [], spot: [], home: [], scale: scale, wrong: move wrong,
         starts: Vec.with_capacity<u64>(faces + 1), points: Vec.with_capacity<u64>(corners), corner: Vec.with_capacity<u64>(corners),
-        shape: Vec.with_capacity<u64>(faces), source: Vec.with_capacity<u64>(faces), shared: [], tris: [], cuts: [], tree: Boxes.new([], []), seams: [],
-        crossed: Map.new<Key, u64>(), sheet: [], piece_loops: [0], loop_starts: [0], loop_points: [], piece_flat: [], piece_covers: [0], covers: [], trouble: 0,
+        shape: Vec.with_capacity<u64>(faces), source: Vec.with_capacity<u64>(faces), shared: [], tris: [], cuts: [], tree: Boxes.new([], [], []), seams: [],
+        crossed: Map.new<Key, u64>(), sheet: [], level: Map.new<Key, u64>(), round: [], piece_loops: [0], loop_starts: [0], loop_points: [], piece_flat: [], piece_covers: [0], covers: [], trouble: 0,
     }
     j.starts.push(0)
     let size = 64u64
@@ -197,6 +201,7 @@ pub fn Job.close(mut j: Job, shapes: u64) {
         let high = Vec.new<u64>()
         let net = Vec.new<i64>()
         let by = Vec.new<u64>()
+        let count = Vec.new<u64>()
         for k in first..f {
             let from = j.starts[k]
             let to = j.starts[k + 1]
@@ -213,10 +218,12 @@ pub fn Job.close(mut j: Job, shapes: u64) {
                     high.push(h)
                     net.push(0i64)
                     by.push(k)
+                    count.push(0)
                     next.push(head[l])
                     head[l] = e
                 }
                 net[e] = net[e] + (if a == l { 1 } else { -1 })
+                count[e] = count[e] + 1
             }
         }
         for l in low { head[l] = NONE }
@@ -234,7 +241,78 @@ pub fn Job.close(mut j: Job, shapes: u64) {
                 }
             }
             if v < 0.0 { j.wrong[s] = INSIDE_OUT }
+            let simple = true
+            for n in count { if n != 2 { simple = false } }
+            if simple && v > 0.0 { j.find_round(first, f, low, high) }
         }
+    }
+}
+
+/// Finds parts of a shape that are convex by more than any later step can undo. Faces of one never cross each other, so
+/// they need no comparing. It is enough that all neighbours of each point are behind all planes there: a closed surface
+/// that is convex everywhere it is looked at closely is convex (Van Heijenoort, 1952).
+priv fn Job.find_round(mut j: Job, first: u64, last: u64, low: [u64], high: [u64]) {
+    while j.round.len() < last { j.round.push(NONE) }
+    if first == last { return }
+    let count = j.grid.len()
+    let up = Vec.with_capacity<u64>(last - first)
+    let bad = Vec.filled<bool>(last - first, false)
+    let normal = Vec.with_capacity<V3>(last - first)
+    let head = Vec.filled<u64>(count, NONE)
+    let next = Vec.new<u64>()
+    let at = Vec.new<u64>()
+    for f in first..last {
+        up.push(f - first)
+        let from = j.starts[f]
+        let to = j.starts[f + 1]
+        let o = j.grid[j.points[from]]
+        let n = v3(0.0, 0.0, 0.0)
+        for c in (from + 1)..(to - 1) { n = n.add(j.grid[j.points[c]].sub(o).cross(j.grid[j.points[c + 1]].sub(o))) }
+        n = n.unit()
+        normal.push(n)
+        if to - from > 64 { bad[f - first] = true }
+        for c in from..to {
+            let v = j.points[c]
+            let p = j.grid[v]
+            let q = j.grid[j.points[if c + 1 == to { from } else { c + 1 }]]
+            let r = j.grid[j.points[if c == from { to - 1 } else { c - 1 }]]
+            let e = near_enough(p)
+            // Flat, and every corner turns left.
+            if p.sub(o).dot(n).abs() > 2.0 * e || q.sub(p).cross(n).unit().dot(r.sub(p)) > -64.0 * e { bad[f - first] = true }
+            if head[v] != NONE { unite(mut up, f - first, at[head[v]] - first) }
+            next.push(head[v])
+            at.push(f)
+            head[v] = at.len() - 1
+        }
+    }
+    for e in 0..low.len() {
+        for turn in 0..2u64 {
+            let v = if turn == 0 { low[e] } else { high[e] }
+            let o = if turn == 0 { high[e] } else { low[e] }
+            let p = j.grid[v]
+            let d = j.grid[o].sub(p)
+            let least = 64.0 * std.f64.max(near_enough(p), near_enough(j.grid[o]))
+            let k = head[v]
+            let on = 0u64
+            let all = 0u64
+            while k != NONE {
+                all += 1
+                let h = d.dot(normal[at[k] - first])
+                if h > -least {
+                    // Only the two faces of this edge may have the other end on their plane.
+                    on += 1
+                    if h > least { on += 2 }
+                }
+                k = next[k]
+            }
+            // Two faces back to back have only two at each point.
+            if on != 2 || all < 3 { bad[at[head[v]] - first] = true }
+        }
+    }
+    for f in 0..up.len() { if bad[f] { bad[root(mut up, f)] = true } }
+    for f in 0..up.len() {
+        let r = root(mut up, f)
+        if !bad[r] { j.round[first + f] = first + r }
     }
 }
 
@@ -350,7 +428,9 @@ pub fn Job.cut_up(mut j: Job) {
         low.push(l.sub(v3(e, e, e)))
         high.push(h.add(v3(e, e, e)))
     }
-    j.tree = Boxes.new(move low, move high)
+    let part = Vec.with_capacity<u64>(j.tris.len())
+    for t in j.tris { part.push(if t.face < j.round.len() { j.round[t.face] } else { NONE }) }
+    j.tree = Boxes.new(move low, move high, part)
 }
 
 // 4. Faces that lie on each other get one plane
@@ -452,18 +532,12 @@ pub fn Job.share(mut j: Job, pairs: [Pair]) {
     let seeds = Vec.new<u64>()
     for f in 0..j.shape.len() { if strong[f] { seeds.push(f) } }
     seeds.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(size[b], size[a], a, b) }
-    let known = Map.new<Key, u64>()
     for seed in seeds {
         if j.shared[seed] != NONE { continue }
         let (o, up) = j.plane_of(seed)
         if up.dot(up) == 0.0 || !j.fits(seed, o, up) { continue }
-        let q = j.g.given(o, up)
-        // The same plane by another name is the same plane.
-        if (up.x == 0.0 && up.y == 0.0) || (up.y == 0.0 && up.z == 0.0) || (up.x == 0.0 && up.z == 0.0) {
-            let axis = if up.x != 0.0 { 0u64 } else if up.y != 0.0 { 1u64 } else { 2u64 }
-            let key = Key { a: axis, b: o.on(axis).to_i64().to_u64(), c: 0 }
-            if known.lookup(key) is .Some(old) { q = old } else { known.insert(key, q) }
-        }
+        let axis = flat_axis(up)
+        let q = if axis < 3 { j.level_at(axis, o.on(axis)) } else { j.g.given(o, up) }
         j.shared[seed] = q
         let left: Vec<u64> = [seed]
         while left.len() > 0 {
@@ -552,12 +626,38 @@ pub fn Job.settle(mut j: Job) {
         while j.home.len() <= at { j.home.push(NONE) }
         if j.home[at] == NONE { j.home[at] = v }
     }
-    if !lost { return }
-    for f in 0..j.shape.len() {
-        let q = j.shared[f]
-        if q == NONE { continue }
-        for c in j.starts[f]..j.starts[f + 1] { if j.g.side(q, j.spot[j.points[c]]) != 0 { j.shared[f] = NONE } }
+    if lost {
+        for f in 0..j.shape.len() {
+            let q = j.shared[f]
+            if q == NONE { continue }
+            for c in j.starts[f]..j.starts[f + 1] { if j.g.side(q, j.spot[j.points[c]]) != 0 { j.shared[f] = NONE } }
+        }
     }
+    // Faces square to an axis are common, and a plane they share by name answers most questions about them.
+    for f in 0..j.shape.len() {
+        if j.shared[f] != NONE { continue }
+        let from = j.starts[f]
+        let s = j.g.spots[j.spot[j.points[from]]]
+        let same = [s.kind == WHOLE, s.kind == WHOLE, s.kind == WHOLE]
+        for c in (from + 1)..j.starts[f + 1] {
+            let t = j.g.spots[j.spot[j.points[c]]]
+            for k in 0..3u64 { if t.kind != WHOLE || t.p.on(k) != s.p.on(k) { same[k] = false } }
+            if !same[0] && !same[1] && !same[2] { break }
+        }
+        for k in 0..3u64 { if same[k] { j.shared[f] = j.level_at(k, s.p.on(k)) } }
+    }
+}
+
+/// The plane square to an axis at a distance, one for each.
+priv fn Job.level_at(mut j: Job, axis: u64, at: f64) -> u64 {
+    let key = Key { a: axis, b: at.to_i64().to_u64(), c: 0 }
+    if j.level.lookup(key) is .Some(q) { return q }
+    let one = [0.0f64, 0.0, 0.0]
+    one[axis] = 1.0
+    let n = v3(one[0], one[1], one[2])
+    let q = j.g.given(n.mul(at), n)
+    j.level.insert(key, q)
+    q
 }
 
 priv fn Job.pin(mut j: Job, p: V3, r: V3, want: [u64]) -> u64 {
