@@ -572,8 +572,16 @@ const made = (what: number, floats: ArrayLike<number>, ints: ArrayLike<number> =
 type Bands = readonly (Color | readonly Color[])[];
 function bands(what: string, shape: Shape, pole: readonly boolean[], sides: number, colors: Bands | undefined): Shape {
   if (!colors) return shape;
-  if (colors.length !== pole.length - 1) throw new Error(`${what}: ${pole.length} rings have ${pole.length - 1} bands between them, but there are ${colors.length} colours.`);
-  const list = (k: number) => [colors[k]!].flat() as Color[];
+  const rings = pole.length;
+  if (colors.length !== rings - 1 && colors.length !== rings)
+    throw new Error(`${what}: there are ${colors.length} colours for ${rings} ${what === "lathe" ? "points" : "rings"}. Give ${rings}, one for each, to blend between them, or ${rings - 1}, one for each step, for clean bands.`);
+  const list = (k: number) => (Array.isArray(colors[k]) && typeof colors[k]![0] !== "number" ? colors[k] : [colors[k]]) as Color[];
+  if (colors.length === rings) {
+    // A ring that is one point has one vertex, and any other has one for each side.
+    const each = pole.flatMap((p, k) => Array.from({ length: p ? 1 : sides }, (_, i) => list(k)[i % list(k).length]!));
+    let c = 0;
+    return shape.paint(() => each[shape.mesh.corners[c++]!]);
+  }
   const each: Color[] = [];
   for (let r = 0; r + 1 < pole.length; r++) if (!pole[r] || !pole[r + 1]) for (let i = 0; i < sides; i++) each.push(list(r)[i % list(r).length]!);
   // The flat ends take the colour next to them.
@@ -590,7 +598,7 @@ export function box(width: number, height: number, depth: number): Shape {
 
 /** A profile turned around the Y axis. Each point is [radius, height], from the bottom up the outside. A profile that comes
  * back down makes an inside: `[[0.2, 0], [0.2, 1], [0.15, 1], [0.15, 0.1], [0, 0.1]]` is a cup.
- * `colors` has one for each step of the profile; a list instead of one colour repeats around it. */
+ * `colors` has one for each point, to blend, or one for each step between them, for bands. A list repeats around it. */
 export function lathe(profile: readonly Flat[], sides = 24, colors?: Bands): Shape {
   if (profile.length < 2) throw new Error("lathe: the profile needs at least 2 points.");
   need("lathe", "sides", sides, 3);

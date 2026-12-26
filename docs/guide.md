@@ -126,7 +126,8 @@ colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. Join what
 paint once: one picture for a whole prop is best. Keep it quiet: broad, soft changes read better in a game than speckles.
 Hard shapes, such as a stripe or a badge, come out sharper as geometry.
 
-`lathe` and `loft` take `colors`, one for each step of the profile. A list in place of a colour repeats around it:
+`lathe` and `loft` take `colors`: one for each point or ring to blend between them, or one fewer, for each step, to get clean
+bands. A list in place of a colour repeats around it:
 `["#fff", "#222"]` is a checker.
 
 Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens all of them, `.flat()` none.
