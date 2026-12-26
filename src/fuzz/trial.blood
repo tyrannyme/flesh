@@ -222,7 +222,14 @@ fn flaw(m: modeler.Mesh, size: f64) -> str {
         }
         let a = m.area2(f).length()
         if a <= long * size * 1.0e-9 { return "face $f has no area" }
-        if area[f] > a * 1.0001 + long * size * 1.0e-7 { return "face $f crosses itself" }
+        if area[f] > a * 1.0001 + long * size * 1.0e-7 {
+            let at = ""
+            for c in from..to {
+                let p = m.corner(c)
+                at.push(" (${p.x} ${p.y} ${p.z})")
+            }
+            return "face $f crosses itself:$at"
+        }
     }
     ""
 }
