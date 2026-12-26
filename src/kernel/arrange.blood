@@ -390,41 +390,13 @@ pub fn Job.cut_up(mut j: Job) {
         let _v = m.vert(p)
     }
     j.tris = Vec.with_capacity<Wedge>(m.corners.len())
-    let cuts = Vec.new<u64>()
+    // A bent face is the surface that everyone else sees, too.
+    j.cuts = m.triangles()
+    let i = 0u64
     for f in 0..m.faces() {
-        let from = m.starts[f]
-        let n = m.starts[f + 1] - from
-        cuts.clear()
-        if n == 3 {
-            cuts.push(from)
-            cuts.push(from + 1)
-            cuts.push(from + 2)
-        } else if n == 4 {
-            let a = m.corner(from)
-            let b = m.corner(from + 1)
-            let c = m.corner(from + 2)
-            let d = m.corner(from + 3)
-            let whole = c.sub(a).cross(d.sub(b))
-            let ac = std.f64.min(b.sub(a).cross(c.sub(a)).dot(whole), c.sub(a).cross(d.sub(a)).dot(whole))
-            let bd = std.f64.min(c.sub(b).cross(d.sub(b)).dot(whole), d.sub(b).cross(a.sub(b)).dot(whole))
-            let x = c.sub(a).length()
-            let y = d.sub(b).length()
-            let k = std.num.min(m.corners[from], m.corners[from + 2]) < std.num.min(m.corners[from + 1], m.corners[from + 3])
-            let first = if (ac > 0.0) != (bd > 0.0) { ac > 0.0 } else if (x - y).abs() > 1.0e-6 * (x + y) { x < y } else { k }
-            let pick: [u64; 6] = if first { [0, 1, 2, 0, 2, 3] } else { [0, 1, 3, 1, 2, 3] }
-            for i in pick { cuts.push(from + i) }
-        } else if n <= 1024 {
-            clip(m, from, n, mut cuts)
-        } else {
-            for k in 1..(n - 1) {
-                cuts.push(from)
-                cuts.push(from + k)
-                cuts.push(from + k + 1)
-            }
-        }
-        for t in 0..(cuts.len() / 3) {
-            for i in 0..3u64 { j.cuts.push(cuts[t * 3 + i]) }
-            j.tris.push(Wedge { a: m.corners[cuts[t * 3]], b: m.corners[cuts[t * 3 + 1]], c: m.corners[cuts[t * 3 + 2]], flat: NONE, sign: 1, face: f, alive: true, cut: false })
+        for _t in 2..(m.starts[f + 1] - m.starts[f]) {
+            j.tris.push(Wedge { a: m.corners[j.cuts[i]], b: m.corners[j.cuts[i + 1]], c: m.corners[j.cuts[i + 2]], flat: NONE, sign: 1, face: f, alive: true, cut: false })
+            i += 3
         }
     }
     let low = Vec.with_capacity<V3>(j.tris.len())

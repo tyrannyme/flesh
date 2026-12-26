@@ -243,3 +243,32 @@ test "one box less two hundred, all at once" {
     for s in cut.shape { if s > 0 { inside += 1 } }
     assert inside == 800
 }
+
+test "a bent face is cut the way it is drawn" {
+    // The top is a leaning quad with one corner up. Its two ways to split hold different volumes.
+    for outline in [[0.0f64, 0.0, 1.0, 0.0, 1.8, 1.0, 0.8, 1.0], [0.8, 0.0, 1.8, 0.0, 1.0, 1.0, 0.0, 1.0]] {
+        for up in 0..4u64 {
+            let m = slab(outline, 1.0)
+            for v in 0..m.verts() { if m.at(v).y > 0.0 && v % 4 == up { m.co[v * 3 + 1] = 0.9 } }
+            assert holds_up(boolean([m.clone()], UNION), m.volume())
+            let half = moved(box(9.0, 9.0, 9.0), 5.4, 0.0, 0.0)
+            let a = boolean([m.clone(), half.clone()], DIFFERENCE)
+            let b = boolean([m.clone(), half.clone()], INTERSECTION)
+            assert holds_up(a, m.volume() - b.mesh.volume())
+        }
+    }
+}
+
+test "a hole that touches itself at a corner" {
+    let dots: Vec<Dot> = []
+    for p in [[0.0f64, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [2.0, 2.0], [1.0, 3.5], [2.0, 3.4], [2.0, 0.8], [1.0, 0.7]] { dots.push(Dot { x: p[0], y: p[1] }) }
+    for hole in [[4u64, 5, 6, 4, 7, 8], [4, 7, 8, 4, 5, 6]] {
+        let area = 0.0f64
+        for l in patches([0, 1, 2, 3], [hole.to_vec()], dots) {
+            let a = loop_area(l, dots)
+            assert a > 0.0
+            area = area + a
+        }
+        assert (area - 32.0 + 1.4 + 1.2).abs() < 1.0e-9
+    }
+}

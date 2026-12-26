@@ -427,3 +427,48 @@ pub fn judge_broken(seed: u64) -> Verdict {
     }
     Verdict { why: "", how: 0 }
 }
+
+/// The same shapes with every point moved, so that faces of four corners and more are bent, and some cross themselves.
+/// The result must hold the points that the shapes hold, as `Mesh.triangles` cuts them.
+pub fn judge_bent(seed: u64) -> Verdict {
+    let shapes = shapes_of(seed)
+    let d = Dice { state: seed ^ 0xBE47 }
+    let by = [0.0001f64, 0.01, 0.1][d.pick(3)]
+    let low = modeler.v3(1.0e30, 1.0e30, 1.0e30)
+    let high = modeler.v3(-1.0e30, -1.0e30, -1.0e30)
+    for i in 0..shapes.len() {
+        for k in 0..shapes[i].co.len() { shapes[i].co[k] = shapes[i].co[k] + d.real(-by, by) }
+        for v in 0..shapes[i].verts() {
+            low = low.least(shapes[i].at(v))
+            high = high.most(shapes[i].at(v))
+        }
+    }
+    let size = high.sub(low).length()
+    let flat = Vec.new<Vec<u64>>()
+    for s in shapes { flat.push(s.triangles()) }
+    for how in 0..3i32 {
+        let c = modeler.boolean(shapes, how)
+        if c.trouble > 0 || c.again > 0 { return Verdict { why: "trouble ${c.trouble}, again ${c.again}", how: how } }
+        for t in c.mesh.twins() { if t == modeler.NONE { return Verdict { why: "open edge", how: how } } }
+        let cuts = c.mesh.triangles()
+        for _i in 0..40u64 {
+            let p = modeler.v3(d.real(low.x, high.x), d.real(low.y, high.y), d.real(low.z, high.z))
+            let in_ = 0u64
+            let one = false
+            for i in 0..shapes.len() {
+                if around(shapes[i], flat[i], p) > 0.5 {
+                    in_ += 1
+                    if i == 0 { one = true }
+                }
+            }
+            let want = if how == 0 { in_ > 0 } else if how == 1 { one && in_ == 1 } else { in_ == shapes.len() }
+            let w = around(c.mesh, cuts, p)
+            if (w - (if want { 1.0 } else { 0.0 })).abs() < 0.01 { continue }
+            let near = nearest(c.mesh, cuts, p)
+            for i in 0..shapes.len() { near = std.f64.min(near, nearest(shapes[i], flat[i], p)) }
+            if near < 1.0e-6 * size { continue }
+            return Verdict { why: "point ${p.x} ${p.y} ${p.z} should be $want but goes around $w, $near from a face", how: how }
+        }
+    }
+    Verdict { why: "", how: 0 }
+}

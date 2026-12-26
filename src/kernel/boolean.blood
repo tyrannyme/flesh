@@ -704,9 +704,18 @@ priv fn patches(outer: [u64], move holes: Vec<Vec<u64>>, dots: [Dot]) -> Vec<Vec
     for h in order {
         let hole = holes[h].clone()
         let at = bridge(ring, dots, dots[hole[reach[h]]])
-        let joined = Vec.with_capacity<u64>(ring.len() + hole.len() + 2)
+        // A hole that touches itself comes by this point more than once. One time it opens toward the bridge.
+        let n = hole.len()
+        let from = reach[h]
+        for i in 0..n {
+            if hole[i] == hole[reach[h]] && opens(dots[hole[(i + n - 1) % n]], dots[hole[i]], dots[hole[(i + 1) % n]], dots[ring[at]]) {
+                from = i
+                break
+            }
+        }
+        let joined = Vec.with_capacity<u64>(ring.len() + n + 2)
         for i in 0..=at { joined.push(ring[i]) }
-        for i in 0..=hole.len() { joined.push(hole[(reach[h] + i) % hole.len()]) }
+        for i in 0..=n { joined.push(hole[(from + i) % n]) }
         for i in at..ring.len() { joined.push(ring[i]) }
         ring = move joined
     }
