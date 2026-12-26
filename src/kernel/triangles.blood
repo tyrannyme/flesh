@@ -59,18 +59,31 @@ priv fn turn_edges(m: Mesh, f: u64, first: u64, mut out: Vec<u64>) {
     for k in 0..n { t.push(out[first + (k + n - 3) % n] - from) }
     // Side k runs from corner t[k] to the next one of its triangle. `twin` is the same side in the neighbour.
     let twin = Vec.filled<u64>(n, NONE)
+    // The sides that start at each corner, one after another.
+    let starts = Vec.filled<u64>(flat.len(), NONE)
+    let after = Vec.with_capacity<u64>(n)
     for a in 0..n {
-        for b in 0..a { if t[a] == t[side_after(b)] && t[b] == t[side_after(a)] {
+        let b = starts[t[side_after(a)]]
+        while b != NONE && t[side_after(b)] != t[a] { b = after[b] }
+        if b != NONE {
             twin[a] = b
             twin[b] = a
-        } }
+        }
+        after.push(starts[t[a]])
+        starts[t[a]] = a
     }
     let gain = Vec.with_capacity<f64>(n)
     for a in 0..n { gain.push(turn_gain(flat, t, twin, a)) }
+    // The most of every `RUN` gains, so that most of them needn't be looked at to find the most of all.
+    let most = Vec.with_capacity<f64>(n / RUN + 1)
+    for r in 0..((n + RUN - 1) / RUN) { most.push(most_of(gain, r)) }
     for _turn in 0..(n * 50) {
         let a = 0u64
         // Of equals the first, or rounding would choose.
-        for k in 1..n { if gain[k] > gain[a] * 1.000001 { a = k } }
+        for r in 0..most.len() {
+            if most[r] <= gain[a] * 1.000001 { continue }
+            for k in (r * RUN)..std.num.min((r + 1) * RUN, n) { if gain[k] > gain[a] * 1.000001 { a = k } }
+        }
         if gain[a] <= 0.0 { break }
         let b = twin[a]
         let a2 = side_after(side_after(a))
@@ -90,8 +103,20 @@ priv fn turn_edges(m: Mesh, f: u64, first: u64, mut out: Vec<u64>) {
             gain[k] = turn_gain(flat, t, twin, k)
             if twin[k] != NONE { gain[twin[k]] = turn_gain(flat, t, twin, twin[k]) }
         }
+        for k in [a, side_after(a), a2, b, side_after(b), b2] {
+            most[k / RUN] = most_of(gain, k / RUN)
+            if twin[k] != NONE { most[twin[k] / RUN] = most_of(gain, twin[k] / RUN) }
+        }
     }
     for k in 0..n { out[first + k] = from + t[k] }
+}
+
+priv const RUN: u64 = 64
+
+@overflow(wrap) priv fn most_of(gain: [f64], r: u64) -> f64 {
+    let most = 0.0
+    for g in gain[(r * RUN)..std.num.min((r + 1) * RUN, gain.len())] { most = greater(g, most) }
+    most
 }
 
 @inline priv fn side_after(k: u64) -> u64 { if k % 3 == 2 { k - 2 } else { k + 1 } }
@@ -126,65 +151,160 @@ priv fn round_of(a: V3, b: V3, c: V3) -> f64 {
     if long > 0.0 { ab.cross(bc).length() / long } else { 0.0 }
 }
 
+/// A face being cut into triangles: its corners in a ring, and how good an ear each one makes. With many corners, `cells`
+/// tells which ones lie near a triangle, by where they are on a sheet of squares seen from straight above the face.
+struct Ears { from: u64, up: V3, hair: f64, prev: Vec<u64>, next: Vec<u64>, first: u64, worth: Vec<f64>, cells: Cells }
+
+/// `wide` by `wide` squares of `size`, from `low`; 0 of them when all corners are looked at. Square k holds the first
+/// `held[k]` of `items` after `starts[k]`.
+struct Cells { wide: u64, size: f64, low: V3, flat: Vec<V3>, starts: Vec<u64>, held: Vec<u64>, items: Vec<u64> }
+
+/// With fewer corners than this, looking at all of them is quicker.
+priv const MANY: u64 = 16
+
 priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
     let up = v3(0.0, 0.0, 0.0)
     let o = m.corner(from)
     for k in 1..(n - 1) { up = up.add(m.corner(from + k).sub(o).cross(m.corner(from + k + 1).sub(o))) }
-    let left = Vec.with_capacity<u64>(n)
-    for k in 0..n { left.push(from + k) }
-    // How good an ear each corner makes. Clipping one changes its two neighbours, and may free one it stood in.
-    let worth = Vec.with_capacity<f64>(n)
-    for k in 0..n { worth.push(ear(m, left, k, up)) }
+    let prev = [(k + n - 1) % n for k in 0..n]
+    let next = [(k + 1) % n for k in 0..n]
+    let e = Ears { from: from, up: up, hair: up.dot(up) * 1.0e-13, prev: move prev, next: move next, first: 0, worth: Vec.with_capacity<f64>(n), cells: Cells.of(m, from, n, up) }
+    // Clipping an ear changes its two neighbours, and may free one it stood in.
+    for k in 0..n {
+        let w = e.ear(m, k)
+        e.worth.push(w)
+    }
     let at = 0u64
     let missed = 0u64
-    while left.len() > 3 {
-        let count = left.len()
-        at = at % count
-        if worth[at] < 0.0 && worth[at] > -2.0 { worth[at] = ear(m, left, at, up) }
-        if worth[at] <= 0.0 {
-            at += 1
+    let count = n
+    while count > 3 {
+        if e.worth[at] < 0.0 && e.worth[at] > -2.0 { e.worth[at] = e.ear(m, at) }
+        if e.worth[at] <= 0.0 {
+            at = e.next[at]
             missed += 1
             if missed < count { continue }
-            at = 0
-            for k in 1..count { if worth[k] > worth[at] { at = k } }
+            at = e.first
+            let k = e.next[at]
+            while k != e.first {
+                if e.worth[k] > e.worth[at] { at = k }
+                k = e.next[k]
+            }
         }
         missed = 0
-        out.push(left[(at + count - 1) % count])
-        out.push(left[at])
-        out.push(left[(at + 1) % count])
-        let _corner = left.remove(at) ?? 0
-        let _worth = worth.remove(at) ?? 0.0
-        let now = left.len()
-        for k in [(at + now - 1) % now, at % now] { worth[k] = ear(m, left, k, up) }
-        at += 1
+        let (before, after) = (e.prev[at], e.next[at])
+        for k in [before, at, after] { out.push(from + k) }
+        e.next[before] = after
+        e.prev[after] = before
+        if e.first == at { e.first = after }
+        e.cells.drop(at)
+        count -= 1
+        e.worth[before] = e.ear(m, before)
+        e.worth[after] = e.ear(m, after)
+        at = e.next[after]
     }
-    for k in left { out.push(k) }
+    for k in [e.first, e.next[e.first], e.prev[e.first]] { out.push(from + k) }
 }
 
 /// Below zero for a corner that can't be clipped, or how round its triangle is. A cut through another corner would leave a
 /// face that touches itself, so it is a last resort.
-priv fn ear(m: Mesh, left: [u64], k: u64, up: V3) -> f64 {
-    let n = left.len()
-    let ai = m.corners[left[(k + n - 1) % n]]
-    let bi = m.corners[left[k]]
-    let ci = m.corners[left[(k + 1) % n]]
-    let a = m.at(ai)
-    let b = m.at(bi)
-    let c = m.at(ci)
-    let side = b.sub(a).cross(c.sub(b)).dot(up)
+@overflow(wrap) priv fn Ears.ear(e: Ears, m: Mesh, k: u64) -> f64 {
+    let ears = [m.corners[e.from + e.prev[k]], m.corners[e.from + k], m.corners[e.from + e.next[k]]]
+    let (a, b, c) = (m.at(ears[0]), m.at(ears[1]), m.at(ears[2]))
+    let side = b.sub(a).cross(c.sub(b)).dot(e.up)
     if side < 0.0 { return -2.0 }
-    let hair = up.dot(up) * 1.0e-13
     let touches = false
-    for i in 0..n {
-        let v = m.corners[left[i]]
-        if v == ai || v == bi || v == ci { continue }
-        let p = m.at(v)
-        let x = b.sub(a).cross(p.sub(a)).dot(up)
-        let y = c.sub(b).cross(p.sub(b)).dot(up)
-        let z = a.sub(c).cross(p.sub(c)).dot(up)
-        if x > hair && y > hair && z > hair { return -1.0 }
-        if x > -hair && y > -hair && z > -hair { touches = true }
+    let (x0, y0, x1, y1) = e.cells.around(e.prev[k], k, e.next[k], side, e.up, e.hair)
+    if x1 == 0 {
+        let i = e.first
+        loop {
+            let s = e.stands(m, ears, a, b, c, i)
+            if s == 2 { return -1.0 }
+            if s == 1 { touches = true }
+            i = e.next[i]
+            if i == e.first { break }
+        }
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cell = y * e.cells.wide + x
+            let start = e.cells.starts[cell]
+            for i in start..(start + e.cells.held[cell]) {
+                let s = e.stands(m, ears, a, b, c, e.cells.items[i])
+                if s == 2 { return -1.0 }
+                if s == 1 { touches = true }
+            }
+        }
     }
     if side == 0.0 { return 0.0 }
     if touches { -0.5 } else { round_of(a, b, c) }
+}
+
+/// 2 when corner `i` stands inside a triangle, 1 when it touches it, 0 when it is one of its own or outside.
+@overflow(wrap) @inline priv fn Ears.stands(e: Ears, m: Mesh, own: [u64; 3], a: V3, b: V3, c: V3, i: u64) -> i32 {
+    let v = m.corners[e.from + i]
+    if v == own[0] || v == own[1] || v == own[2] { return 0 }
+    let p = m.at(v)
+    let hair = e.hair
+    let x = b.sub(a).cross(p.sub(a)).dot(e.up)
+    let y = c.sub(b).cross(p.sub(b)).dot(e.up)
+    let z = a.sub(c).cross(p.sub(c)).dot(e.up)
+    if x > hair && y > hair && z > hair { return 2 }
+    if x > -hair && y > -hair && z > -hair { 1 } else { 0 }
+}
+
+priv fn Cells.of(m: Mesh, from: u64, n: u64, up: V3) -> Cells {
+    let none = Cells { wide: 0, size: 0.0, low: v3(0.0, 0.0, 0.0), flat: [], starts: [], held: [], items: [] }
+    if n < MANY || !(up.dot(up) > 0.0) { return none }
+    let x = up.unit().square()
+    let y = up.unit().cross(x)
+    let low = v3(std.f64.INFINITY, std.f64.INFINITY, 0.0)
+    let high = v3(-std.f64.INFINITY, -std.f64.INFINITY, 0.0)
+    for k in 0..n {
+        let p = m.corner(from + k).sub(m.corner(from))
+        let q = v3(p.dot(x), p.dot(y), 0.0)
+        low = v3(lesser(q.x, low.x), lesser(q.y, low.y), 0.0)
+        high = v3(greater(q.x, high.x), greater(q.y, high.y), 0.0)
+        none.flat.push(q)
+    }
+    let reach = greater(high.x - low.x, high.y - low.y)
+    if !(reach > 0.0) || !(reach < 1.0e100) { return none }
+    let wide = n.to_f64().sqrt().to_u64()
+    let cells = Cells { wide: wide, size: reach / wide.to_f64(), low: low, flat: move none.flat, starts: Vec.filled<u64>(wide * wide + 1, 0), held: Vec.filled<u64>(wide * wide, 0), items: Vec.filled<u64>(n, 0) }
+    for k in 0..n { cells.starts[cells.of_corner(k) + 1] += 1 }
+    for k in 0..(wide * wide) { cells.starts[k + 1] += cells.starts[k] }
+    for k in 0..n {
+        let cell = cells.of_corner(k)
+        cells.items[cells.starts[cell] + cells.held[cell]] = k
+        cells.held[cell] += 1
+    }
+    cells
+}
+
+@inline priv fn Cells.of_corner(c: Cells, k: u64) -> u64 { c.step(c.flat[k].y - c.low.y) * c.wide + c.step(c.flat[k].x - c.low.x) }
+
+/// Which row or column of squares is so far from the first.
+@inline priv fn Cells.step(c: Cells, far: f64) -> u64 { lesser(greater(far / c.size, 0.0), c.wide.to_f64() - 1.0).to_u64() }
+
+priv fn Cells.drop(mut c: Cells, k: u64) {
+    if c.wide == 0 { return }
+    let cell = c.of_corner(k)
+    let from = c.starts[cell]
+    let last = from + c.held[cell] - 1
+    for i in from..last { if c.items[i] == k { c.items[i] = c.items[last] } }
+    c.held[cell] -= 1
+}
+
+/// The squares, from the first two numbers up to the last two, that hold every corner a hair or less outside a triangle.
+/// All 0 when that can't be told: a triangle next to nothing wide has corners far along it no further out than that.
+priv fn Cells.around(c: Cells, i: u64, j: u64, k: u64, side: f64, up: V3, hair: f64) -> (u64, u64, u64, u64) {
+    if c.wide == 0 { return (0, 0, 0, 0) }
+    let reach = c.size * c.wide.to_f64()
+    // How far out a corner can be, in triangles, with what rounding adds to it.
+    let out = (hair + up.length() * reach * reach * 1.0e-14) / side
+    if !(out < 1.0) { return (0, 0, 0, 0) }
+    let (p, q, r) = (c.flat[i], c.flat[j], c.flat[k])
+    let (x0, x1) = (lesser(p.x, lesser(q.x, r.x)), greater(p.x, greater(q.x, r.x)))
+    let (y0, y1) = (lesser(p.y, lesser(q.y, r.y)), greater(p.y, greater(q.y, r.y)))
+    let more = (x1 - x0 + y1 - y0) * out * 3.0 + reach * 1.0e-9
+    (c.step(x0 - more - c.low.x), c.step(y0 - more - c.low.y), c.step(x1 + more - c.low.x) + 1, c.step(y1 + more - c.low.y) + 1)
 }
