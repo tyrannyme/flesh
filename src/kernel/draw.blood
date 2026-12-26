@@ -81,7 +81,7 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
 }
 
 @derive(Copy)
-struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64 }
+struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64, lit: V3, shine: u64 }
 
 struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: V3, look: u64, uv: [f64; 6] }
 
@@ -391,7 +391,11 @@ priv fn tones() -> Vec<f64> {
         let glow = r.point()
         let base = r.point()
         let clear = r.num()
-        looks.push(Look { rough: rough, metal: metal, glow: glow, base: base, clear: clear, picture: r.num().to_u64() })
+        let picture = r.num().to_u64()
+        let shine = r.num().to_u64()
+        // A glow with a picture of its own is added at the end, where that picture is read.
+        let dark = v3(0.0, 0.0, 0.0)
+        looks.push(Look { rough: rough, metal: metal, glow: if shine > 0 { dark } else { glow }, base: base, clear: clear, picture: picture, lit: glow, shine: shine })
     }
     let pictures = Vec.new<Picture>()
     let textures = r.count()
@@ -693,14 +697,21 @@ priv fn tones() -> Vec<f64> {
                         let p = eye.add(dir.mul(t.a.sub(eye).dot(up) / dir.dot(up)))
                         c = c + blend(lattice.sun, tile, wide_, fx, fy) * std.simd.f32x4.splat(light.sunny(p.add(n.mul(reach * 0.004)), reach * 0.003).to_f32())
                     }
-                    let look = looks[tris[(one - 1).to_u64()].look].picture
-                    if look > 0 {
+                    let look = looks[tris[(one - 1).to_u64()].look]
+                    if look.picture > 0 || look.shine > 0 {
                         let px = i.to_f64() + 0.5 - c0
                         let py = c0 - j.to_f64() - 0.5
                         let t = tris[(one - 1).to_u64()]
                         let h = meet(t, eye, x.mul(px / zoom + mx).add(y.mul(py / zoom + my)).add(z).unit())
-                        let ink = pictures[look - 1].at(h.u, h.v, t.fine(eye, zoom))
-                        c = c * std.simd.f32x4.from_array([ink.x.to_f32(), ink.y.to_f32(), ink.z.to_f32(), 0.0f32])
+                        let fine = t.fine(eye, zoom)
+                        if look.picture > 0 {
+                            let ink = pictures[look.picture - 1].at(h.u, h.v, fine)
+                            c = c * std.simd.f32x4.from_array([ink.x.to_f32(), ink.y.to_f32(), ink.z.to_f32(), 0.0f32])
+                        }
+                        if look.shine > 0 {
+                            let ink = pictures[look.shine - 1].at(h.u, h.v, fine).times(look.lit)
+                            c = c + std.simd.f32x4.from_array([ink.x.to_f32(), ink.y.to_f32(), ink.z.to_f32(), 0.0f32])
+                        }
                     }
                     let zero = std.simd.f32x4.splat(0.0f32)
                     let got = std.simd.f32x4.to_array(std.simd.f32x4.sqrt(std.simd.f32x4.min(std.simd.f32x4.max(c, zero), std.simd.f32x4.splat(3.99f32))) * std.simd.f32x4.splat(2048.0f32))
@@ -736,7 +747,9 @@ priv fn tones() -> Vec<f64> {
                         let h = meet(t, eye, dir)
                         let look = looks[t.look]
                         if look.picture > 0 { h.base = h.base.times(pictures[look.picture - 1].at(h.u, h.v, t.fine(eye, zoom))) }
-                        toned(table, shade(h, look, light.on(h.p, h.n, lattice.read(i, j, h, light)), dir))
+                        let c = shade(h, look, light.on(h.p, h.n, lattice.read(i, j, h, light)), dir)
+                        if look.shine > 0 { c = c.add(pictures[look.shine - 1].at(h.u, h.v, t.fine(eye, zoom)).times(look.lit)) }
+                        toned(table, c)
                     }
                     sum = sum.add(got.mul(n))
                 }
