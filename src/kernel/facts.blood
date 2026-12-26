@@ -8,12 +8,12 @@ namespace flesh
 pub const OBJECT: i32 = 10
 
 /// What the facts need to know of a material: whether it shows from both sides, whether it is for cards, and which picture gives it its colour,
-/// or `NONE`.
+/// or `NONE`. What lies behind a `clear` one shows. `base` tints it, as pictures store colours.
 @derive(Copy)
-pub struct Matter { double: bool, card: bool, image: u64 }
+pub struct Matter { double: bool, card: bool, image: u64, clear: bool, base: V3 }
 
-/// A picture of colours, `each` bytes for a pixel, of which three count. The first row is the top. Nothing is known of one without pixels.
-pub struct Paint { wide: u64, high: u64, each: u64, bytes: Vec<u8> }
+/// A picture of colours, `each` bytes for a pixel, of which three count, four bytes to a word. The first row is the top. Nothing is known of one without pixels.
+pub struct Paint { wide: u64, high: u64, each: u64, words: Vec<i32> }
 
 /// The faces of one object that hang together. The mesh holds its own points only, with those in one place made one.
 struct Piece {
@@ -63,23 +63,25 @@ pub fn read_facts(mut r: Reader, mut out: Block) {
     for _k in 0..count {
         let kind = r.int()
         let image = r.int()
-        skins.push(Matter { double: kind % 2 != 0, card: kind >= 2, image: if image < 0 { NONE } else { image.to_u64() } })
+        skins.push(Matter { double: kind % 2 != 0, card: kind >= 2, image: if image < 0 { NONE } else { image.to_u64() }, clear: false, base: v3(1.0, 1.0, 1.0) })
     }
+    let paints = r.paints()
+    facts(r.mesh(), points, Looks { skins: move skins, paints: move paints, whole: false }, mut out)
+}
+
+pub fn Reader.paints(mut r: Reader) -> Vec<Paint> {
     let paints = Vec.new<Paint>()
     let pictures = r.count()
     for _k in 0..pictures {
         let wide = r.count()
         let high = r.count()
         let each = r.count()
-        let words = r.ints((wide * high * each + 3) / 4)
-        let bytes = Vec.filled<u8>(words.len() * 4, 0u8)
-        unpack(words, mut bytes)
-        paints.push(Paint { wide: wide, high: high, each: each, bytes: move bytes })
+        paints.push(Paint { wide: wide, high: high, each: each, words: r.ints((wide * high * each + 3) / 4) })
     }
-    facts(r.mesh(), points, skins, paints, mut out)
+    paints
 }
 
-@overflow(wrap) pub fn facts(m: Mesh, points: [u64], skins: [Matter], paints: [Paint], mut out: Block) {
+@overflow(wrap) pub fn facts(m: Mesh, points: [u64], looks: Looks, mut out: Block) {
     let of = m.layers[m.find(OBJECT) ?? 0].data
     let made = m.layers[m.find(MATERIAL) ?? 0].data
     let first = 0u64
@@ -100,7 +102,7 @@ pub fn read_facts(mut r: Reader, mut out: Block) {
         out.i.push(if on.len() > LATTICE { -1 } else { on.len().to_i32() })
         if on.len() <= LATTICE { for x in on { out.f.push(x.to_f64() / 100000.0) } }
     }
-    let pieces = pieces_of(m, points, start, made, skins)
+    let pieces = pieces_of(m, points, start, made, looks.skins, true)
     out.i.push(pieces.len().to_i32())
     if pieces.len() == 0 { return }
     let low = pieces[0].low
@@ -114,16 +116,16 @@ pub fn read_facts(mut r: Reader, mut out: Block) {
     out.point(low)
     out.point(high)
     contacts(pieces, points.len(), low.y, radius, mut out)
-    let whole = Whole.new(pieces)
+    let whole = Whole.new(pieces, looks.skins)
     let outward = Vec.with_capacity<Vec<V3>>(pieces.len())
     for _p in pieces { outward.push([]) }
-    coincident(m, pieces, whole, radius, mut outward, skins, paints, start, mut out)
+    coincident(m, pieces, whole, radius, mut outward, looks, start, mut out)
     slits(pieces, whole, radius, mut outward, mut out)
     shared_edges(pieces, mut out)
-    inside_out(pieces, skins, mut out)
+    inside_out(pieces, looks.skins, mut out)
 }
 
-priv fn Block.point(mut b: Block, p: V3) {
+pub fn Block.point(mut b: Block, p: V3) {
     b.f.push(p.x)
     b.f.push(p.y)
     b.f.push(p.z)
@@ -187,11 +189,14 @@ struct Grid { faces: u64, aligned: u64, object: u64, at: V3, off: bool, on: Vec<
 @derive(Copy)
 priv struct Cell { x: i64, y: i64, z: i64, v: u64 }
 
-@overflow(wrap) priv fn pieces_of(m: Mesh, points: [u64], start: [u64], made: [f64], skins: [Matter]) -> Vec<Piece> {
+/// What hangs together in each object: by the places of its points, or only by the points themselves.
+@overflow(wrap) priv fn pieces_of(m: Mesh, points: [u64], start: [u64], made: [f64], skins: [Matter], by_place: bool) -> Vec<Piece> {
     // Files split points where normals and paint change. Points of one object in one place are one again: the first of them.
     let weld = Vec.with_capacity<u64>(m.verts())
     let first = 0u64
+    if !by_place { for v in 0..m.verts() { weld.push(v) } }
     for n in points {
+        if !by_place { break }
         let spots = Vec.with_capacity<Cell>(n)
         for v in first..(first + n) {
             let p = m.at(v)
@@ -335,12 +340,13 @@ priv fn leanest_first(m: Mesh) -> [V3; 3] {
 /// All pieces as one, to look from any place in any direction.
 struct Whole { corners: Vec<[V3; 3]>, piece: Vec<u64>, tree: Boxes }
 
-priv fn Whole.new(pieces: [Piece]) -> Whole {
+pub fn Whole.new(pieces: [Piece], skins: [Matter]) -> Whole {
     let corners = Vec.new<[V3; 3]>()
     let piece = Vec.new<u64>()
     for k in 0..pieces.len() {
-        for c in pieces[k].corners {
-            corners.push(c)
+        for f in 0..pieces[k].corners.len() {
+            if skins[pieces[k].look[f]].clear { continue }
+            corners.push(pieces[k].corners[f])
             piece.push(k)
         }
     }
@@ -575,7 +581,7 @@ priv fn meeting(x: [V3; 3], y: [V3; 3]) -> V3 {
 }
 
 /// The ways the faces of a piece look, out of it where it is closed, whatever order their corners are in.
-@overflow(wrap) priv fn Piece.outward(p: Piece, step: f64) -> Vec<V3> {
+@overflow(wrap) pub fn Piece.outward(p: Piece, step: f64) -> Vec<V3> {
     let out = [w for w in p.way]
     if !p.closed() { return out }
     let (shells, flip) = p.shells()
@@ -601,199 +607,6 @@ priv fn meeting(x: [V3; 3], y: [V3; 3]) -> V3 {
         if count % 2 == 1 { out[f] = out[f].mul(-1.0) }
     }
     out
-}
-
-/// A point where a face of one piece lies in a face of another: where, which way it looks, both faces, how they differ.
-@derive(Copy)
-priv struct Lain { at: V3, way: V3, fa: u64, fb: u64, turn: f64, far: f64, same: bool }
-
-/// The faces of `b` that lie within `touch` of a face of `a` and look along the same line, for each face of `a`, one after another.
-@overflow(wrap) priv fn beside_of(a: Piece, b: Piece, touch: f64) -> (Vec<u64>, Vec<u64>) {
-    let from = Vec.with_capacity<u64>(a.corners.len() + 1)
-    let list = Vec.new<u64>()
-    let near = Vec.new<u64>()
-    let grow = v3(touch, touch, touch)
-    from.push(0)
-    for f in 0..a.corners.len() {
-        let c = a.corners[f]
-        let (low, high) = (c[0].least(c[1]).least(c[2]).sub(grow), c[0].most(c[1]).most(c[2]).add(grow))
-        if meets(low, high, b.low, b.high) {
-            b.tree.touching(low, high, mut near)
-            near.sort_unstable()
-            for g in near { if a.way[f].dot(b.way[g]).abs() > ALIKE { list.push(g) } }
-        }
-        from.push(list.len())
-    }
-    (move from, move list)
-}
-
-/// The cosine of how far two faces may lean apart and still share a plane.
-const ALIKE: f64 = 0.999
-/// Two surfaces that cross flicker only where they are closer than a depth buffer can tell, a strip along the line where they meet. At
-/// this slope the strip is a tenth of the model's radius wide.
-const SLOPE: f64 = 0.01
-
-@overflow(wrap) priv fn coincident(m: Mesh, pieces: [Piece], whole: Whole, radius: f64, mut outward: Vec<Vec<V3>>, skins: [Matter], paints: [Paint], start: [u64], mut out: Block) {
-    let touch = radius * FLICKER
-    let slot = out.i.len()
-    out.i.push(0)
-    for i in 0..pieces.len() {
-        for j in (i + 1)..pieces.len() {
-            if !near_boxes(pieces[i], pieces[j], touch) { continue }
-            let one = beside_of(pieces[i], pieces[j], touch)
-            if one.1.len() == 0 { continue }
-            let two = beside_of(pieces[j], pieces[i], touch)
-            for k in [i, j] { if outward[k].len() == 0 { outward[k] = pieces[k].outward(radius * 1.0e-4) } }
-            // A large face is sampled so far apart that a small one can lie between the points.
-            let best = share_of(m, pieces[i], pieces[j], outward[i], outward[j], one, whole, radius, skins, paints)
-            let other = share_of(m, pieces[j], pieces[i], outward[j], outward[i], two, whole, radius, skins, paints)
-            let turned = false
-            if other.len() > 0 && (best.len() == 0 || !other[0].same && best[0].same || other[0].same == best[0].same && other.len() > best.len()) {
-                best = move other
-                turned = true
-            }
-            if best.len() == 0 { continue }
-            let mid = v3(0.0, 0.0, 0.0)
-            for s in best { mid = mid.add(s.at) }
-            mid = mid.mul(1.0 / best.len().to_f64())
-            let k = 0u64
-            for n in 1..best.len() { if best[n].at.sub(mid).length() < best[k].at.sub(mid).length() { k = n } }
-            let s = best[k]
-            let (a, b) = if turned { (j, i) } else { (i, j) }
-            out.i[slot] = out.i[slot] + 1
-            for n in [pieces[a].object, pieces[b].object, pieces[a].from[s.fa] - start[pieces[a].object], pieces[b].from[s.fb] - start[pieces[b].object], best.len(), if s.same { 1u64 } else { 0u64 }] { out.i.push(n.to_i32()) }
-            out.point(s.at)
-            for x in [lesser(pieces[i].size[2], pieces[j].size[2]), s.turn, s.far] { out.f.push(x) }
-        }
-    }
-}
-
-/// Points of `a`'s faces that lie in one of `b`'s that looks the same way, where nothing covers them.
-@overflow(wrap) priv fn share_of(m: Mesh, a: Piece, b: Piece, out_a: [V3], out_b: [V3], beside: (Vec<u64>, Vec<u64>), whole: Whole, radius: f64, skins: [Matter], paints: [Paint]) -> Vec<Lain> {
-    let (touch, spacing, margin) = (radius * FLICKER, radius * 0.01, radius * 1.0e-5)
-    let (apart, crossing, alike) = (Vec.new<Lain>(), Vec.new<Lain>(), Vec.new<Lain>())
-    for f in 0..a.corners.len() {
-        let way = out_a[f]
-        let near = Vec.new<u64>()
-        for k in beside.0[f]..beside.0[f + 1] { if out_b[beside.1[k]].dot(way) > ALIKE { near.push(beside.1[k]) } }
-        if near.len() == 0 { continue }
-        let c = a.corners[f]
-        let (ab, ac) = (c[1].sub(c[0]), c[2].sub(c[0]))
-        let steps = std.num.clamp(std.f64.ceil(greater(ab.length(), ac.length()) / spacing), 1.0, 20.0).to_u64()
-        let sides = [c[1].sub(c[2]).length(), ac.length(), ab.length()]
-        let around = sides[0] + sides[1] + sides[2]
-        // The radius of the largest circle inside. Drawn in toward its middle, all three edges move alike.
-        let inner = if around > 0.0 { ab.cross(ac).length() / around } else { 0.0 }
-        if inner <= 0.0 { continue }
-        let inset = lesser(margin, inner / 2.0)
-        let mid = c[0].mul(sides[0]).add(c[1].mul(sides[1])).add(c[2].mul(sides[2])).mul(1.0 / around)
-        let o = c[0].add(mid.sub(c[0]).mul(inset / inner))
-        let x = c[1].add(mid.sub(c[1]).mul(inset / inner)).sub(o)
-        let y = c[2].add(mid.sub(c[2]).mul(inset / inner)).sub(o)
-        for u in 0..(steps + 1) {
-            for v in 0..(steps + 1 - u) {
-                let p = o.add(x.mul(u.to_f64() / steps.to_f64())).add(y.mul(v.to_f64() / steps.to_f64()))
-                let (g, at, far) = (NONE, p, touch)
-                for k in near {
-                    let q = nearest(b.corners[k], p)
-                    let d = q.sub(p)
-                    let long = d.length()
-                    if long > far || g != NONE && long == far { continue }
-                    // Beside the face, not over it: the two only share an edge or a corner.
-                    if d.sub(out_b[k].mul(d.dot(out_b[k]))).length() > inset / 2.0 { continue }
-                    g = k
-                    at = q
-                    far = long
-                }
-                if g == NONE || whole.tree.ray(whole.corners, p.add(way.mul(touch * 2.0)), way, 1.0e300) is .Some(_) { continue }
-                let other = out_b[g]
-                let (red, blue) = (color_at(m, a, f, p, skins, paints), color_at(m, b, g, at, skins, paints))
-                let same = a.look[f] == b.look[g] && skins[a.look[f]].image == NONE
-                if red is .Some(r) { if blue is .Some(s) { same = greater((r.x - s.x).abs(), greater((r.y - s.y).abs(), (r.z - s.z).abs())) < 0.06 } }
-                let turn = std.f64.atan2(way.cross(other).length(), way.dot(other)) * 360.0 / TURN
-                let s = Lain { at: p, way: way, fa: f, fb: g, turn: turn, far: far, same: same }
-                if same {
-                    // Nobody sees which of two like surfaces is in front, but a path tracer draws black wedges where they are exactly one.
-                    if far <= radius * 1.0e-6 && way.sub(other).length() <= 1.0e-5 { alike.push(s) }
-                } else if parts_ways(a, b, p, way, other, radius, touch) { crossing.push(s) } else { apart.push(s) }
-            }
-        }
-    }
-    if bent(crossing) { apart.append_copy(crossing) }
-    if apart.len() > 0 { apart } else { alike }
-}
-
-/// Whether `b`'s surface leaves `a`'s within a short step: they cross there and share no patch.
-@overflow(wrap) priv fn parts_ways(a: Piece, b: Piece, p: V3, way: V3, other: V3, radius: f64, touch: f64) -> bool {
-    let slope = other.sub(way.mul(other.dot(way)))
-    if slope.length() <= SLOPE { return false }
-    slope = slope.unit()
-    for step in [0.05f64, 0.025, 0.0125] {
-        for sign in [1.0f64, -1.0] {
-            let reach = radius * step
-            if a.tree.nearest(a.corners, p.add(slope.mul(sign * reach)), reach) is .Some(on) {
-                // Past the edge of a, or where it turns away.
-                if on.far > reach * 0.2 { continue }
-                if b.tree.nearest(b.corners, on.at, reach) is .Some(under) {
-                    if under.far > touch && on.at.sub(under.at).dot(way).abs() > 0.9 * under.far { return true }
-                }
-            }
-        }
-    }
-    false
-}
-
-/// Whether faces that cross go round a bend together, as two tubes of one radius with their sides cut differently do.
-@overflow(wrap) priv fn bent(all: [Lain]) -> bool {
-    let ways = Vec.new<V3>()
-    for s in all {
-        let new = true
-        for w in ways {
-            if w.sub(s.way).length() < 0.01 { new = false }
-            let d = w.dot(s.way)
-            if d > 0.76 && d < 0.996 { return true }
-        }
-        if new { ways.push(s.way) }
-    }
-    false
-}
-
-/// The colour on a face at a place: that of its material's picture, tinted, or what is painted on its points. Nothing where it has neither,
-/// or where the picture changes from one pixel to the next: detail such as wood grain, not a palette.
-@overflow(wrap) priv fn color_at(m: Mesh, p: Piece, f: u64, at: V3, skins: [Matter], paints: [Paint]) -> Option<V3> {
-    let image = skins[p.look[f]].image
-    let share = shares(p.corners[f], at)
-    let tint = v3(1.0, 1.0, 1.0)
-    let first = p.from[f] * 3
-    let painted = false
-    if m.find(COLOR) is .Some(l) {
-        let d = m.layers[l].data
-        painted = d[first * 4 + 3] != 0.0
-        tint = v3(0.0, 0.0, 0.0)
-        for k in 0..3u64 { tint = tint.add(v3(d[(first + k) * 4], d[(first + k) * 4 + 1], d[(first + k) * 4 + 2]).mul(share[k])) }
-    }
-    if image == NONE { return if painted { .Some(tint) } else { .None } }
-    let t = paints[image]
-    let layer = m.find(UV)?
-    if t.bytes.len() == 0 { return .None }
-    let (u, v) = (0.0f64, 0.0f64)
-    for k in 0..3u64 {
-        u = u + m.layers[layer].data[(first + k) * 2] * share[k]
-        v = v + m.layers[layer].data[(first + k) * 2 + 1] * share[k]
-    }
-    let row = t.high - 1 - around(v, t.high)
-    let column = around(u, t.wide)
-    let left = t.pixel(row, if column == 0 { 0u64 } else { column - 1 })
-    for c in column..std.num.min(column + 2, t.wide) {
-        let d = t.pixel(row, c).sub(left)
-        if greater(d.x.abs(), greater(d.y.abs(), d.z.abs())) > 0.02 { return .None }
-    }
-    .Some(t.pixel(row, column).times(tint))
-}
-
-@overflow(wrap) @inline priv fn Paint.pixel(t: Paint, row: u64, column: u64) -> V3 {
-    let k = (row * t.wide + column) * t.each
-    v3(t.bytes[k].to_f64(), t.bytes[k + 1].to_f64(), t.bytes[k + 2].to_f64()).mul(1.0 / 255.0)
 }
 
 /// The sides of a slit run along each other, within about 15 degrees. A swept fin leaves the body it stands on far faster.

@@ -1,8 +1,8 @@
-import { call, MATERIAL, op } from "./kernel.ts";
+import { call, COLOR, MATERIAL, op, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
-import { type Pixels, unpng } from "./png.ts";
-import { join, materials, type Point, type Shape, type Texture } from "./shape.ts";
+import { pixelsOf } from "./png.ts";
+import { join, materials, type Point, type Shape } from "./shape.ts";
 
 export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
@@ -48,13 +48,10 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   const ends: number[] = [];
   for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
   const part = (face: number) => all[ends.findIndex((e) => face < e)]!.name;
-  const made = mesh.layers.find((l) => l.id === MATERIAL)?.data;
-  const look = (face: number) => materials[made ? made[face]! : 0]!;
-  const clear = [...new Set(made ?? [])].filter((k) => materials[k]!.glass > 0);
-  const r = call(op.judge, [], [clear.length, ...clear], [mesh]);
+  const r = call(op.judge, [], [], [mesh]);
   const spot = () => [r.num(), r.num(), r.num()] as const;
   const place = (p: readonly number[]) => p.map((x) => +x.toFixed(3)).join(", ");
-  const [loose, shared, wrong] = [r.int(), r.int(), r.int()];
+  const [loose, wrong] = [r.int(), r.int()];
   const said: string[] = [];
   const more = (list: string[], what: string) => said.push(...list.slice(0, 4), ...(list.length > 4 ? [`${list.length - 4} more ${what}.`] : []));
 
@@ -70,44 +67,12 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   }
   more(air, "groups hang in the air");
 
-  const opened = new Map<Texture, Pixels>();
-  /** The stored colour of a face at a place: what was painted on it, and its material. */
-  const seen = (face: number, [red, green, blue, u, v]: readonly number[]) => {
-    const { base, image } = look(face);
-    const share = (t: Texture) => {
-      const { width, height, rgba } = opened.get(t) ?? opened.set(t, unpng(t.png)).get(t)!;
-      const at = (Math.min(Math.floor((1 - v! - Math.floor(1 - v!)) * height), height - 1) * width + Math.min(Math.floor((u! - Math.floor(u!)) * width), width - 1)) * 4;
-      return [0, 1, 2].map((q) => (rgba[at + q]! / 255) ** 2.2);
-    };
-    const by = image ? share(image) : [1, 1, 1];
-    return [red!, green!, blue!].map((c, q) => (c * base[q]! * by[q]!) ** (1 / 2.2));
-  };
-  const pairs = new Map<string, { a: string; b: string; area: number; most: number; at: readonly number[]; places: number }>();
-  for (let k = 0; k < shared; k++) {
-    const [a, b] = [r.int(), r.int()];
-    const at = spot();
-    const area = r.num();
-    const [one, other] = [0, 1].map(() => [r.num(), r.num(), r.num(), r.num(), r.num()]) as [number[], number[]];
-    const [p, q] = [seen(a, one), seen(b, other)];
-    // Nobody sees which of two like surfaces is in front.
-    if (p.every((x, c) => Math.abs(x - q[c]!) < 0.06)) continue;
-    const names = [part(a), part(b)].sort();
-    const key = names.join("\n");
-    const known = pairs.get(key);
-    if (!known) pairs.set(key, { a: names[0]!, b: names[1]!, area, most: area, at, places: 1 });
-    else {
-      known.area += area;
-      known.places++;
-      if (area > known.most) [known.most, known.at] = [area, at];
-    }
-  }
-  const half = Math.hypot(...[0, 1, 2].map((a) => Math.max(...all.map((p) => p.shape.bounds.high[a]!)) - Math.min(...all.map((p) => p.shape.bounds.low[a]!)))) / 2;
   more(
-    [...pairs.values()]
-      // Less than this is a sliver along an edge.
-      .filter((p) => p.area > (half * 0.01) ** 2 * 0.06)
-      .sort((p, q) => q.area - p.area)
-      .map((p) => `${p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`} lie in one plane in two colours at ${place(p.at)}, which flickers in a game. Move one ${n(Math.max(half / 400, 0.0005))} or more in or out.`),
+    flush(all, mesh).map((p) => {
+      const who = p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`;
+      const how = p.lean < 0.5 ? "lie in one plane" : `lie nearly in one plane, ${+p.lean.toFixed(1)}° apart,`;
+      return `${who} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${n(Math.max(p.half / 400, 0.0005))} or more in or out.`;
+    }),
     "pairs lie in one plane",
   );
 
@@ -123,14 +88,70 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   return said;
 }
 
+/** Two parts, or two pieces of one, that share a plane where it shows, in two colours. */
+interface Flush { a: string; b: string; points: number; area: number; most: number; at: readonly number[]; lean: number; half: number }
+
+/** Every two parts that flicker against each other, the worst first. The kernel's rule is that of CatKit's checks. */
+function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
+  const used = new Set(mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0]);
+  const pictures = [...new Set([...used].flatMap((k) => materials[k]!.image ?? []))];
+  const tints: number[] = [];
+  const head = [all.length];
+  for (const { shape } of all) head.push(shape.mesh.co.length / 3, shape.mesh.starts.length - 1, shape.mesh.layers.some((l) => l.id === COLOR) ? 1 : 0);
+  head.push(materials.length);
+  materials.forEach((m, k) => {
+    head.push(m.glass > 0 ? 1 : 0, m.image && used.has(k) ? pictures.indexOf(m.image) : -1);
+    tints.push(...m.base);
+  });
+  head.push(pictures.length);
+  const ask = (drawn: Int32Array[]) => {
+    const ints = new Int32Array(drawn.reduce((sum, d) => sum + d.length, head.length));
+    ints.set(head);
+    drawn.reduce((at, d) => (ints.set(d, at), at + d.length), head.length);
+    return call(op.flush, tints, ints, [mesh]);
+  };
+  const found = (r: Reply) => {
+    const half = r.num();
+    const pairs = new Map<string, Flush>();
+    for (let k = r.int(); k > 0; k--) {
+      const [a, b] = [r.int(), r.int()];
+      r.int(), r.int();
+      const [points, same] = [r.int(), r.int()];
+      const at = [r.num(), r.num(), r.num()];
+      r.num();
+      const lean = r.num();
+      r.num();
+      const area = r.num();
+      if (same) continue;
+      const names = [all[a]!.name, all[b]!.name].sort() as [string, string];
+      const known = pairs.get(names.join("\n")) ?? { a: names[0], b: names[1], points: 0, area: 0, most: -1, at, lean, half };
+      pairs.set(names.join("\n"), known);
+      known.points += points;
+      known.area += area;
+      if (area > known.most) Object.assign(known, { most: area, at, lean });
+    }
+    // Fewer than three points, or less area than three of them stand for, is a sliver along an edge.
+    return [...pairs.values()].filter((p) => p.points >= 3 || p.area > (half * 0.01) ** 2 * 3).sort((p, q) => q.area - p.area);
+  };
+  // Pictures are large, and few models have two faces in one plane. So the first look is without.
+  const first = found(ask(pictures.map(() => Int32Array.of(0, 0, 3))));
+  if (!first.length || !pictures.length) return first;
+  return found(ask(pictures.flatMap((t) => {
+    const { width, height, each, data } = pixelsOf(t.png);
+    const whole = new Uint8Array(Math.ceil(data.length / 4) * 4);
+    whole.set(data);
+    return [Int32Array.of(width, height, each), new Int32Array(whole.buffer)];
+  })));
+}
+
 /** The groups of pieces that hang in the air though something is near, and how far off that is. */
 function apart(all: { name: string; shape: Shape }[]): { part: string; from: string; gap: number }[] {
   const { mesh } = join(...all.map((p) => p.shape));
   const ends: number[] = [];
   for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
   const part = (face: number) => all[ends.findIndex((e) => face < e)]!.name;
-  const r = call(op.judge, [], [0], [mesh]);
-  const [loose] = [r.int(), r.int(), r.int()];
+  const r = call(op.judge, [], [], [mesh]);
+  const [loose] = [r.int(), r.int()];
   const out: { part: string; from: string; gap: number }[] = [];
   for (let k = 0; k < loose; k++) {
     const [, of, near] = [r.int(), part(r.int()), r.int()];

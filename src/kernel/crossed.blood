@@ -124,7 +124,7 @@ pub fn Mesh.crossed(m: Mesh, tris: [u64]) -> Vec<Pair> { m.crossed_between(tris,
         let x = [m.corner(tris[p.a * 3]), m.corner(tris[p.a * 3 + 1]), m.corner(tris[p.a * 3 + 2])]
         let y = [m.corner(tris[p.b * 3]), m.corner(tris[p.b * 3 + 1]), m.corner(tris[p.b * 3 + 2])]
         let long = std.f64.max(y[1].sub(y[0]).length(), std.f64.max(y[2].sub(y[1]).length(), y[0].sub(y[2]).length()))
-        if common(x, y, way[p.b], thin) is .Some(s) { if s.0 > thin * long { out.push(Pair { a: owner[tris[p.a * 3]], b: owner[tris[p.b * 3]] }) } }
+        if common(x, y, way[p.b], thin, thin * thin) is .Some(s) { if s.0 > thin * long { out.push(Pair { a: owner[tris[p.a * 3]], b: owner[tris[p.b * 3]] }) } }
     }
     out
 }

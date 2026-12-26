@@ -1,22 +1,17 @@
 namespace flesh
 
-// What a finished model must not have, and no script means: pieces that nothing holds up, two surfaces in one place that flicker
-// where a game draws them, and shells whose faces look inward.
+// What a finished model must not have, and no script means: pieces that nothing holds up, and shells whose faces look inward. Two surfaces
+// in one place are found in `flush.blood`.
 
 /// Pieces that hang together but neither stand on the ground nor touch what does.
 priv struct Loose { pieces: u64, face: u64, near: u64, gap: f64, at: V3, above: f64, low: V3, high: V3 }
-/// A point where two faces that look the same way share a place, on the outside, and how much of that place it stands for.
-@derive(Copy)
-priv struct Shared { a: u64, b: u64, ta: u64, tb: u64, area: f64, at: V3 }
-
 /// How close two surfaces must be to touch, and to flicker, in shares of half the model's diagonal. A pixel in a review picture is
 /// about the first. A game's depth buffer can't tell the second apart.
 const TOUCH: f64 = 0.01
 const FLICKER: f64 = 0.0005
 
-/// Everything wrong with a whole model. Light passes the materials in `clear`. Replies with how many loose groups, shared places
-/// and wrong shells there are, then each: its numbers, and its places.
-@overflow(wrap) pub fn judge(m: Mesh, clear: [u64], mut out: Block) {
+/// The loose groups and wrong shells of a whole model. Replies with how many there are of each, then each: its numbers, and its places.
+@overflow(wrap) pub fn judge(m: Mesh, mut out: Block) {
     let tri = m.triangles()
     let n = tri.len() / 3
     let owner = m.owners()
@@ -51,7 +46,7 @@ const FLICKER: f64 = 0.0005
         of.push(k)
     }
     if n == 0 {
-        for _k in 0..3u64 { out.i.push(0) }
+        for _k in 0..2u64 { out.i.push(0) }
         return
     }
     let half = std.f64.max(high.sub(low).length() / 2.0, 1.0e-9)
@@ -59,74 +54,25 @@ const FLICKER: f64 = 0.0005
     let thin = half * FLICKER
     let grow = v3(thin / 2.0, thin / 2.0, thin / 2.0)
     let tree = Boxes.new([c[0].least(c[1]).least(c[2]).sub(grow) for c in corners], [c[0].most(c[1]).most(c[2]).add(grow) for c in corners], of)
-    let way = [c[1].sub(c[0]).cross(c[2].sub(c[0])).unit() for c in corners]
 
     let hold = Vec.with_capacity<u64>(count)
     for k in 0..count { hold.push(k) }
-    let shared = Vec.new<Shared>()
     for p in tree.pairs() {
-        // Exactly one way within half a degree. Surfaces that cross at more flicker in a line too thin to see.
-        if way[p.a].dot(way[p.b]) > 0.99996 {
-            if common(corners[p.a], corners[p.b], way[p.b], thin) is .Some(s) {
-                // The middle, and near each end of what they share: paint and what hides it may change on the way.
-                let each = s.0 / (s.1.len() + 1).to_f64()
-                let mid = v3(0.0, 0.0, 0.0)
-                for q in s.1 { mid = mid.add(q.mul(1.0 / s.1.len().to_f64())) }
-                shared.push(Shared { a: owner[tri[p.a * 3]], b: owner[tri[p.b * 3]], ta: p.a, tb: p.b, area: each, at: mid })
-                for q in s.1 { shared.push(Shared { a: owner[tri[p.a * 3]], b: owner[tri[p.b * 3]], ta: p.a, tb: p.b, area: each, at: mid.add(q.sub(mid).mul(0.7)) }) }
-            }
-        }
         let a = top_of(mut hold, of[p.a])
         let b = top_of(mut hold, of[p.b])
         if a != b && close(corners[p.a], corners[p.b], thin) { hold[b] = a }
     }
     let loose = loose_of(tree, corners, of, owner, tri, mut hold, piece_low, piece_high, low.y, touch)
 
-    let blocks = Vec.filled<bool>(n, true)
-    if m.find(MATERIAL) is .Some(l) {
-        for t in 0..n { for c in clear { if m.layers[l].data[owner[tri[t * 3]]].to_u64() == c { blocks[t] = false } } }
-    }
-    let far = half * 2.1
-    let seen = Vec.new<Shared>()
-    for s in shared {
-        // What lies buried in a third part never shows.
-        if in_sight(tree, corners, blocks, s.at.add(way[s.ta].mul(thin * 2.0)), way[s.ta], far) { seen.push(s) }
-    }
     let wrong = wrong_of(m, piece, count)
 
     out.i.push(loose.len().to_i32())
-    out.i.push(seen.len().to_i32())
     out.i.push((wrong.len() / 3).to_i32())
     for l in loose {
         out.i.push(l.pieces.to_i32())
         out.i.push(l.face.to_i32())
         out.i.push(if l.near == NONE { -1 } else { l.near.to_i32() })
         for x in [l.gap, l.at.x, l.at.y, l.at.z, l.above, l.low.x, l.low.y, l.low.z, l.high.x, l.high.y, l.high.z] { out.f.push(x) }
-    }
-    let color = m.find(COLOR)
-    let uv = m.find(UV)
-    for s in seen {
-        out.i.push(s.a.to_i32())
-        out.i.push(s.b.to_i32())
-        for x in [s.at.x, s.at.y, s.at.z, s.area] { out.f.push(x) }
-        for t in [s.ta, s.tb] {
-            let share = shares(corners[t], s.at)
-            let c = v3(0.0, 0.0, 0.0)
-            let (u, v) = (0.0f64, 0.0f64)
-            for k in 0..3u64 {
-                let at = tri[t * 3 + k]
-                if color is .Some(l) {
-                    let d = spot(m, l, at, owner)
-                    c = c.add(v3(m.layers[l].data[d], m.layers[l].data[d + 1], m.layers[l].data[d + 2]).mul(share[k]))
-                } else { c = c.add(v3(share[k], share[k], share[k])) }
-                if uv is .Some(l) {
-                    let d = spot(m, l, at, owner)
-                    u = u + m.layers[l].data[d] * share[k]
-                    v = v + m.layers[l].data[d + 1] * share[k]
-                }
-            }
-            for x in [c.x, c.y, c.z, u, v] { out.f.push(x) }
-        }
     }
     for k in 0..(wrong.len() / 3) {
         out.i.push(wrong[k * 3].to_i32())
@@ -278,63 +224,6 @@ const FLICKER: f64 = 0.0005
         }
     }
     out
-}
-
-/// Whether nothing solid stands in the way from `p` along `d`.
-@overflow(wrap) priv fn in_sight(tree: Boxes, corners: [[V3; 3]], blocks: [bool], p: V3, d: V3, far: f64) -> bool {
-    let near = Vec.new<u64>()
-    // In steps, so the box around a slanted line stays small.
-    for k in 0..8u64 {
-        let a = p.add(d.mul(far * k.to_f64() / 8.0))
-        let b = p.add(d.mul(far * (k + 1).to_f64() / 8.0))
-        tree.touching(a.least(b), a.most(b), mut near)
-        for t in near {
-            if !blocks[t] { continue }
-            let c = corners[t]
-            let e = c[1].sub(c[0])
-            let g = c[2].sub(c[0])
-            // Möller and Trumbore, 1997.
-            let h = d.cross(g)
-            let det = e.dot(h)
-            if det.abs() < 1.0e-300 { continue }
-            let s = p.sub(c[0])
-            let u = s.dot(h) / det
-            let q = s.cross(e)
-            let v = d.dot(q) / det
-            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && g.dot(q) / det > 0.0 { return false }
-        }
-    }
-    true
-}
-
-/// What two triangles that look one way share, seen along `up`, where they are no further apart than `thin`: the area and its
-/// corners.
-@overflow(wrap) priv fn common(x: [V3; 3], y: [V3; 3], up: V3, thin: f64) -> Option<(f64, Vec<V3>)> {
-    let part: Vec<V3> = [x[0], x[1], x[2]]
-    for k in 0..5u64 {
-        let next = Vec.with_capacity<V3>(part.len() + 1)
-        for i in 0..part.len() {
-            let p = part[i]
-            let q = part[if i + 1 == part.len() { 0 } else { i + 1 }]
-            let (dp, dq) = (inside_by(y, up, thin, k, p), inside_by(y, up, thin, k, q))
-            if dp >= 0.0 { next.push(p) }
-            if dp > 0.0 && dq < 0.0 || dp < 0.0 && dq > 0.0 { next.push(p.add(q.sub(p).mul(dp / (dp - dq)))) }
-        }
-        part = next
-        if part.len() < 3 { return .None }
-    }
-    let area = 0.0f64
-    for i in 1..part.len() - 1 { area = area + part[i].sub(part[0]).cross(part[i + 1].sub(part[0])).dot(up) / 2.0 }
-    if area <= thin * thin { return .None }
-    .Some((area, move part))
-}
-
-/// How far inside `p` is, of one of the five sides of the thin prism around `y`.
-@inline priv fn inside_by(y: [V3; 3], up: V3, thin: f64, k: u64, p: V3) -> f64 {
-    if k == 3 { return thin - p.sub(y[0]).dot(up) }
-    if k == 4 { return thin + p.sub(y[0]).dot(up) }
-    let along = y[if k == 2 { 0u64 } else { k + 1 }].sub(y[k])
-    up.cross(along).dot(p.sub(y[k]))
 }
 
 /// Whether two triangles come within `most` of each other.

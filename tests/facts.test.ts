@@ -3,9 +3,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { check } from "../src/ts/check.ts";
 import { facts, round } from "../src/ts/facts.ts";
+import { glb } from "../src/ts/glb.ts";
 import { load } from "../src/ts/kernel.ts";
 import { png } from "../src/ts/png.ts";
+import { box, join, type Shape } from "../src/ts/shape.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
@@ -137,4 +140,24 @@ test("what passes through, looks inward, leaves a slit or crowds an edge is foun
 test("nothing at all has facts too", () => {
   const f = facts(file(nodes({ name: "Empty" }), {}));
   assert.deepEqual([f.objects, f.parts, f.grid.faces], [[], 0, 0]);
+});
+
+test("a build says what the facts would have CatKit refuse, and nothing of slivers and like colours", () => {
+  const body = box(1, 1, 1).color("#c33");
+  const sign = box(0.4, 0.4, 0.4).at(0, 0, 0.3);
+  const cases: [string, Record<string, Shape>, boolean][] = [
+    ["flush", { body, sign: sign.color("#33c") }, true],
+    ["like colours", { body, sign: sign.color("#c33") }, false],
+    ["sunk", { body, sign: sign.at(0, 0, -0.05).color("#33c") }, false],
+    ["one part", { body: join(body, sign.color("#33c")) }, true],
+    ["a chip that leans a little", { body, sign: box(0.02, 0.4, 0.02).turn("y", 1.7).at(0, 0, 0.49).color("#33c") }, true],
+    ["a board that crosses", { body, sign: box(0.4, 0.4, 0.02).turn("y", 1.7).at(0, 0, 0.49).color("#33c") }, false],
+    ["a sliver", { body, sign: box(1, 1, 0.4).at(0.9995, 0.9995, 0.3).color("#33c") }, false],
+  ];
+  for (const [name, shapes, bad] of cases) {
+    const parts = Object.entries(shapes).map(([part, shape]) => ({ name: part, shape, parts: [] }));
+    const refused = facts(glb("model", parts).bytes).overlaps!.some((o) => !o.sameColor && o.samples >= 3);
+    const said = check(parts).notes.filter((n) => n.includes("flickers"));
+    assert.deepEqual([refused, said.length], [bad, bad ? 1 : 0], `${name}: ${said}`);
+  }
 });

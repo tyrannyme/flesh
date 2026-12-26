@@ -1,0 +1,73 @@
+namespace flesh
+
+/// A model of parts in materials of their own: 0 is red, 1 blue, 2 clear and 3 red as well.
+priv fn flat_on(parts: [Mesh], looks: [u64]) -> (u64, f64) {
+    let m = Mesh.empty()
+    let made = Vec.new<f64>()
+    let (points, faces) = (Vec.new<u64>(), Vec.new<u64>())
+    for k in 0..parts.len() {
+        beside(mut m, parts[k], v3(0.0, 0.0, 0.0))
+        points.push(parts[k].verts())
+        faces.push(parts[k].faces())
+        for _f in 0..parts[k].faces() { made.push(looks[k].to_f64()) }
+    }
+    m.layers.push(Layer { id: MATERIAL, on: ON_FACE, width: 1, mixes: false, data: move made })
+    let skins = [Matter { double: false, card: false, image: NONE, clear: k == 2, base: if k == 1 { v3(0.0, 0.0, 1.0) } else { v3(1.0, 0.0, 0.0) } } for k in 0..4u64]
+    let out = Block.new()
+    flush(m, points, faces, [false for _p in parts], Looks { skins: move skins, paints: [], whole: true }, mut out)
+    // What differs in colour: how many points of the even spread lie there, and the area.
+    let (n, area) = (0u64, 0.0f64)
+    for k in 0..out.i[0].to_u64() {
+        if out.i[k * 6 + 6] != 0 { continue }
+        n += out.i[k * 6 + 5].to_u64()
+        area = area + out.f[k * 7 + 7]
+    }
+    (n, area)
+}
+
+/// A box moved, and turned about its middle in the plane of x and z.
+priv fn put_box(w: f64, h: f64, d: f64, at: V3, turn: f64) -> Mesh {
+    let m = box(w, h, d)
+    let (s, c) = (std.f64.sin(turn), std.f64.cos(turn))
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        m.co[v * 3] = p.x * c + p.z * s + at.x
+        m.co[v * 3 + 1] = p.y + at.y
+        m.co[v * 3 + 2] = p.z * c - p.x * s + at.z
+    }
+    m
+}
+
+test "two surfaces in one plane are found where they show, and nowhere else" {
+    let big = box(1.0, 1.0, 1.0)
+    let front = put_box(0.4, 0.4, 0.4, v3(0.0, 0.0, 0.3), 0.0)
+    let r = flat_on([big.clone(), front.clone()], [0, 1])
+    assert r.0 >= 3 && (r.1 - 0.16).abs() < 0.001
+    // Nobody sees which of two is in front in one material. Two materials of one colour may still shine differently.
+    assert flat_on([big.clone(), front.clone()], [0, 0]).0 == 0
+    assert flat_on([big.clone(), front.clone()], [0, 3]).0 >= 3
+    // Standing on it: the faces look at each other.
+    assert flat_on([big.clone(), put_box(0.4, 0.4, 0.4, v3(0.0, 0.7, 0.0), 0.0)], [0, 1]).0 == 0
+    // A third box covers it, unless it is clear.
+    let over = put_box(0.6, 0.6, 0.2, v3(0.0, 0.0, 0.55), 0.0)
+    assert flat_on([big.clone(), front.clone(), over.clone()], [0, 1, 0]).0 == 0
+    assert flat_on([big.clone(), front.clone(), over.clone()], [0, 1, 2]).0 >= 3
+    // A little further out than a game can tell apart, and then enough.
+    assert flat_on([big.clone(), put_box(0.4, 0.4, 0.4, v3(0.0, 0.0, 0.3003), 0.0)], [0, 1]).0 >= 3
+    assert flat_on([big.clone(), put_box(0.4, 0.4, 0.4, v3(0.0, 0.0, 0.302), 0.0)], [0, 1]).1 == 0.0
+}
+
+test "faces that lean apart a little flicker where they stay together, not where they cross" {
+    let big = box(1.0, 1.0, 1.0)
+    let lean = 0.03f64
+    assert flat_on([big.clone(), put_box(0.02, 0.4, 0.02, v3(0.0, 0.0, 0.49), lean)], [0, 1]).0 >= 3
+    assert flat_on([big.clone(), put_box(0.4, 0.4, 0.02, v3(0.0, 0.0, 0.49), lean)], [0, 1]).0 == 0
+}
+
+test "a small patch that two large faces share is found by its area, and a sliver has next to none" {
+    let a = box(1.0, 1.0, 0.02)
+    let corner = flat_on([a.clone(), put_box(1.0, 1.0, 0.02, v3(0.97, 0.97, 0.0), 0.0)], [0, 1])
+    // Both sides of the boards, or one.
+    assert corner.1 > 0.0008
+    assert flat_on([a.clone(), put_box(1.0, 1.0, 0.02, v3(0.999, 0.999, 0.0), 0.0)], [0, 1]).1 < 0.00001
+}

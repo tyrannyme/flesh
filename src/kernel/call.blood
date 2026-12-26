@@ -99,6 +99,7 @@ const SHELTER: i32 = 47
 const SUBDIVIDE: i32 = 48
 const CROSSING: i32 = 49
 const FACTS: i32 = 50
+const FLUSH: i32 = 51
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -199,13 +200,11 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             measure(m, mut out)
         }
         JUDGE => {
-            let clear = Vec.new<u64>()
-            let count = r.count()
-            for _k in 0..count { clear.push(r.count()) }
-            judge(r.mesh(), clear, mut out)
+            judge(r.mesh(), mut out)
         }
         DRAW => draw(mut r, mut out)
         FACTS => read_facts(mut r, mut out)
+        FLUSH => read_flush(mut r, mut out)
         NORMALS => {
             let m = r.mesh()
             out.mesh(shaded(m))
