@@ -1,0 +1,44 @@
+namespace flesh
+
+test "a leg bends around its knee, and never follows the leg beside it" {
+    // Two legs a hand apart, with rings of points all the way down.
+    let ring: Vec<f64> = []
+    for k in 0..21u64 {
+        ring.push(0.1)
+        ring.push(k.to_f64() * 0.05)
+    }
+    let leg = lathe(ring, 12, false)
+    let both = Mesh { co: [], starts: [0], corners: [], layers: [] }
+    for side in 0..2u64 {
+        let first = both.verts()
+        for v in 0..leg.verts() { let _ = both.vert(leg.at(v).add(v3(if side == 0 { -0.105 } else { 0.105 }, 0.0, 0.0))) }
+        for f in 0..leg.faces() {
+            let loop_ = [leg.corners[c] + first for c in leg.starts[f]..leg.starts[f + 1]]
+            both.face(loop_)
+        }
+    }
+    let ends: Vec<V3> = []
+    for x in [-0.105f64, 0.105] {
+        for y in [1.0f64, 0.5, 0.5, 0.0] { ends.push(v3(x, y, 0.0)) }
+    }
+    let on: Vec<u64> = [NONE, 0, NONE, 2]
+    let out = Block.new()
+    follow(both, ends, on, mut out)
+    let n = both.verts()
+    assert out.f.len() == n * 5
+    let shared = 0u64
+    for v in 0..n {
+        let p = both.at(v)
+        let sum = 0.0f64
+        for k in 0..4u64 { sum = sum + out.f[v * 4 + k] }
+        assert (sum - 1.0).abs() < 1.0e-9
+        let own = if v < n / 2 { 0u64 } else { 2u64 }
+        assert out.f[v * 4 + own] + out.f[v * 4 + own + 1] > 0.999999
+        let shin = out.f[v * 4 + own + 1]
+        if p.y > 0.7 { assert shin == 0.0 }
+        if p.y < 0.3 { assert shin == 1.0 }
+        if (p.y - 0.5).abs() < 0.001 { assert (shin - 0.5).abs() < 0.01 }
+        if shin > 0.0 && shin < 1.0 { shared += 1 }
+    }
+    assert shared > 24
+}

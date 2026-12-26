@@ -46,15 +46,16 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
     return views.length - 1;
   };
   const accessor = (bytes: Uint8Array, more: object, target?: number) => accessors.push({ bufferView: store(bytes, target), ...more }) - 1;
-  // Parts by name, for bones and clips: undefined when two share it.
+  // Parts by path, such as `arm.hand`, and by name, for bones and clips: undefined when two share it.
+  const paths = new Map<string, { at: number; rest: Matrix; part: Part } | undefined>();
   const named = new Map<string, { at: number; rest: Matrix; part: Part } | undefined>();
   const find = (part: string, who: string) => {
-    const found = named.get(part);
+    const found = paths.get(part) ?? named.get(part);
     if (found) return found;
-    if (named.has(part)) throw new Error(`${who} moves "${part}", but two parts have that name. Give each its own.`);
+    if (named.has(part)) throw new Error(`${who} moves "${part}", but two parts have that name. Give each its own, or say which by its path, as in "arm.hand".`);
     throw new Error(`${who} moves "${part}", which is no part of the model. Parts: ${[...named.keys()].slice(0, 12).join(", ")}.`);
   };
-  const node = (part: Part, above: Matrix): number => {
+  const node = (part: Part, above: Matrix, group: string): number => {
     const at = nodes.push({}) - 1;
     const rigged = part.skeleton !== undefined;
     if (rigged && part.place) throw new Error(`"${part.name}" is bent by a skeleton, so it stands in the model and takes no place of its own.`);
@@ -128,11 +129,13 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
     const written = made as { translation?: Point; rotation?: Place["turn"]; scale?: Point };
     const rest = times(above, placed({ ...(written.translation && { at: written.translation }), ...(written.rotation && { turn: written.rotation }), ...(written.scale && { scale: written.scale }) }));
     named.set(part.name, named.has(part.name) ? undefined : { at, rest, part });
-    if (part.parts.length) made["children"] = part.parts.map((p) => node(p, rest));
+    const path = group + part.name;
+    if (group) paths.set(path, paths.has(path) ? undefined : { at, rest, part });
+    if (part.parts.length) made["children"] = part.parts.map((p) => node(p, rest, `${path}.`));
     nodes[at] = made;
     return at;
   };
-  const roots = parts.map((p) => node(p, NOWHERE));
+  const roots = parts.map((p) => node(p, NOWHERE, ""));
   const floats = (from: ArrayLike<number>) => new Uint8Array(Float32Array.from(from).buffer);
   const skins = skeletons.map(({ name: skeleton, bones }) => {
     const who = `Skeleton "${skeleton}"`;

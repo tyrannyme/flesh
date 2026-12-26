@@ -1,0 +1,92 @@
+// Bones, morphs and clips as scripts write them. Run with `node --test tests/motion.test.ts`.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import { glb, type Part } from "../src/ts/glb.ts";
+import { load, WEIGHT } from "../src/ts/kernel.ts";
+import { moving, type Moving } from "../src/ts/motion.ts";
+import { ball, box, join, rod, tube, type Shape } from "../src/ts/shape.ts";
+import { worn } from "../src/ts/worn.ts";
+
+if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
+
+const bones = { hip: { from: [0, 1, 0], to: [0, 0.5, 0] }, knee: { to: [0, 0, 0], on: "hip" } } as const;
+const limb = () => tube([[0, 1, 0], [0, 0.8, 0], [0, 0.6, 0], [0, 0.5, 0], [0, 0.4, 0], [0, 0.2, 0], [0, 0, 0]], 0.08, 8);
+const kick = { knee: { 0: {}, 1: { turn: [90, 0, 0] } } } as const;
+const all = (parts: Part[]): Part[] => parts.flatMap((p) => [p, ...all(p.parts)]);
+const find = (parts: Part[], name: string) => all(parts).find((p) => p.name === name)!;
+const file = (m: Moving) => glb("model", m.parts, m).bytes;
+const near = (a: readonly number[], b: readonly number[], by = 1e-6) => a.forEach((x, i) => assert.ok(Math.abs(x - b[i]!) < by, `${a} is not ${b}`));
+
+test("a leg bends at its knee without being told how, and its foot goes where the bone goes", () => {
+  const m = moving({ leg: limb() }, { bones, clips: { kick } });
+  const { low, high } = find(m.at("kick", 1), "leg").shape!.bounds;
+  near([low[2], high[1]], [-0.5, 1], 1e-3);
+  assert.ok(low[1] > 0.38, "the shin is level");
+  near(find(m.at("kick", 0), "leg").shape!.bounds.low, limb().bounds.low);
+});
+
+test("what a shape says of bones and morphs stays with it when it is joined, cut, moved and worn", () => {
+  const said = (s: Shape) => s.follow((p) => (p[1] > 0.5 ? { hip: 1 } : { knee: 3 }));
+  const eye = ball(0.05, 8).at(0, 0.9, 0.1).morph("blink", ([x, y, z]) => [x, 0.9 + (y - 0.9) * 0.1, z]);
+  const cut = said(limb()).cut(box(0.05, 0.05, 1).up(0.25));
+  const one = join(cut, eye.follow("hip"), rod([0, 0.1, 0], [0, 0.1, 0.4], 0.02).follow("knee"));
+  for (const parts of [{ one }, worn({ one }, 0.4)]) {
+    const m = moving(parts, { bones, clips: { kick, wink: { one: { 0: {}, 0.2: { blink: 1 } } } } });
+    const s = find(m.parts, "one").shape!;
+    const pull = s.mesh.layers.find((l) => l.id === WEIGHT)!;
+    const at = s.points;
+    let mixed = 0;
+    for (let v = 0; v < at.length; v++) {
+      const [hip, knee] = pull.data.subarray(v * 2, v * 2 + 2);
+      assert.ok(Math.abs(hip! + knee! - 1) < 1e-9);
+      if (Math.abs(at[v]![1] - 0.5) > 0.11) near([hip!, knee!], at[v]![1] > 0.5 ? [1, 0] : [0, 1]);
+      else mixed++;
+    }
+    assert.ok(mixed < at.length / 2);
+    const shut = find(m.at("wink", 0.2), "one").shape!.points;
+    const lids = at.flatMap((p, v) => (Math.hypot(p[0], p[1] - 0.9, p[2] - 0.1) < 0.051 ? [Math.abs(shut[v]![1] - 0.9)] : []));
+    near([Math.max(...lids)], [0.005], 1e-3);
+  }
+});
+
+test("a morph turns and flips with its shape", () => {
+  const s = box(1, 1, 1).morph("long", ([x, y, z]) => [x > 0 ? x + 1 : x, y, z]);
+  const reach = (t: Shape) => find(moving({ t }, { clips: { go: { t: { 0: {}, 1: { long: 1 } } } } }).at("go", 1), "t").shape!.bounds;
+  near(reach(s.flip()).low, [-1.5, -0.5, -0.5]);
+  near(reach(s.turn("y", 90)).low, [-0.5, -0.5, -1.5]);
+  near(reach(s.move(([x, y, z]) => [2 * x, y, z])).high, [3, 0.5, 0.5]);
+});
+
+test("a part held by one bone hangs on it, and moves stiffly", () => {
+  const m = moving({ leg: limb(), boot: box(0.1, 0.1, 0.3).follow("knee") }, { bones, clips: { kick } });
+  assert.ok(find(find(m.parts, "knee").parts, "boot"));
+  near(find(m.at("kick", 1), "boot").shape!.size, [0.1, 0.3, 0.1]);
+});
+
+test("keys ease, unless the clip says not to", () => {
+  const go = (ease?: boolean) => moving({ lid: box(1, 1, 1) }, { clips: { go: { ...(ease === undefined ? {} : { ease }), lid: { 0: {}, 1: { move: [0, 1, 0] } } } } });
+  const height = (m: Moving, t: number) => find(m.at("go", t), "lid").shape!.middle[1];
+  near([height(go(), 0.2), height(go(), 0.5), height(go(false), 0.2)], [0.104, 0.5, 0.2]);
+});
+
+test("a moving model gives the same file twice", () => {
+  const make = () => file(moving(worn({ leg: limb(), boot: box(0.2, 0.1, 0.3).round(0.03).follow("knee") }, 0.3), { bones, clips: { kick } }));
+  assert.deepEqual(make(), make());
+});
+
+test("what can't move says why, and what to write", () => {
+  const leg = limb();
+  const no = (make: () => unknown, ...words: RegExp[]) => assert.throws(make, (e: Error) => (words.forEach((w) => assert.match(e.message, w)), true));
+  no(() => moving({ loop: leg }), /part can't be named "loop"/);
+  no(() => moving({ leg }, { bones: { loop: { from: [0, 0, 0], to: [0, 1, 0] } } }), /bone can't be named "loop"/);
+  no(() => moving({ hip: leg }, { bones }), /"hip" is both a part and a bone/);
+  no(() => moving({ leg, moon: ball(0.1).up(9) }, { bones }), /moon reaches .* m away from every bone/, /moon\.follow\("hip"\)/);
+  no(() => moving({ leg: leg.follow("ankle") }, { bones }), /leg follows "ankle", which is no bone/, /hip, knee/);
+  no(() => moving({ leg }, { bones, clips: { go: { loop: true, ...kick } } }), /loops, but knee ends in another pose/);
+  no(() => moving({ leg }, { bones, clips: { go: { leg: { 0: { turn: [1, 0, 0] } } } } }), /leg bends with the bones/);
+  no(() => moving({ leg }, { bones, clips: { go: { toe: { 0: {} } } } }), /"toe", which is no part and no bone/);
+  no(() => moving({ leg }, { bones, clips: { go: { leg: { 0: { smile: 1 } } } } }), /has "smile"/, /leg\.morph\("smile"/);
+  no(() => leg.morph("turn", (p) => p), /means something else in a clip/);
+});

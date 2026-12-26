@@ -2,6 +2,7 @@ import { registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Part } from "./glb.ts";
+import { Moving } from "./motion.ts";
 import { beside } from "./text.ts";
 import { partsOf, refuse, same } from "./script.ts";
 
@@ -25,12 +26,12 @@ export function steady(): void {
 }
 
 /** Runs a script and gives the parts it exports. */
-export async function run(file: string): Promise<{ name: string; parts: Part[] }> {
+export async function run(file: string): Promise<{ name: string; parts: Part[]; motion?: Moving }> {
   turn++;
   beside(path.dirname(path.resolve(file)));
   const url = pathToFileURL(path.resolve(file)).href;
   within = url.slice(0, url.lastIndexOf("/") + 1);
   const made = ((await import(url)) as { default?: unknown }).default;
   const name = path.basename(file).replace(/\.[^.]+$/, "");
-  return { name, parts: partsOf(made, name) };
+  return { name, parts: partsOf(made, name), ...(made instanceof Moving ? { motion: made } : {}) };
 }

@@ -1,5 +1,6 @@
 import type { Part } from "./glb.ts";
 import { maths } from "./kernel.ts";
+import { Moving } from "./motion.ts";
 import { Shape } from "./shape.ts";
 
 export const refuse = (what: string, instead: string) => () => {
@@ -21,6 +22,7 @@ export function same(): Partial<Math> {
 /** What a script exports, as named parts. */
 export function partsOf(made: unknown, name: string): Part[] {
   if (made === undefined) throw new Error("The script exports nothing. End it with: export default { seat, legs }");
+  if (made instanceof Moving) return made.still;
   if (made instanceof Shape) return [{ name, shape: made, parts: [] }];
   const parts = within(made, "");
   if (!parts.length) throw new Error("The script exports an empty model.");
@@ -28,6 +30,7 @@ export function partsOf(made: unknown, name: string): Part[] {
 }
 
 function within(from: unknown, place: string): Part[] {
+  if (from instanceof Moving) throw new Error(`${place} is a moving model inside another one. Put all parts in one: export default moving({ … }, { bones, clips }).`);
   if (!from || typeof from !== "object") throw new Error(`${place || "The export"} is ${JSON.stringify(from)}, not a shape.`);
   return Object.entries(from).map(([name, value]) =>
     value instanceof Shape ? { name, shape: value, parts: [] } : { name, parts: within(value, place ? `${place}.${name}` : name) },

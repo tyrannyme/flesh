@@ -122,6 +122,17 @@ function need(call: string, name: string, x: number, least = -Infinity): number 
   return x;
 }
 
+// A bone or a morph that a shape names travels as a layer of its own on its points, so it survives whatever is done to the shape,
+// and shapes that name different ones can be joined.
+const named: { kind: "bone" | "morph"; name: string }[] = [];
+const FIRST = 1000;
+/** The bone or morph that a layer is about, if it is about one. */
+export const carried = (id: number) => named[id - FIRST];
+function layerOf(kind: "bone" | "morph", name: string): number {
+  const at = named.findIndex((n) => n.kind === kind && n.name === name);
+  return FIRST + (at >= 0 ? at : named.push({ kind, name }) - 1);
+}
+
 /** What a boolean says of a shape that can't be cut. */
 const NOT_A_PLACE = 3;
 
@@ -179,7 +190,55 @@ export class Shape {
       next[i + 1] = need("move", "y", p[1]);
       next[i + 2] = need("move", "z", p[2]);
     }
-    return new Shape({ ...this.mesh, co: next }, this.origin);
+    const from = this.mesh.co;
+    // A morph still ends where `f` puts the place it went to before.
+    const layers = this.#morphs((d, i) => {
+      if (!d[0] && !d[1] && !d[2]) return d;
+      const p = f([from[i]! + d[0], from[i + 1]! + d[1], from[i + 2]! + d[2]]);
+      return [p[0] - next[i]!, p[1] - next[i + 1]!, p[2] - next[i + 2]!];
+    });
+    return new Shape({ ...this.mesh, co: next, layers }, this.origin);
+  }
+  #morphs(f: (d: Point, i: number) => Point): Layer[] {
+    return this.mesh.layers.map((l) => {
+      if (carried(l.id)?.kind !== "morph") return l;
+      const data = new Float64Array(l.data.length);
+      for (let i = 0; i < data.length; i += 3) data.set(f([l.data[i]!, l.data[i + 1]!, l.data[i + 2]!], i), i);
+      return { ...l, data };
+    });
+  }
+
+  /** Which bones move it, once the model is `moving`: `sword.follow("hand")` holds it stiffly to one, and
+   * `leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] }))` shares each point between some. Where `f` gives nothing, a point follows the
+   * bones near it, as all do without this. */
+  follow(bones: string | ((p: Point) => { [bone: string]: number } | undefined | void)): Shape {
+    if (typeof bones !== "string" && typeof bones !== "function") throw new Error('follow: name a bone, as in sword.follow("hand"), or give a function: leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] })).');
+    const pull = new Map<string, Float64Array>();
+    const n = this.mesh.co.length / 3;
+    this.points.forEach((p, v) => {
+      for (const [bone, much] of Object.entries((typeof bones === "string" ? { [bones]: 1 } : bones(p)) ?? {})) {
+        if (typeof much !== "number" || !(much >= 0) || much === Infinity) throw new Error(`follow: "${bone}" pulls the point [${p.map((x) => +x.toFixed(3)).join(", ")}] by ${much}. It must be 0 or more.`);
+        if (!pull.has(bone)) pull.set(bone, new Float64Array(n));
+        pull.get(bone)![v] = much;
+      }
+    });
+    const layers = this.mesh.layers.filter((l) => carried(l.id)?.kind !== "bone");
+    for (const [bone, data] of pull) layers.push({ id: layerOf("bone", bone), on: 0, width: 1, mixes: true, data });
+    return new Shape({ ...this.mesh, layers }, this.origin);
+  }
+
+  /** Another form it can take on, by name, for a clip to turn on and off: `face.morph("blink", (p) => [p[0], p[1] * 0.2, p[2]])`.
+   * `f` says where each point goes. */
+  morph(name: string, f: (p: Point) => Point): Shape {
+    if (["move", "turn", "scale", "loop", "ease"].includes(name)) throw new Error(`morph: "${name}" means something else in a clip. Give the morph another name.`);
+    const id = layerOf("morph", name);
+    const data = new Float64Array(this.mesh.co.length);
+    this.points.forEach((p, v) => {
+      const to = f(p);
+      for (let a = 0; a < 3; a++) data[v * 3 + a] = need(`morph ${name}`, "xyz"[a]!, to?.[a]!) - p[a]!;
+    });
+    if (data.every((d) => d === 0)) throw new Error(`morph ${name}: it moves no point.`);
+    return new Shape({ ...this.mesh, layers: [...this.mesh.layers.filter((l) => l.id !== id), { id, on: 0, width: 3, mixes: true, data }] }, this.origin);
   }
 
   at(x: number, y: number, z: number): Shape {
@@ -248,7 +307,8 @@ export class Shape {
     const [ox, oy, oz] = this.origin;
     const det =
       m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!);
-    const mesh = { ...this.mesh, co: next };
+    const way = (d: Point, r: number) => m[r * 4]! * d[0] + m[r * 4 + 1]! * d[1] + m[r * 4 + 2]! * d[2];
+    const mesh = { ...this.mesh, co: next, layers: this.#morphs((d) => [way(d, 0), way(d, 1), way(d, 2)]) };
     return new Shape(det < 0 ? reversed(mesh) : mesh, [to(ox, oy, oz, 0), to(ox, oy, oz, 1), to(ox, oy, oz, 2)]);
   }
 

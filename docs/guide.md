@@ -156,6 +156,36 @@ bands. A list in place of a colour repeats around it:
 
 Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens all of them, `.flat()` none.
 
+## Moving
+
+`moving` gives a model bones, and clips that a game plays by name. Colour, paint and `worn` come first.
+
+```ts
+export default moving(worn({ body, head, eyes, armR: arm, armL: arm.flip(), wand: wand.follow("handR") }, 0.3), {
+  bones: {
+    spine: { from: [0, 0.6, 0], to: [0, 1.15, 0] },
+    upperR: { from: [0.24, 1.1, 0], to: [0.4, 0.84, 0], on: "spine" }, // hangs on the spine
+    handR: { to: [0.46, 0.58, 0], on: "upperR" },                      // starts where upperR ends
+  },
+  clips: {
+    wave: { // at each second, how far it is from how it was made
+      upperR: { 0: {}, 0.4: { turn: [0, 0, 100] }, 1.6: { turn: [0, 0, 100] }, 2: {} },
+      handR: { 0.4: {}, 0.7: { turn: [0, 0, 50] }, 1: {}, 1.3: { turn: [0, 0, 50] }, 1.6: {} },
+      eyes: { 0.9: {}, 1: { blink: 1 }, 1.1: {} },
+    },
+    breathe: { loop: true, spine: { 0: {}, 1: { move: [0, 0.01, 0] }, 2: {} } }, // ends as it starts
+  },
+});
+```
+
+- A pose has `move` (metres), `turn` (degrees around x, y and z) and `scale`. A bone turns around its `from`, and takes what hangs
+  on it along. Without bones, clips move parts: a lid turns around its `.pivot`.
+- Every point follows the bones near it. A limb needs a few rings of points around each joint to bend. `sword.follow("handR")` holds
+  a part stiffly to one bone, and `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say.
+- `eyes.morph("blink", ([x, y, z]) => [x, 1.4 + (y - 1.4) * 0.1, z])` gives a shape another form, for a clip to turn on from 0 to 1.
+- Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
+- `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides.
+
 ## What makes it good
 
 - **Silhouette first.** It should be known by its outline. Get the big forms and their proportions right, look, and only

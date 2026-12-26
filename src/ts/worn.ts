@@ -1,4 +1,5 @@
 import { type Mesh } from "./kernel.ts";
+import { Moving } from "./motion.ts";
 import { join, noise, Shape, type Here, type Ink, type Mixed, type Point } from "./shape.ts";
 
 /** Parts by name, as a script exports them. */
@@ -10,6 +11,7 @@ export function paint<T extends Shape | Parts>(model: T, f: (p: Point, here: Her
   const all: Shape[] = [];
   const walk = (x: Shape | Parts, name: string): void => {
     if (x instanceof Shape) return void all.push(x);
+    if (x instanceof Moving) throw new Error("A moving model can't be painted or worn any more. Do that first: moving(worn({ body, arm }), { clips }).");
     if (!x || typeof x !== "object") throw new Error(`paint: ${name || "the model"} is not a shape.`);
     for (const [k, v] of Object.entries(x)) walk(v, name ? `${name}.${k}` : k);
   };
@@ -63,7 +65,7 @@ export function worn<T extends Shape | Parts>(model: T, amount = 0.5, { size = 1
       high[a] = Math.max(high[a]!, x.bounds.high[a]!);
     }
   };
-  measure(model);
+  if (!(model instanceof Moving)) measure(model);
   const big = Math.hypot(...low.map((l, a) => high[a]! - l));
   const tall = high[1]! - low[1]!;
   const step = (x: number, from: number, to: number) => {

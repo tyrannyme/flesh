@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import type { Part } from "./glb.ts";
 import type { Point } from "./shape.ts";
 
 const began = performance.now();
 const args = process.argv.slice(2);
 const values: Record<string, string> = {};
-for (const flag of ["--close", "--only"]) {
+for (const flag of ["--close", "--only", "--at"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
@@ -19,6 +20,7 @@ if (!file || args.includes("--help")) {
 
   --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
   --only door,frame    also a picture of these parts alone, to see what the others hide
+  --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
 `);
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
 }
@@ -28,20 +30,20 @@ if (file === "guide") {
 }
 const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
-const { picture } = await import("./picture.ts");
+const { moments, picture } = await import("./picture.ts");
 const { png } = await import("./png.ts");
 const { check, flat, metres } = await import("./check.ts");
 const clock = performance.now.bind(performance);
 steady();
 try {
   if (!fs.existsSync(file)) throw new Error("There is no such file.");
-  const { name, parts } = await run(file);
-  const { bytes, triangles } = glb(name, parts);
-  const image = png(picture(parts));
+  const { name, parts: still, motion } = await run(file);
+  const { bytes, triangles } = motion ? glb(name, motion.parts, motion) : glb(name, still);
+  const image = png(picture(still));
   const to = path.join(path.dirname(file), name);
   fs.writeFileSync(`${to}.glb`, bytes);
   fs.writeFileSync(`${to}.png`, image);
-  const { size, parts: list, notes, ideas } = check(parts);
+  const { size, parts: list, notes, ideas } = check(still);
   const big = Math.max(...size);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
   console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${(bytes.length / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
@@ -55,8 +57,27 @@ try {
     }
     if (list.length > 24) console.log(`  and ${list.length - 24} more parts`);
   }
+  for (const c of motion?.clips ?? []) {
+    const moved = [...new Set(c.tracks.map((t) => t.part.split(".").pop()!))];
+    console.log(`  clip ${c.name}  ${metres(motion!.long(c.name))} s${c.loop ? ", looping" : ""}  moves ${moved.slice(0, 12).join(", ")}${moved.length > 12 ? ` and ${moved.length - 12} more` : ""}`);
+  }
   const drawn = [`${to}.png`];
-  if (Object.keys(values).length) {
+  let parts = still;
+  let strip: Part[][] | undefined;
+  if (values["--at"] !== undefined) {
+    if (!motion) throw new Error("--at draws a moment of a clip, and this model has none. End it with moving(parts, { clips }).");
+    const [clip = "", ...rest] = values["--at"].split(",");
+    const seconds = Number(rest[0] ?? 0);
+    if (rest.length > 1 || !Number.isFinite(seconds)) throw new Error("--at takes a clip, and a second if you like: --at wave,0.4.");
+    const long = motion.long(clip);
+    // The end of a loop is its start again.
+    if (!rest.length) strip = Array.from({ length: 6 }, (_, i) => motion.at(clip, (long * i) / (motion.clips.find((c) => c.name === clip)!.loop ? 6 : 5)));
+    else parts = motion.at(clip, seconds);
+  }
+  if (strip) {
+    fs.writeFileSync(`${to}-at.png`, png(moments(strip)));
+    drawn.push(`${to}-at.png`);
+  } else if (Object.keys(values).length) {
     const all = flat(parts);
     const named = (text: string) =>
       text.split(",").flatMap((n) => {
@@ -75,10 +96,11 @@ try {
       const far = (end: "low" | "high", pick: (...x: number[]) => number): Point => [pick(...near.map((b) => b[end][0])), pick(...near.map((b) => b[end][1])), pick(...near.map((b) => b[end][2]))];
       frame = { low: far("low", Math.min), high: far("high", Math.max) };
     }
-    fs.writeFileSync(`${to}-close.png`, png(picture(only, frame ? { frame } : {})));
-    drawn.push(`${to}-close.png`);
+    const extra = `${to}-${values["--close"] || values["--only"] ? "close" : "at"}.png`;
+    fs.writeFileSync(extra, png(picture(only, frame ? { frame } : {})));
+    drawn.push(extra);
   }
-  for (const note of notes) console.log(`! ${note}`);
+  for (const note of [...notes, ...(motion?.notes ?? [])]) console.log(`! ${note}`);
   for (const idea of ideas) console.log(`? ${idea}`);
   console.log(`${to}.glb\n${drawn.join("\n")}`);
 } catch (error) {

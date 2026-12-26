@@ -82,6 +82,7 @@ const UNWRAP: i32 = 23
 const NORMALS: i32 = 40
 const WEIGHTED: i32 = 41
 const TRIANGLES: i32 = 42
+const FOLLOW: i32 = 43
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -175,6 +176,18 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let even = r.int() != 0
             let m = r.mesh()
             for c in if even { m.even_triangles() } else { m.triangles() } { out.i.push(c.to_i32()) }
+        }
+        FOLLOW => {
+            let bones = r.count()
+            let on = Vec.with_capacity<u64>(bones)
+            for _k in 0..bones {
+                let k = r.int()
+                on.push(if k < 0 { NONE } else { k.to_u64() })
+            }
+            let ends = Vec.with_capacity<V3>(bones * 2)
+            for _k in 0..(bones * 2) { ends.push(r.point()) }
+            let m = r.mesh()
+            follow(m, ends, on, mut out)
         }
         _ => { return false }
     }

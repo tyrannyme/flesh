@@ -64,3 +64,17 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   if (low) for (let v = 1; v < from.length; v++) for (let y = 0; y < size; y++) rgb.fill(255, (y * width + v * size - 2) * 3, (y * width + v * size + 2) * 3);
   return { width, height: size, rgb };
 }
+
+/** Moments of a movement side by side, all from the front three-quarter view and at one scale. */
+export function moments(each: Part[][], size = 480): { width: number; height: number; rgb: Uint8Array } {
+  const all = each.map((parts) => join(...everything(parts)).bounds);
+  const far = (end: "low" | "high", pick: (...x: number[]) => number) => [0, 1, 2].map((a) => pick(...all.map((b) => b[end][a]!))) as unknown as Point;
+  const frame = { low: far("low", Math.min), high: far("high", Math.max) };
+  const width = size * each.length;
+  const rgb = new Uint8Array(width * size * 3);
+  each.forEach((parts, k) => {
+    const one = picture(parts, { size, from: [FOUR[0]!], frame });
+    for (let y = 0; y < size; y++) rgb.set(one.rgb.subarray(y * size * 3, (y + 1) * size * 3), (y * width + k * size) * 3);
+  });
+  return { width, height: size, rgb };
+}

@@ -1,0 +1,194 @@
+namespace flesh
+
+// Which bones move a point, for shapes that say nothing about it.
+//
+// A point follows the nearest bone, and near a joint it shares with the bones that hang together there. Only its place counts,
+// so a boot and the leg inside it move alike. How near is counted in the thickness of the limb around each bone, so the skin of
+// a wide body doesn't follow the thin arm that starts in it. The way to a bone is longer through the air, so a hand beside a hip
+// stays a hand.
+
+/// Air counts this many times more.
+const AIR: f64 = 4.0
+/// Bones share where they are nearly as near: within this many thicknesses.
+const SHARE: f64 = 0.5
+
+/// For every vertex, how much each bone moves it, all adding up to 1. Then how far each vertex is from its bone. Bones go from
+/// `ends[2k]` to `ends[2k + 1]` and hang on bone `on[k]`, or on none.
+@overflow(wrap) pub fn follow(m: Mesh, ends: [V3], on: [u64], mut out: Block) {
+    let bones = on.len()
+    let n = m.verts()
+    let tri = m.triangles()
+    let low = Vec.with_capacity<V3>(tri.len() / 3)
+    let high = Vec.with_capacity<V3>(tri.len() / 3)
+    let least = m.at(0)
+    let most = m.at(0)
+    for v in 0..n {
+        least = least.least(m.at(v))
+        most = most.most(m.at(v))
+    }
+    for t in 0..(tri.len() / 3) {
+        let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+        low.push(a.least(b).least(c))
+        high.push(a.most(b).most(c))
+    }
+    let boxes = Boxes.new(move low, move high, Vec.filled<u64>(tri.len() / 3, NONE))
+    let size = most.sub(least).length()
+    // The way to each bone through the shape. Below 0 where nobody asked yet.
+    let way = Vec.filled<f64>(n * bones, -1.0)
+    let mine = Vec.with_capacity<u64>(n)
+    let found = Vec.new<u64>()
+    let thick = thickness(m, tri, boxes, ends, size)
+    for v in 0..n {
+        let p = m.at(v)
+        let straight = [toward(p, ends[k * 2], ends[k * 2 + 1]).sub(p).length() / thick[k] for k in 0..bones]
+        let best = NONE
+        while true {
+            // The nearest that might still win.
+            let next = NONE
+            for k in 0..bones {
+                if way[v * bones + k] < 0.0 && (next == NONE || straight[k] < straight[next]) { next = k }
+            }
+            if next == NONE { break }
+            if best != NONE && straight[next] >= way[v * bones + best] { break }
+            way[v * bones + next] = through(m, tri, boxes, p, toward(p, ends[next * 2], ends[next * 2 + 1]), size, mut found) / thick[next]
+            if best == NONE || way[v * bones + next] < way[v * bones + best] { best = next }
+        }
+        mine.push(best)
+    }
+    let far = Vec.with_capacity<f64>(n)
+    for v in 0..n {
+        let p = m.at(v)
+        let b = mine[v]
+        let near = way[v * bones + b]
+        let sum = 1.0f64
+        let share = Vec.filled<f64>(bones, 0.0)
+        share[b] = 1.0
+        for k in 0..bones {
+            if on[k] != b && on[b] != k { continue }
+            let to = toward(p, ends[k * 2], ends[k * 2 + 1])
+            if to.sub(p).length() / thick[k] - near >= SHARE { continue }
+            if way[v * bones + k] < 0.0 { way[v * bones + k] = through(m, tri, boxes, p, to, size, mut found) / thick[k] }
+            let t = 1.0 - (way[v * bones + k] - near) / SHARE
+            if t <= 0.0 { continue }
+            share[k] = t * t * (3.0 - 2.0 * t)
+            sum = sum + share[k]
+        }
+        for s in share { out.f.push(s / sum) }
+        far.push(toward(p, ends[b * 2], ends[b * 2 + 1]).sub(p).length())
+    }
+    out.f.append_copy(far)
+}
+
+/// How far the skin is around each bone: the middle one of many looks sideways from it. A bone that sees no skin gets what the
+/// others have on average.
+@overflow(wrap) priv fn thickness(m: Mesh, tri: [u64], boxes: Boxes, ends: [V3], size: f64) -> Vec<f64> {
+    let out = Vec.new<f64>()
+    let found = Vec.new<u64>()
+    let sum = 0.0f64
+    let seen = 0.0f64
+    for k in 0..(ends.len() / 2) {
+        let a = ends[k * 2]
+        let along = ends[k * 2 + 1].sub(a)
+        let long = along.length()
+        let looks = Vec.new<f64>()
+        if long > size * 1.0e-9 {
+            let u = along.mul(1.0 / long)
+            // Any direction across the bone, from the axis it runs along least.
+            let (x, y, z) = (std.f64.abs(u.x), std.f64.abs(u.y), std.f64.abs(u.z))
+            let s = u.cross(if x <= y && x <= z { v3(1.0, 0.0, 0.0) } else if y <= z { v3(0.0, 1.0, 0.0) } else { v3(0.0, 0.0, 1.0) }).unit()
+            let w = u.cross(s)
+            for at in [0.31f64, 0.47, 0.63, 0.79] {
+                let p = a.add(along.mul(at))
+                for (c, d) in [(0.98f64, 0.19f64), (0.56, 0.83), (-0.19, 0.98), (-0.83, 0.56), (-0.98, -0.19), (-0.56, -0.83), (0.19, -0.98), (0.83, -0.56)] {
+                    let far = sideways(m, tri, boxes, p, s.mul(c).add(w.mul(d)).unit(), size, mut found)
+                    if far > size * 1.0e-6 { looks.push(far) }
+                }
+            }
+        }
+        if looks.is_empty() {
+            out.push(0.0)
+            continue
+        }
+        looks.sort_by { (x: f64, y: f64) -> std.Ordering => if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+        let mid = looks[looks.len() / 2]
+        out.push(mid)
+        sum = sum + mid
+        seen = seen + 1.0
+    }
+    for k in 0..out.len() { if out[k] == 0.0 { out[k] = if seen > 0.0 { sum / seen } else { size } } }
+    out
+}
+
+/// How far it is from `p` out through the skin, or 0 where there is none that way.
+@overflow(wrap) priv fn sideways(m: Mesh, tri: [u64], boxes: Boxes, p: V3, d: V3, size: f64, mut found: Vec<u64>) -> f64 {
+    let end = p.add(d.mul(size * 1.01))
+    boxes.touching(p.least(end), p.most(end), mut found)
+    let best = 0.0f64
+    for t in found {
+        let (det, far) = pass(m, tri, t, p, d)
+        // Out goes through a face that looks away.
+        if det < 0.0 && far > 0.0 && (best == 0.0 || far < best) { best = far }
+    }
+    best
+}
+
+/// Where the way from `p` along `d` goes through a triangle: above 0 if it looks back at `p`, below 0 if away, 0 if missed.
+/// Then how far.
+@inline(always) priv fn pass(m: Mesh, tri: [u64], t: u64, p: V3, d: V3) -> (f64, f64) {
+    let a = m.corner(tri[t * 3])
+    let ab = m.corner(tri[t * 3 + 1]).sub(a)
+    let ac = m.corner(tri[t * 3 + 2]).sub(a)
+    let h = d.cross(ac)
+    let det = ab.dot(h)
+    if det == 0.0 { return (0.0, 0.0) }
+    let s = p.sub(a)
+    let u = s.dot(h) / det
+    if u < 0.0 || u > 1.0 { return (0.0, 0.0) }
+    let w = s.cross(ab)
+    let v = d.dot(w) / det
+    if v < 0.0 || u + v > 1.0 { return (0.0, 0.0) }
+    (det, ac.dot(w) / det)
+}
+
+/// The place on a bone nearest to `p`.
+@inline(always) priv fn toward(p: V3, a: V3, b: V3) -> V3 {
+    let d = b.sub(a)
+    let long = d.dot(d)
+    if long <= 0.0 { return a }
+    a.add(d.mul(std.f64.clamp(p.sub(a).dot(d) / long, 0.0, 1.0)))
+}
+
+/// The length of the way from `p` to `q`, with the parts of it outside the shape counted `AIR` times more.
+@overflow(wrap) priv fn through(m: Mesh, tri: [u64], boxes: Boxes, p: V3, q: V3, size: f64, mut found: Vec<u64>) -> f64 {
+    let long = q.sub(p).length()
+    if long <= size * 1.0e-9 { return long }
+    // Slightly off, so the way doesn't run along an edge. Past the shape's end there is only air, so counting back from there tells what is inside.
+    let e = size * 1.0e-6
+    let d = q.add(v3(e * 0.37, e * 0.61, e * 0.83)).sub(p).unit()
+    let end = p.add(d.mul(size * 1.01))
+    boxes.touching(p.least(end), p.most(end), mut found)
+    let at = Vec.new<Pass>()
+    let depth: i64 = 0
+    for t in found {
+        let (det, far) = pass(m, tri, t, p, d)
+        if det == 0.0 { continue }
+        if far <= e { continue }
+        // In through a face that looks back at us, out through one that looks away.
+        let step: i64 = if det > 0.0 { 1 } else { -1 }
+        depth -= step
+        if far < long { at.push(Pass { far: far, step: step }) }
+    }
+    at.sort_by { (x: Pass, y: Pass) -> std.Ordering => if x.far < y.far { .Less } else if x.far > y.far { .Greater } else { y.step.cmp(x.step) } }
+    let air = 0.0f64
+    let last = 0.0f64
+    for x in at {
+        if depth <= 0 { air = air + x.far - last }
+        depth += x.step
+        last = x.far
+    }
+    if depth <= 0 { air = air + long - last }
+    long + air * (AIR - 1.0)
+}
+
+@derive(Copy)
+priv struct Pass { far: f64, step: i64 }
