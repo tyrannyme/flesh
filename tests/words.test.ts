@@ -3,7 +3,7 @@ import test from "node:test";
 import { ball, box, curve, drum, loft, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { linear, type Shape } from "../src/ts/shape.ts";
-import { check, isKit } from "../src/ts/check.ts";
+import { check, kitOf } from "../src/ts/check.ts";
 import { pieces } from "../src/ts/picture.ts";
 import { partsOf } from "../src/ts/script.ts";
 
@@ -50,10 +50,12 @@ test("a kit is known by its pieces, whatever parts they hold, and each piece fil
   const gate = { base: post, bar: box(0.4, 0.05, 0.05).at(0.2, 0.3, 0) };
   const parts = (model: Parameters<typeof partsOf>[0]) => partsOf(model, "kit");
   const kit = parts({ post: post.left(2), gate });
-  assert.ok(isKit(kit));
+  assert.ok(kitOf(kit));
   assert.equal(check(kit).notes.filter((n) => /touches nothing/.test(n)).length, 0);
-  assert.ok(!isKit(parts({ post, gate })), "they meet");
-  assert.ok(!isKit(parts({ gate })), "one piece");
+  assert.ok(!kitOf(parts({ post, gate })), "they meet");
+  assert.ok(!kitOf(parts({ gate })), "one piece");
+  const empty = { name: "empty", parts: [] };
+  assert.equal(kitOf([...parts({ post, bar: gate.bar }), empty]), undefined, "a part with nothing in it is no piece");
   const { width, height, rgb } = pieces(kit);
   assert.deepEqual([width, height], [960, 960]);
   const tall = (from: number) => Array.from({ length: 480 }, (_, y) => y).filter((y) => Array.from({ length: 480 }, (_, x) => (y * width + x + from) * 3).some((k) => Math.abs(rgb[k]! - rgb[0]!) > 60)).length;

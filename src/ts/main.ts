@@ -44,7 +44,7 @@ const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
 const { moments, picture, pieces } = await import("./picture.ts");
 const { png } = await import("./png.ts");
-const { check, flat, isKit, metres, strays } = await import("./check.ts");
+const { check, flat, kitOf, metres, strays } = await import("./check.ts");
 const { open, read } = await import("./read.ts");
 const clock = performance.now.bind(performance);
 steady();
@@ -53,8 +53,8 @@ try {
   const done = /\.glb$/i.test(file);
   const { name, parts: still, motion } = done ? { name: path.basename(file, path.extname(file)), parts: read(fs.readFileSync(file)), motion: undefined } : await run(file);
   const { bytes, triangles } = motion ? glb(name, motion.parts, motion) : glb(name, still);
-  const kit = isKit(still);
-  const image = png(kit ? pieces(still) : picture(still));
+  const kit = kitOf(still);
+  const image = png(kit ? pieces(kit) : picture(still));
   // A finished model may lie in a folder that is not ours to write in.
   const to = done ? name : path.join(path.dirname(file), name);
   if (!done) fs.writeFileSync(`${to}.glb`, bytes);
@@ -78,7 +78,7 @@ try {
     console.log(`  clip ${c.name}  ${metres(motion!.long(c.name))} s${c.loop ? ", looping" : ""}  moves ${moved.slice(0, 12).join(", ")}${moved.length > 12 ? ` and ${moved.length - 12} more` : ""}`);
   }
   if (done) for (const c of open(fs.readFileSync(file)).clips) console.log(`  clip ${c.name}  ${metres(Math.max(...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0)))} s${c.loop ? ", looping" : ""}`);
-  const drawn = [`${to}.png${kit ? `  each piece from the front, then from the back: ${still.map((p) => p.name).join(", ")}` : ""}`];
+  const drawn = [`${to}.png${kit ? `  each piece from the front, then from the back: ${kit.map((p) => p.name).join(", ")}` : ""}`];
   let parts = still;
   let strip: Part[][] | undefined;
   if (values["--at"] !== undefined) {

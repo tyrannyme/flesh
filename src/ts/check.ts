@@ -27,16 +27,19 @@ type Box = { low: Point; high: Point };
 /** How far apart two boxes are. Ones that stay apart are certain to leave a gap. Ones that meet may still. */
 const between = (a: Box, b: Box): number => Math.hypot(...[0, 1, 2].map((k) => Math.max(0, a.low[k]! - b.high[k]!, b.low[k]! - a.high[k]!)));
 
-/** If its parts, each with all it holds, stand apart from each other: a kit laid out, not a model with something loose. */
-export function isKit(parts: Part[]): boolean {
-  if (parts.length < 2) return false;
-  const each = parts.map((p) => {
+/** The pieces of a kit: its parts, each with all it holds, when they stand apart from each other. Nothing for a model whose parts
+ * meet. */
+export function kitOf(parts: Part[]): Part[] | undefined {
+  // A finished file may have parts with nothing in them.
+  const full = parts.filter((p) => flat([p]).length);
+  if (full.length < 2) return undefined;
+  const each = full.map((p) => {
     const all = flat([p]).map((q) => q.shape.bounds);
     const far = (end: "low" | "high", pick: (...x: number[]) => number) => [0, 1, 2].map((a) => pick(...all.map((b) => b[end][a]!))) as unknown as Point;
     return { low: far("low", Math.min), high: far("high", Math.max) };
   });
   const big = Math.max(...[0, 1, 2].map((a) => Math.max(...each.map((b) => b.high[a]!)) - Math.min(...each.map((b) => b.low[a]!))));
-  return each.every((a, i) => each.every((b, j) => i === j || between(a, b) > big * 0.002));
+  return each.every((a, i) => each.every((b, j) => i === j || between(a, b) > big * 0.002)) ? full : undefined;
 }
 
 /** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
@@ -158,7 +161,7 @@ export function check(parts: Part[]): Report {
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
   }
-  if (isKit(parts)) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
+  if (kitOf(parts)) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
   else if (all.length > 1)
     for (const [i, { name, shape }] of all.entries()) {
       const gap = Math.min(...all.map(({ shape: other }, j) => (i === j ? Infinity : between(shape.bounds, other.bounds))));
