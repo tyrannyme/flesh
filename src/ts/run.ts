@@ -1,9 +1,8 @@
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { maths } from "./kernel.ts";
-import { Shape } from "./shape.ts";
 import type { Part } from "./glb.ts";
+import { partsOf, refuse, same } from "./script.ts";
 
 const words = new URL("./index.ts", import.meta.url).href;
 let turn = 0;
@@ -18,16 +17,9 @@ registerHooks({
   },
 });
 
-const refuse = (what: string, instead: string) => () => {
-  throw new Error(`${what} gives something else on every run, so the same script would make another model. ${instead}`);
-};
-
 /** Takes chance and time away from scripts, and gives them the engine's maths, which is the same everywhere. */
 export function steady(): void {
-  for (const name of ["sin", "cos", "tan", "asin", "acos", "atan2", "exp", "pow"] as const) Math[name] = maths(name) as never;
-  Math.atan = (x) => Math.atan2(x, 1);
-  Math.log = maths("ln");
-  Math.random = refuse("Math.random", "Use random(seed) from modeler.");
+  Object.assign(Math, same());
   Date.now = refuse("Date.now", "Write the date you mean.") as never;
 }
 
@@ -38,15 +30,5 @@ export async function run(file: string): Promise<{ name: string; parts: Part[] }
   within = url.slice(0, url.lastIndexOf("/") + 1);
   const made = ((await import(url)) as { default?: unknown }).default;
   const name = path.basename(file).replace(/\.[^.]+$/, "");
-  if (made === undefined) throw new Error("The script exports nothing. End it with: export default { seat, legs }");
-  const parts = made instanceof Shape ? [{ name, shape: made, parts: [] }] : partsOf(made, "");
-  if (!parts.length) throw new Error("The script exports an empty model.");
-  return { name, parts };
-}
-
-function partsOf(from: unknown, place: string): Part[] {
-  if (!from || typeof from !== "object") throw new Error(`${place || "The export"} is ${JSON.stringify(from)}, not a shape.`);
-  return Object.entries(from).map(([name, value]) =>
-    value instanceof Shape ? { name, shape: value, parts: [] } : { name, parts: partsOf(value, place ? `${place}.${name}` : name) },
-  );
+  return { name, parts: partsOf(made, name) };
 }

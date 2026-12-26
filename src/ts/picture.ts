@@ -9,14 +9,14 @@ const everything = (parts: Part[]): Shape[] => parts.flatMap((p) => [...(p.shape
 export const FOUR: Point[] = [[0.62, 0.38, 1], [1, 0.12, 0.001], [-0.62, 0.38, -1], [-0.35, 1.5, 0.75]];
 
 /** The model drawn from each direction, side by side. */
-export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string } = {}): { width: number; height: number; rgb: Uint8Array } {
+export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string; fitted?: boolean } = {}): { width: number; height: number; rgb: Uint8Array } {
   const size = options.size ?? 480;
   const from = options.from ?? FOUR;
   const whole = join(...everything(parts));
   const { bytes } = call(
     op.draw,
     [...materials.flatMap((m) => [m.rough, m.metal, ...m.glow]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat()],
-    [size, from.length, materials.length],
+    [size, from.length, options.fitted === false ? 0 : 1, materials.length],
     [whole.mesh],
   );
   const width = size * from.length;

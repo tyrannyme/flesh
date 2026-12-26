@@ -293,6 +293,8 @@ priv fn tones() -> Vec<f64> {
     let size = r.count()
     let views = r.count()
     let looks = Vec.new<Look>()
+    // Fitted, the model fills every picture. Otherwise it keeps one size from every side, for turning it.
+    let fitted = r.int() != 0
     let count = r.count()
     for _i in 0..count {
         let rough = r.num()
@@ -391,6 +393,26 @@ priv fn tones() -> Vec<f64> {
         }
     }
 
+    // Far from the model, the sky's few directions would show as rays. Shade that faint is spread out instead.
+    let calm = pool.clone()
+    let row = Vec.filled<f64>(wide, 0.0)
+    for pass in 0..12u64 {
+        let step = if pass % 2 == 0 { 1u64 } else { wide }
+        let line = if pass % 2 == 0 { wide } else { 1u64 }
+        for j in 0..wide {
+            for i in 0..wide {
+                let a = calm[j * line + (if i > 0 { i - 1 } else { 0 }) * step]
+                let b = calm[j * line + std.num.min(i + 1, wide - 1) * step]
+                row[i] = (a + b) * 0.25 + calm[j * line + i * step] * 0.5
+            }
+            for i in 0..wide { calm[j * line + i * step] = row[i] }
+        }
+    }
+    for k in 0..pool.len() {
+        let near = std.f64.smoothstep(0.06, 0.3, 1.0 - pool[k])
+        pool[k] = pool[k] * near + calm[k] * (1.0 - near)
+    }
+
     let table = tones()
     let empty = toned(table, back)
     let blank: [u8; 3] = [(empty.x * 255.0 + 0.5).to_u8(), (empty.y * 255.0 + 0.5).to_u8(), (empty.z * 255.0 + 0.5).to_u8()]
@@ -434,6 +456,11 @@ priv fn tones() -> Vec<f64> {
         let zoom = size.to_f64() * 0.8 / std.f64.max(std.f64.max(x1 - x0, y1 - y0), 1.0e-9)
         let mx = (x0 + x1) / 2.0
         let my = (y0 + y1) / 2.0
+        if !fitted {
+            zoom = size.to_f64() * 1.8
+            mx = 0.0
+            my = 0.0
+        }
         let c0 = half * size.to_f64()
         for k in 0..seen.len() {
             depth[k] = 0.0f32

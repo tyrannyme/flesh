@@ -40,6 +40,12 @@ let live: Exports | undefined;
 let answer: Reply | undefined;
 let refusal = "";
 
+/** Gives the engine its WebAssembly file where there is no disk to read it from, as in a browser. */
+export function load(bytes: Uint8Array<ArrayBuffer>): void {
+  module = new WebAssembly.Module(bytes);
+  live = undefined;
+}
+
 /** The kernel, started on first use and again after a trap, which leaves its memory unusable. */
 function kernel(): Exports {
   if (live) return live;

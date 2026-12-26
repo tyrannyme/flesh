@@ -369,6 +369,10 @@ export function join(...shapes: Shape[]): Shape {
   return new Shape({ co, starts, corners, layers }, together ? first.origin : [0, 0, 0]);
 }
 
+/** The same change to every part. */
+export const each = <T extends Record<string, Shape>>(parts: T, change: (shape: Shape, name: string) => Shape): T =>
+  Object.fromEntries(Object.entries(parts).map(([name, shape]) => [name, change(shape, name)])) as T;
+
 function reversed(m: Mesh): Mesh {
   const order = new Int32Array(m.corners.length);
   for (let f = 0; f + 1 < m.starts.length; f++)
