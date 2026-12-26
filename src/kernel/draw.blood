@@ -81,9 +81,19 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
 }
 
 @derive(Copy)
-struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64, lit: V3, shine: u64, finish: u64, varied: bool }
+struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64, lit: V3, shine: u64, finish: u64, bumps: u64, varied: bool }
 
 struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: V3, look: u64, uv: [f64; 6] }
+
+/// The way the surface faces where a normal map leans it: red toward where u grows, green toward where v grows, blue straight out.
+priv fn Tri.bent(t: Tri, n: V3, map: V3) -> V3 {
+    let (u1, v1, u2, v2) = (t.uv[2] - t.uv[0], t.uv[3] - t.uv[1], t.uv[4] - t.uv[0], t.uv[5] - t.uv[1])
+    let turn = if u1 * v2 - u2 * v1 < 0.0 { -1.0 } else { 1.0 }
+    let along = t.ab.mul(v2 * turn).sub(t.ac.mul(v1 * turn))
+    let x = along.sub(n.mul(along.dot(n))).unit()
+    let y = n.cross(x).mul(turn)
+    n.mul(map.z * 2.0 - 1.0).add(x.mul(map.x * 2.0 - 1.0)).add(y.mul(map.y * 2.0 - 1.0)).unit()
+}
 
 /// A texture: pixels as light, side by side, four numbers each, and the same at half the size, again and again.
 struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
@@ -167,7 +177,7 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
 }
 
 /// The sky's directions side by side, four to a step, and their maps end to end.
-struct Sky {
+pub struct Sky {
     n: u64
     dx: Vec<f32>, dy: Vec<f32>, dz: Vec<f32>, weight: Vec<f32>
     ux: Vec<f32>, uy: Vec<f32>, uz: Vec<f32>, u0: Vec<f32>
@@ -183,8 +193,8 @@ const SUN_SHARE: f64 = 0.95
 const SKY_SHARE: f64 = 0.82
 const CELL: u64 = 16
 
-priv fn Sky.new() -> Sky {
-    Sky { n: SKY, dx: [], dy: [], dz: [], weight: [], ux: [], uy: [], uz: [], u0: [], vx: [], vy: [], vz: [], v0: [], z0: [], depth: Vec.filled<f32>(SKY * MAP * MAP, -1.0e30f32) }
+priv fn Sky.new(n: u64) -> Sky {
+    Sky { n: n, dx: [], dy: [], dz: [], weight: [], ux: [], uy: [], uz: [], u0: [], vx: [], vy: [], vz: [], v0: [], z0: [], depth: Vec.filled<f32>(n * MAP * MAP, -1.0e30f32) }
 }
 
 priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
@@ -204,8 +214,33 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     s.z0.push((0.0 - m.mid.dot(m.z)).to_f32())
 }
 
+/// Light from everywhere at once, to tell how open each place of a model is. `through` says which of its triangles light passes.
+@overflow(wrap) pub fn Sky.around(m: Mesh, tri: [u64], through: [bool]) -> Sky {
+    let low = v3(1.0e30, 1.0e30, 1.0e30)
+    let high = v3(-1.0e30, -1.0e30, -1.0e30)
+    for v in 0..m.verts() {
+        low = low.least(m.at(v))
+        high = high.most(m.at(v))
+    }
+    let mid = low.add(high).mul(0.5)
+    let reach = std.f64.max(high.sub(low).length() / 2.0, 1.0e-6)
+    let many = SKY * 2
+    let s = Sky.new(many)
+    for k in 0..many {
+        let y = 1.0 - 2.0 * (k.to_f64() + 0.5) / many.to_f64()
+        let (sin, cos) = std.f64.sin_cos(k.to_f64() * 2.399963229728653)
+        let flat = std.f64.sqrt(1.0 - y * y)
+        let from = Shade.new(v3(flat * cos, y, flat * sin), mid, reach * 1.03, MAP, 0)
+        s.push(from, 4.0 / many.to_f64())
+        for t in 0..(tri.len() / 3) {
+            if !through[t] { cover(mut s.depth, k * MAP * MAP, MAP, from.of(m.corner(tri[t * 3])), from.of(m.corner(tri[t * 3 + 1])), from.of(m.corner(tri[t * 3 + 2]))) }
+        }
+    }
+    s
+}
+
 /// What arrives from the sky at a point that faces `n`: 1 for open ground.
-@overflow(wrap) priv fn Sky.on(s: Sky, p: V3, n: V3, slack: f64) -> f64 {
+@overflow(wrap) pub fn Sky.on(s: Sky, p: V3, n: V3, slack: f64) -> f64 {
     let px = std.simd.f32x4.splat(p.x.to_f32())
     let py = std.simd.f32x4.splat(p.y.to_f32())
     let pz = std.simd.f32x4.splat(p.z.to_f32())
@@ -396,9 +431,10 @@ priv fn tones() -> Vec<f64> {
         let picture = r.num().to_u64()
         let shine = r.num().to_u64()
         let finish = r.num().to_u64()
+        let bumps = r.num().to_u64()
         // A glow with a picture of its own is added at the end, where that picture is read.
         let dark = v3(0.0, 0.0, 0.0)
-        looks.push(Look { rough: rough, metal: metal, glow: if shine > 0 { dark } else { glow }, base: base, clear: clear, picture: picture, lit: glow, shine: shine, finish: finish, varied: picture + shine + finish > 0 })
+        looks.push(Look { rough: rough, metal: metal, glow: if shine > 0 { dark } else { glow }, base: base, clear: clear, picture: picture, lit: glow, shine: shine, finish: finish, bumps: bumps, varied: picture + shine + finish + bumps > 0 })
     }
     let pictures = Vec.new<Picture>()
     let textures = r.count()
@@ -466,7 +502,7 @@ priv fn tones() -> Vec<f64> {
         all = all + (0.55 + 0.45 * y) * y
         dirs.push(Shade.new(v3(flat * c, y, flat * s), mid, reach * 1.03, MAP, 0))
     }
-    let sky = Sky.new()
+    let sky = Sky.new(SKY)
     for d in dirs { sky.push(d, (0.55 + 0.45 * d.z.y) / all) }
     let sun = Shade.new(v3(-0.42, 0.72, 0.55).unit(), mid, reach * 1.03, SUN, SUN * SUN)
     // The far side of something closed can't shade what its near side doesn't.
@@ -742,6 +778,7 @@ priv fn tones() -> Vec<f64> {
                             look.rough = look.rough * how.y
                             look.metal = look.metal * how.z
                         }
+                        if look.bumps > 0 { h.n = t.bent(h.n, pictures[look.bumps - 1].at(h.u, h.v, t.fine(eye, zoom))) }
                         let c = shade(h, look, light.on(h.p, h.n, lattice.read(i, j, h, light)), dir)
                         if look.shine > 0 { c = c.add(pictures[look.shine - 1].at(h.u, h.v, t.fine(eye, zoom)).times(look.lit)) }
                         toned(table, c)

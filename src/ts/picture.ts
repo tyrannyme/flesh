@@ -45,13 +45,14 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   const looks = materials.map((m, k) => {
     const at = (t: Texture | undefined) => (!t || !shown.has(k) ? 0 : (textures.includes(t) || textures.push(t), textures.indexOf(t) + 1));
     if (m.finish) amounts.add(m.finish);
-    return { m, image: at(m.image), shine: at(m.shine), finish: at(m.finish) };
+    if (m.bumps) amounts.add(m.bumps);
+    return { m, image: at(m.image), shine: at(m.shine), finish: at(m.finish), bumps: at(m.bumps) };
   });
   const { low, high } = options.frame ?? {};
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   const { bytes } = call(
     op.draw,
-    [...looks.flatMap(({ m, image, shine, finish }) => [m.rough, m.metal, ...m.glow, ...m.base, m.glass, image, shine, finish]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners],
+    [...looks.flatMap(({ m, image, shine, finish, bumps }) => [m.rough, m.metal, ...m.glow, ...m.base, m.glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners],
     [size, from.length, options.frame ? 2 : options.fitted === false ? 0 : 1, looks.length, textures.length, ...textures.flatMap((t) => pixels(t, amounts.has(t), options.frame ? 4096 : size * 1.25))],
     [whole.mesh],
   );

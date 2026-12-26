@@ -199,6 +199,7 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
         ...(m.finish ? { metallicRoughnessTexture: texture(m.finish) } : {}),
       },
       ...(m.bumps ? { normalTexture: texture(m.bumps) } : {}),
+      ...(m.finish && m.shaded ? { occlusionTexture: texture(m.finish) } : {}),
       ...(m.shine ? { emissiveTexture: texture(m.shine) } : {}),
       ...(m.glass ? { alphaMode: "BLEND" } : m.cut ? { alphaMode: "MASK", alphaCutoff: 0.5 } : {}),
       ...(m.double ? { doubleSided: true } : {}),

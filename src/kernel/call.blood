@@ -140,7 +140,10 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         UNWRAP => {
             let size = r.count()
             let reach = r.num()
-            unwrap(r.mesh(), size, reach, mut out)
+            let clear = Vec.new<u64>()
+            let count = r.count()
+            for _k in 0..count { clear.push(r.count()) }
+            unwrap(r.mesh(), size, reach, clear, mut out)
         }
         BEVEL => {
             let steps = r.count()

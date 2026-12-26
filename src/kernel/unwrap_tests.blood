@@ -3,7 +3,7 @@ namespace modeler
 /// Lays it out and checks that every pixel belongs to one place: the faces' areas in the picture add up to what is covered.
 priv fn lies_flat(m: Mesh, size: u64) -> bool {
     let out = Block.new()
-    unwrap(m, size, 0.02, mut out)
+    unwrap(m, size, 0.02, [], mut out)
     let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
     let made = r.mesh()
     let covered = ((out.i.len() - r.iat) / 2).to_f64()

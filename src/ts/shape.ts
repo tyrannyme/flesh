@@ -18,13 +18,16 @@ export interface Here {
   edge: number;
   /** 0 where it is flat, up to 1 in a tight corner or where two parts meet, where dirt stays. */
   hollow: number;
+  /** 1 in the open, down to 0 deep inside or under something: soft shade, and where weather doesn't come. */
+  open: number;
   rough: number;
   metal: number;
   /** What the surface is made of: `here.material.name`. */
   material: Material;
 }
-/** What to put there: a colour, or more of what makes a surface. What is left out stays. */
-export type Ink = Color | { color?: Color; rough?: number; metal?: number; glow?: Color } | undefined | void;
+/** What to put there: a colour, or more of what makes a surface. What is left out stays. `bump` raises it by that many metres, or
+ * presses it in below 0: it is felt by light only, and adds to the bumps already there. */
+export type Ink = Color | { color?: Color; rough?: number; metal?: number; glow?: Color; bump?: number } | undefined | void;
 
 const sin = maths("sin");
 const cos = maths("cos");
@@ -57,9 +60,13 @@ export interface Material {
   cut?: boolean;
   /** Where light comes off differently: a normal map, a map of roughness (green) and metal (blue), and one of the glow. */
   bumps?: Texture;
+  /** In red it may say how open a place is, which `shaded` turns on. */
   finish?: Texture;
+  shaded?: boolean;
   shine?: Texture;
 }
+/** The bumps of the normal maps painted here, in metres, so that a later picture can take them over. */
+const heights = new WeakMap<Texture, { size: number; high: Float32Array }>();
 export const materials: Material[] = [];
 const known = new Map<string, number>();
 const textures = new Map<Texture, number>();
@@ -74,7 +81,7 @@ export function store(m: Material): number {
   return at;
 }
 /** Shapes start as this: grey, with no name of its own. */
-const PLAIN: Material = { name: "", base: [0.6, 0.6, 0.6], rough: 0.8, metal: 0, glow: [0, 0, 0], glass: 0, double: false };
+const PLAIN: Material = { name: "", base: [0.6, 0.6, 0.6], rough: 0.6, metal: 0, glow: [0, 0, 0], glass: 0, double: false };
 store(PLAIN);
 
 /** A material with a name, which is how a game finds it again: to recolour it, or to make it move like water.
@@ -82,7 +89,7 @@ store(PLAIN);
 export function material(
   name: string,
   color: Color = "#ffffff",
-  { rough = 0.8, metal = 0, glow, strength = 1, ...more }: { rough?: number; metal?: number; glow?: Color; strength?: number } & Partial<Pick<Material, "glass" | "double" | "image" | "cut" | "bumps" | "finish" | "shine">> = {},
+  { rough = 0.6, metal = 0, glow, strength = 1, ...more }: { rough?: number; metal?: number; glow?: Color; strength?: number } & Partial<Pick<Material, "glass" | "double" | "image" | "cut" | "bumps" | "finish" | "shine">> = {},
 ): Material {
   if (!name) throw new Error("material: give it a name. For a colour without one, use .color().");
   const [r, g, b] = linear(color);
@@ -373,8 +380,8 @@ export class Shape {
     if (size !== undefined) return this.#picture(f, typeof size === "number" ? { size } : size);
     return this.#paint((p, had, face) => {
       const material = this.#made(face);
-      const c = f(p, { color: had, normal: [0, 0, 0], edge: 0, hollow: 0, rough: material.rough, metal: material.metal, material });
-      if (typeof c === "object" && !Array.isArray(c)) throw new Error("paint: rough, metal and glow by place need a picture. Add its size: .paint(f, 512).");
+      const c = f(p, { color: had, normal: [0, 0, 0], edge: 0, hollow: 0, open: 1, rough: material.rough, metal: material.metal, material });
+      if (typeof c === "object" && !Array.isArray(c)) throw new Error("paint: rough, metal, glow and bump by place need a picture. Add its size: .paint(f, 512).");
       return c ? linear(c as Color) : had;
     });
   }
@@ -383,10 +390,13 @@ export class Shape {
     const before = this.mesh.layers.find((l) => l.id === MATERIAL);
     // The pictures each of its materials had.
     const old = new Map([...new Set(before?.data ?? [0])].map((k) => {
-      const { image, finish, shine } = materials[k]!;
-      return [k, { image: image && unpng(image.png), finish: finish && unpng(finish.png), shine: shine && unpng(shine.png) }] as const;
+      const { image, finish, shine, bumps } = materials[k]!;
+      if (bumps && !heights.has(bumps)) throw new Error("paint: this has a normal map that was not painted here, which can't be laid out anew. Paint first, and give the material its `bumps` after.");
+      return [k, { bumps: bumps && heights.get(bumps), image: image && unpng(image.png), finish: finish && unpng(finish.png), shine: shine && unpng(shine.png) }] as const;
     }));
-    const r = call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size], [this.#paint((_, c) => c).mesh]);
+    const ready = this.#paint((_, c) => c);
+    const clear = [...new Set(ready.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [])].filter((k) => materials[k]!.glass > 0);
+    const r = call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, clear.length, ...clear], [ready.mesh]);
     const mesh = r.mesh();
     const { f: under, i: places } = r.rest();
     const inks = new Float32Array(size * size * 3);
@@ -399,13 +409,14 @@ export class Shape {
     const glows = new Uint8Array(size * size * 3);
     const done = new Uint8Array(size * size);
     const kept = [...old.values()];
-    let [rougher, glowing] = [kept.some((o) => o.finish), kept.some((o) => o.shine)];
+    let [rougher, glowing, bumpy] = [kept.some((o) => o.finish), kept.some((o) => o.shine), kept.some((o) => o.bumps)];
+    const high = new Float32Array(size * size);
     const bright = Math.max(1, ...new Set(before?.data ?? [0]).values().flatMap((m) => materials[m]!.glow));
     const amount = (x: number) => Math.round(Math.min(Math.max(x, 0), 1) * 255);
-    for (let k = 0, at = 0; k < places.length; k += 2, at += 13) {
+    for (let k = 0, at = 0; k < places.length; k += 2, at += 14) {
       const of = before ? before.data[places[k + 1]!]! : 0;
       const m = materials[of]!;
-      const { image, finish, shine } = old.get(of)!;
+      const { image, finish, shine, bumps } = old.get(of)!;
       const wrap = (x: number, n: number) => Math.min(Math.floor((x - Math.floor(x)) * n), n - 1);
       const from = (p: Pixels) => (wrap(1 - under[at + 12]!, p.height) * p.width + wrap(under[at + 11]!, p.width)) * 4;
       let color: Mixed = [under[at + 6]!, under[at + 7]!, under[at + 8]!];
@@ -420,13 +431,25 @@ export class Shape {
         const o = from(shine);
         glow = [glow[0] * LIGHT[shine.rgba[o]!]!, glow[1] * LIGHT[shine.rgba[o + 1]!]!, glow[2] * LIGHT[shine.rgba[o + 2]!]!];
       }
-      const picked = f([under[at]!, under[at + 1]!, under[at + 2]!], { color, normal: [under[at + 3]!, under[at + 4]!, under[at + 5]!], edge: under[at + 9]!, hollow: under[at + 10]!, rough, metal, material: m });
+      let raised = 0;
+      if (bumps) {
+        const [x, y] = [under[at + 11]! * bumps.size - 0.5, (1 - under[at + 12]!) * bumps.size - 0.5];
+        const [i, j] = [Math.floor(x), Math.floor(y)];
+        const there = (i: number, j: number) => bumps.high[Math.min(Math.max(j, 0), bumps.size - 1) * bumps.size + Math.min(Math.max(i, 0), bumps.size - 1)]!;
+        const above = there(i, j) + (there(i + 1, j) - there(i, j)) * (x - i);
+        raised = above + (there(i, j + 1) + (there(i + 1, j + 1) - there(i, j + 1)) * (x - i) - above) * (y - j);
+      }
+      const picked = f([under[at]!, under[at + 1]!, under[at + 2]!], { color, normal: [under[at + 3]!, under[at + 4]!, under[at + 5]!], edge: under[at + 9]!, hollow: under[at + 10]!, open: under[at + 13]!, rough, metal, material: m });
       if (typeof picked === "object" && !Array.isArray(picked)) {
         const ink = picked as Exclude<Ink, Color | undefined | void>;
         if (ink.color) color = linear(ink.color) as unknown as Mixed;
         if (ink.rough !== undefined || ink.metal !== undefined) rougher = true;
         rough = ink.rough ?? rough;
         metal = ink.metal ?? metal;
+        if (ink.bump) {
+          raised += ink.bump;
+          bumpy = true;
+        }
         if (ink.glow) {
           glow = linear(ink.glow).slice(0, 3).map((x) => x * bright) as unknown as Mixed;
           glowing = true;
@@ -434,6 +457,7 @@ export class Shape {
       } else if (picked) color = linear(picked as Color) as unknown as Mixed;
       const to = places[k]!;
       done[to] = 1;
+      high[to] = raised;
       for (let q = 0; q < 3; q++) {
         const c = Math.min(Math.max(color[q]!, 0), 1);
         inks[to * 3 + q] = c;
@@ -441,6 +465,7 @@ export class Shape {
         glows[to * 3 + q] = stored(glow[q]! / bright);
       }
       // In steps of a fiftieth, which nobody sees and which pack to half the size.
+      finishes[to * 3] = amount(Math.round(under[at + 13]! * 50) / 50);
       finishes[to * 3 + 1] = amount(Math.round(rough * 50) / 50);
       finishes[to * 3 + 2] = amount(Math.round(metal * 50) / 50);
     }
@@ -453,9 +478,35 @@ export class Shape {
       spread(rgb, done.slice(), size);
       return { name, png: png({ width: size, height: size, rgb }), ...(hard ? { hard } : {}) };
     };
+    const relief = (): Texture => {
+      const rgb = new Uint8Array(size * size * 3);
+      const from = new Int32Array(size * size).fill(-1);
+      for (let k = 0; k < places.length; k += 2) from[places[k]!] = (k / 2) * 14;
+      // How steeply it rises from the pixel before to the one after, in metres for each metre along the surface.
+      const slope = (here: number, a: number, b: number) => {
+        const [p, q] = [from[a] ?? -1, from[b] ?? -1];
+        const [i, j] = [p < 0 ? here : a, q < 0 ? here : b];
+        if (i === j) return 0;
+        const [s, t] = [from[i]!, from[j]!];
+        const far = Math.hypot(under[t]! - under[s]!, under[t + 1]! - under[s + 1]!, under[t + 2]! - under[s + 2]!);
+        return far > 0 ? (high[j]! - high[i]!) / far : 0;
+      };
+      for (let k = 0; k < places.length; k += 2) {
+        const to = places[k]!;
+        const x = to % size;
+        const across = slope(to, x > 0 ? to - 1 : to, x < size - 1 ? to + 1 : to);
+        const up = slope(to, to + size < size * size ? to + size : to, to >= size ? to - size : to);
+        const long = Math.sqrt(across * across + up * up + 1);
+        rgb.set([Math.round(127.5 - (127.5 * across) / long), Math.round(127.5 - (127.5 * up) / long), Math.round(127.5 + 127.5 / long)], to * 3);
+      }
+      const made = picture("bumps", rgb);
+      heights.set(made, { size, high });
+      return made;
+    };
     const painted = {
+      ...(bumpy ? { bumps: relief() } : {}),
       image: picture("paint", colors),
-      ...(rougher ? { rough: 1, metal: 1, finish: picture("finish", finishes) } : {}),
+      ...(rougher ? { rough: 1, metal: 1, shaded: true, finish: picture("finish", finishes) } : {}),
     };
     const shining = glowing ? { glow: [bright, bright, bright] as const, shine: picture("glow", glows) } : {};
     const plain = { id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(mesh.starts.length - 1) } as const;
@@ -498,7 +549,7 @@ export class Shape {
   }
   /** Gives what it is made of a name, so a game can find it. */
   named = (material: string) => this.#material({ name: material });
-  /** 0 is a mirror and 1 is chalk. Shapes start at 0.8. */
+  /** 0 is a mirror and 1 is chalk. Shapes start at 0.6. */
   rough = (amount: number) => this.#material({ rough: need("rough", "amount", amount, 0) });
   metal = (rough = 0.35) => this.#material({ metal: 1, rough });
   /** Gives off light. Strength 1 is a lit sign, 5 is a lamp. A list of colours fades from the bottom to the top. */

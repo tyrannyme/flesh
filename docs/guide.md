@@ -106,6 +106,10 @@ ring(0.3, 0.05).of(gold);
 A `material` has a name, and a game finds it by that name: use one for whatever may be recoloured or animated. Paint and wear
 on it are a share of its own colour, so they stay when a game changes that. For everything else, `.color()` is enough, and one material for the whole model draws fastest.
 
+**Shine says what a thing is made of**, as much as colour does. `.rough()` it: wet or glazed 0.15 to 0.3, polished metal 0.25,
+varnish and mushroom skin 0.35, leather and painted wood 0.5, bare wood 0.65, stone 0.8, cloth 0.9. Shapes start at 0.6. Two or three
+different shines in one model make it look real.
+
 ### Worn, not new
 
 One colour and one shine all over is what makes a model look flat, metal most of all. End with `worn`:
@@ -114,8 +118,8 @@ One colour and one shine all over is what makes a model look flat, metal most of
 export default worn({ body, door, glass, handle }, 0.5);
 ```
 
-It paints the whole model in one picture: grime in corners and where parts meet, edges rubbed lighter, dirt near the ground,
-and on metal, tarnish in blotches with a shine that comes and goes. Glass and what glows stay clean. 0.3 is looked after, 0.5
+It paints the whole model in one picture: soft shade where little light comes, grime in corners and where parts meet, edges
+rubbed lighter, dirt near the ground, and on metal, faint tarnish and dents. Glass and what glows stay clean. 0.3 is looked after, 0.5
 used, 0.8 old. `{ size: 512 }` makes a smaller picture for a small prop, and `{ seed: 3 }` moves the blotches. Colour and
 paint first, then `worn` last. Leave it out only where the brief wants clean, flat colour, such as a toy or a sign.
 
@@ -132,10 +136,12 @@ const crate = join(planks, frame).color("#8a5a34").paint(([x, y, z], here) => {
 }, 512);
 ```
 
-Give back a colour, or `{ color, rough, metal, glow }` with any of them, so rust is dull where brass shines and a flame is
-brightest at its heart.
+Give back a colour, or `{ color, rough, metal, glow, bump }` with any of them, so rust is dull where brass shines and a flame is
+brightest at its heart. `bump` raises the surface by that many metres, or presses it in below 0, for the light only: wood
+grain, scratches, stitches, hammered steel. A thousandth of the model's size is already a lot.
 
-`here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `rough` and `metal`. `mix(a, b, amount)` blends two
+`here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
+(1 out in the open, 0 deep inside), `rough` and `metal`. `mix(a, b, amount)` blends two
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. `here.material.name` says what is being painted, and
 `paint(model, f, 1024)` paints all the parts of a model in one picture. Join what belongs together first, colour its parts, and
 paint once: one picture for a whole prop is best. Keep it quiet: broad, soft changes read better in a game than speckles.

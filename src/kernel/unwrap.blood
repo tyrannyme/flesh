@@ -22,8 +22,9 @@ struct Chart { x: V3, y: V3, u: f64, v: f64, wide: f64, high: f64, px: u64, py: 
 struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
 
 /// The mesh with its places in a picture of `size` pixels as UV, and every pixel it covers: which one and the face there, then where it is, the way
-/// it faces, its colour, how much the surface falls away or closes in around it within `reach`, and its place in the picture it had.
-@overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, mut out: Block) {
+/// it faces, its colour, how much the surface falls away or closes in around it within `reach`, its place in
+/// the picture it had, and how open it is: 1 where nothing stands before it, 0 deep inside. Light passes the materials in `clear`.
+@overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, clear: [u64], mut out: Block) {
     let flat = m.normals()
     let chart_of = charts(m, flat)
     let tri = m.triangles()
@@ -130,13 +131,18 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
     out.mesh(kept)
 
     let bends = bends_of(seen, size, Field.of(m, tri, flat, owner, reach), reach * finest)
+    let through = Vec.filled<bool>(tri.len() / 3, false)
+    if m.find(MATERIAL) is .Some(l) {
+        for t in 0..through.len() { for c in clear { if m.layers[l].data[owner[tri[t * 3]]].to_u64() == c { through[t] = true } } }
+    }
+    let opens = opens_of(seen, size, Sky.around(m, tri, through), m)
     for k in 0..seen.len() {
         let u = seen[k]
         if u.chart == 0u32 { continue }
         out.i.push(k.to_i32())
         out.i.push(u.face.to_i32())
         let bend = bends[k]
-        for x in [u.p.x, u.p.y, u.p.z, u.n.x, u.n.y, u.n.z, u.c.x, u.c.y, u.c.z, std.f64.max(-bend, 0.0), std.f64.max(bend, 0.0), u.old.u, u.old.v] { out.f.push(x) }
+        for x in [u.p.x, u.p.y, u.p.z, u.n.x, u.n.y, u.n.z, u.c.x, u.c.y, u.c.z, std.f64.max(-bend, 0.0), std.f64.max(bend, 0.0), u.old.u, u.old.v, opens[k]] { out.f.push(x) }
     }
 }
 
@@ -461,15 +467,30 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
     if bend < 0.0 { std.f64.clamp((bend + 0.18) * 1.2, -1.0, 0.0) } else { std.f64.clamp((bend - 0.18) * 1.2, 0.0, 1.0) }
 }
 
-/// How the surface bends under every pixel. `wide` is how many pixels the reach covers: over many, every other pixel is worked
-/// out and the ones between are blended, where they lie on the same smooth stretch.
-@overflow(wrap) priv fn bends_of(seen: [Under], size: u64, field: Field, wide: f64) -> Vec<f64> {
+/// How the surface bends under every pixel. `wide` is how many pixels the reach covers: over many, half of them are blended.
+priv fn bends_of(seen: [Under], size: u64, field: Field, wide: f64) -> Vec<f64> {
+    felt(seen, size, wide > 8.0) { (u: Under) -> f64 => field.bend(u.p, u.n) }
+}
+
+priv fn opens_of(seen: [Under], size: u64, sky: Sky, m: Mesh) -> Vec<f64> {
+    let low = m.at(0)
+    let high = low
+    for v in 0..m.verts() {
+        low = low.least(m.at(v))
+        high = high.most(m.at(v))
+    }
+    let off = high.sub(low).length() * 0.006
+    felt(seen, size, true) { (u: Under) -> f64 => std.f64.min(sky.on(u.p.add(u.n.mul(off)), u.n, off), 1.0) }
+}
+
+/// A number for every pixel. With `some`, every other pixel is worked out and the ones between are blended, where they lie on the
+/// same smooth stretch.
+@overflow(wrap) priv fn felt(seen: [Under], size: u64, some: bool, how: (Under) -> f64) -> Vec<f64> {
     let out = Vec.filled<f64>(size * size, 0.0)
-    let some = wide > 8.0
     for y in 0..size {
         for x in 0..size {
             let k = y * size + x
-            if seen[k].chart != 0u32 && (!some || (x | y) & 1 == 0) { out[k] = field.bend(seen[k].p, seen[k].n) }
+            if seen[k].chart != 0u32 && (!some || (x | y) & 1 == 0) { out[k] = how(seen[k]) }
         }
     }
     if !some { return out }
@@ -486,7 +507,7 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
                     sum = sum + out[a]
                 }
             }
-            out[k] = if fine { sum / 4.0 } else { field.bend(seen[k].p, seen[k].n) }
+            out[k] = if fine { sum / 4.0 } else { how(seen[k]) }
         }
     }
     out
