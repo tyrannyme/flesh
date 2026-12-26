@@ -54,7 +54,8 @@ priv fn Tones.new() -> Tones {
 }
 
 /// Cloudy chance from 0 to 1, in blotches about `size` across: the same as `noise` in scripts. It keeps the corners of the last
-/// cell it was in, for places beside each other share them. It is a sum of `parts`, each finer than the last.
+/// cell it was in, for places beside each other share them: for each part four corners by y and z, then how much more the ones
+/// beside them along x have. It is a sum of `parts`, each finer than the last.
 struct Cloud { parts: u64, scale: f64, seed: i32, cell: [i32; 9], full: bool, v: [f64; 24] }
 
 priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
@@ -68,6 +69,8 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
     (h ^ (h >> 15)).to_f64() / 4294967296.0
 }
 
+@inline(always) priv fn both(v: simd<f64, 2>) -> (f64, f64) { (std.simd.f64x2.lane(v, 0), std.simd.f64x2.lane(v, 1)) }
+
 @inline(always) priv fn ease(t: f64) -> f64 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
 
 @overflow(wrap) priv fn Cloud.fill(mut c: Cloud, k: u64, i: i32, j: i32, l: i32) {
@@ -75,11 +78,12 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
     c.cell[k * 3 + 1] = j
     c.cell[k * 3 + 2] = l
     let seed = c.seed.to_u32() * 1274126177u32
-    for q in 0..8u64 {
-        let x = (i.to_u32() + (q & 1).to_u32()) * 374761393u32
-        let y = (j.to_u32() + (q >> 1 & 1).to_u32()) * 668265263u32
-        let z = (l.to_u32() + (q >> 2).to_u32()) * 1440662683u32
-        c.v[k * 8 + q] = grain(x ^ y ^ z ^ seed)
+    for q in 0..4u64 {
+        let y = (j.to_u32() + (q & 1).to_u32()) * 668265263u32
+        let z = (l.to_u32() + (q >> 1).to_u32()) * 1440662683u32
+        let here = grain(i.to_u32() * 374761393u32 ^ y ^ z ^ seed)
+        c.v[k * 8 + q] = here
+        c.v[k * 8 + 4 + q] = grain((i.to_u32() + 1u32) * 374761393u32 ^ y ^ z ^ seed) - here
     }
 }
 
@@ -96,10 +100,9 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         if !c.full || i != c.cell[k * 3] || j != c.cell[k * 3 + 1] || l != c.cell[k * 3 + 2] { c.fill(k, i, j, l) }
         let (fx, fy, fz) = (ease(x - bx), ease(y - by), ease(z - bz))
         let o = k * 8
-        let e = c.v[o] + (c.v[o + 1] - c.v[o]) * fx
-        let f = c.v[o + 2] + (c.v[o + 3] - c.v[o + 2]) * fx
-        let g = c.v[o + 4] + (c.v[o + 5] - c.v[o + 4]) * fx
-        let h = c.v[o + 6] + (c.v[o + 7] - c.v[o + 6]) * fx
+        let along = std.simd.f64x2.splat(fx)
+        let (e, f) = both(std.simd.f64x2.load_slice(c.v, o) + std.simd.f64x2.load_slice(c.v, o + 4) * along)
+        let (g, h) = both(std.simd.f64x2.load_slice(c.v, o + 2) + std.simd.f64x2.load_slice(c.v, o + 6) * along)
         let near = e + (f - e) * fy
         sum = sum + (near + (g + (h - g) * fy - near) * fz) * part
         part = part / 2.0
@@ -670,7 +673,7 @@ priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: [u32], size: u64, mut 
 @overflow(wrap) @inline(always) priv fn slope(high: [f32], done: [u8], at: [V3], size: u64, k: u64, a: u64, b: u64) -> f64 {
     let i = if done[a] == 1u8 { a } else { k }
     let j = if done[b] == 1u8 { b } else { k }
-    if i == j { return 0.0 }
+    if i == j || high[i] == high[j] { return 0.0 }
     let far = at[j / size % 3 * size + j % size].sub(at[i / size % 3 * size + i % size]).length()
     if far > 0.0 { (high[j].to_f64() - high[i].to_f64()) / far } else { 0.0 }
 }
