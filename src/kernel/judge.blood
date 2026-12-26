@@ -316,7 +316,7 @@ const FLICKER: f64 = 0.0005
         for i in 0..part.len() {
             let p = part[i]
             let q = part[if i + 1 == part.len() { 0 } else { i + 1 }]
-            let (dp, dq) = (within(y, up, thin, k, p), within(y, up, thin, k, q))
+            let (dp, dq) = (inside_by(y, up, thin, k, p), inside_by(y, up, thin, k, q))
             if dp >= 0.0 { next.push(p) }
             if dp > 0.0 && dq < 0.0 || dp < 0.0 && dq > 0.0 { next.push(p.add(q.sub(p).mul(dp / (dp - dq)))) }
         }
@@ -330,7 +330,7 @@ const FLICKER: f64 = 0.0005
 }
 
 /// How far inside `p` is, of one of the five sides of the thin prism around `y`.
-@inline priv fn within(y: [V3; 3], up: V3, thin: f64, k: u64, p: V3) -> f64 {
+@inline priv fn inside_by(y: [V3; 3], up: V3, thin: f64, k: u64, p: V3) -> f64 {
     if k == 3 { return thin - p.sub(y[0]).dot(up) }
     if k == 4 { return thin + p.sub(y[0]).dot(up) }
     let along = y[if k == 2 { 0u64 } else { k + 1 }].sub(y[k])
