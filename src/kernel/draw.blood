@@ -81,7 +81,7 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
 }
 
 @derive(Copy)
-struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64, lit: V3, shine: u64 }
+struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64, lit: V3, shine: u64, finish: u64 }
 
 struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: V3, look: u64, uv: [f64; 6] }
 
@@ -91,11 +91,13 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
 @overflow(wrap) priv fn Picture.read(mut r: Reader) -> Picture {
     let wide = r.count()
     let high = r.count()
-    let hard = r.int() != 0
+    // 1 for hard pixels, and 2 more for amounts that are stored as they are.
+    let kind = r.int()
+    let hard = kind % 2 != 0
     let light = Vec.with_capacity<f32>(256)
     for k in 0..256u64 {
         let x = k.to_f64() / 255.0
-        light.push((if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }).to_f32())
+        light.push((if kind >= 2 { x } else if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }).to_f32())
     }
     let first = Vec.with_capacity<f32>(wide * high * 4)
     for _k in 0..(wide * high) {
@@ -393,9 +395,10 @@ priv fn tones() -> Vec<f64> {
         let clear = r.num()
         let picture = r.num().to_u64()
         let shine = r.num().to_u64()
+        let finish = r.num().to_u64()
         // A glow with a picture of its own is added at the end, where that picture is read.
         let dark = v3(0.0, 0.0, 0.0)
-        looks.push(Look { rough: rough, metal: metal, glow: if shine > 0 { dark } else { glow }, base: base, clear: clear, picture: picture, lit: glow, shine: shine })
+        looks.push(Look { rough: rough, metal: metal, glow: if shine > 0 { dark } else { glow }, base: base, clear: clear, picture: picture, lit: glow, shine: shine, finish: finish })
     }
     let pictures = Vec.new<Picture>()
     let textures = r.count()
@@ -682,7 +685,8 @@ priv fn tones() -> Vec<f64> {
                     }
                 }
                 let one = seen[at]
-                if one != 0u32 && ((one ^ seen[at + 1]) | (one ^ seen[at + 2]) | (one ^ seen[at + 3]) | (one ^ lattice.id[tile]) | (one ^ lattice.id[tile + 1]) | (one ^ lattice.id[tile + wide_]) | (one ^ lattice.id[tile + wide_ + 1])) == 0u32 {
+                let varied = one != 0u32 && looks[tris[(one - 1).to_u64()].look].finish > 0
+                if one != 0u32 && !varied && ((one ^ seen[at + 1]) | (one ^ seen[at + 2]) | (one ^ seen[at + 3]) | (one ^ lattice.id[tile]) | (one ^ lattice.id[tile + 1]) | (one ^ lattice.id[tile + wide_]) | (one ^ lattice.id[tile + wide_ + 1])) == 0u32 {
                     // Well inside one triangle, only the edge of a shadow needs a look at every pixel.
                     let fx = (((i % STEP).to_f64() + 0.5 - DX[0]) / STEP.to_f64()).to_f32()
                     let fy = (((j % STEP).to_f64() + 0.5 - DY[0]) / STEP.to_f64()).to_f32()
@@ -747,6 +751,12 @@ priv fn tones() -> Vec<f64> {
                         let h = meet(t, eye, dir)
                         let look = looks[t.look]
                         if look.picture > 0 { h.base = h.base.times(pictures[look.picture - 1].at(h.u, h.v, t.fine(eye, zoom))) }
+                        if look.finish > 0 {
+                            // Stored as they are, not as light: green is how rough, blue how much metal.
+                            let how = pictures[look.finish - 1].at(h.u, h.v, t.fine(eye, zoom))
+                            look.rough = look.rough * how.y
+                            look.metal = look.metal * how.z
+                        }
                         let c = shade(h, look, light.on(h.p, h.n, lattice.read(i, j, h, light)), dir)
                         if look.shine > 0 { c = c.add(pictures[look.shine - 1].at(h.u, h.v, t.fine(eye, zoom)).times(look.lit)) }
                         toned(table, c)

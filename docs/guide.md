@@ -118,7 +118,10 @@ const crate = join(planks, frame).color("#8a5a34").paint(([x, y, z], here) => {
 }, 512);
 ```
 
-`here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1. `mix(a, b, amount)` blends two
+Give back a colour, or `{ color, rough, metal, glow }` with any of them, so rust is dull where brass shines and a flame is
+brightest at its heart.
+
+`here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `rough` and `metal`. `mix(a, b, amount)` blends two
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. Join what belongs together first, colour its parts, and
 paint once: one picture for a whole prop is best. Keep it quiet: broad, soft changes read better in a game than speckles.
 Hard shapes, such as a stripe or a badge, come out sharper as geometry.

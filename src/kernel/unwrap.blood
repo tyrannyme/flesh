@@ -19,9 +19,9 @@ struct Chart { x: V3, y: V3, u: f64, v: f64, wide: f64, high: f64, px: u64, py: 
 
 /// What is under a pixel.
 @derive(Copy)
-struct Under { chart: u32, p: V3, n: V3, c: V3, old: Laid }
+struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
 
-/// The mesh with its places in a picture of `size` pixels as UV, and every pixel it covers: which one, then where it is, the way
+/// The mesh with its places in a picture of `size` pixels as UV, and every pixel it covers: which one and the face there, then where it is, the way
 /// it faces, its colour, how much the surface falls away or closes in around it within `reach`, and its place in the picture it had.
 @overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, mut out: Block) {
     let flat = m.normals()
@@ -46,7 +46,7 @@ struct Under { chart: u32, p: V3, n: V3, c: V3, old: Laid }
             was.push(Laid { u: m.layers[l].data[at], v: m.layers[l].data[at + 1] })
         } else { was.push(Laid { u: 0.0, v: 0.0 }) }
     }
-    let empty = Under { chart: 0u32, p: v3(0.0, 0.0, 0.0), n: v3(0.0, 0.0, 0.0), c: v3(0.0, 0.0, 0.0), old: Laid { u: 0.0, v: 0.0 } }
+    let empty = Under { chart: 0u32, face: 0u32, p: v3(0.0, 0.0, 0.0), n: v3(0.0, 0.0, 0.0), c: v3(0.0, 0.0, 0.0), old: Laid { u: 0.0, v: 0.0 } }
     let seen = Vec.new<Under>()
     for round in 0..8u64 {
         let count = 0u64
@@ -94,7 +94,7 @@ struct Under { chart: u32, p: V3, n: V3, c: V3, old: Laid }
                     }
                     if under.chart != 0u32 { continue }
                     seen[y * size + x] = Under {
-                        chart: id, p: p,
+                        chart: id, face: f.to_u32(), p: p,
                         n: normals[a].mul(w).add(normals[b].mul(s)).add(normals[c].mul(q)).unit(),
                         c: ink[a].mul(w).add(ink[b].mul(s)).add(ink[c].mul(q)),
                         old: Laid { u: was[a].u * w + was[b].u * s + was[c].u * q, v: was[a].v * w + was[b].v * s + was[c].v * q },
@@ -131,6 +131,7 @@ struct Under { chart: u32, p: V3, n: V3, c: V3, old: Laid }
         let u = seen[k]
         if u.chart == 0u32 { continue }
         out.i.push(k.to_i32())
+        out.i.push(u.face.to_i32())
         let bend = field.bend(u.p, u.n)
         for x in [u.p.x, u.p.y, u.p.z, u.n.x, u.n.y, u.n.z, u.c.x, u.c.y, u.c.z, std.f64.max(-bend, 0.0), std.f64.max(bend, 0.0), u.old.u, u.old.v] { out.f.push(x) }
     }

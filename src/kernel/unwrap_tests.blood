@@ -6,7 +6,7 @@ priv fn lies_flat(m: Mesh, size: u64) -> bool {
     unwrap(m, size, 0.02, mut out)
     let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
     let made = r.mesh()
-    let covered = (out.i.len() - r.iat).to_f64()
+    let covered = ((out.i.len() - r.iat) / 2).to_f64()
     let sum = 0.0f64
     if made.find(UV) is .Some(l) {
         let uv = made.layers[l].data
