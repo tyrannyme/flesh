@@ -327,11 +327,11 @@ struct Landed { p: V3, x: i32, y: i32 }
         let v = std.simd.f32x4.load_slice(s.vx, k) * px + std.simd.f32x4.load_slice(s.vy, k) * py + std.simd.f32x4.load_slice(s.vz, k) * pz + std.simd.f32x4.load_slice(s.v0, k)
         let z = dx * px + dy * py + dz * pz + std.simd.f32x4.load_slice(s.z0, k)
         // A point off the edge of a map reads its rim, which is always empty.
-        let uu = std.simd.f32x4.to_i32(std.simd.f32x4.min(std.simd.f32x4.max(u, zero), top))
-        let vv = std.simd.f32x4.to_i32(std.simd.f32x4.min(std.simd.f32x4.max(v, zero), top))
-        let at = std.simd.i32x4.to_array(vv * std.simd.i32x4.splat(MAP.to_i32()) + uu)
+        let uu = floored(std.simd.f32x4.min(std.simd.f32x4.max(u, zero), top))
+        let vv = floored(std.simd.f32x4.min(std.simd.f32x4.max(v, zero), top))
+        let at = std.simd.f32x4.to_array(vv * std.simd.f32x4.splat(MAP.to_f64().to_f32()) + uu + std.simd.f32x4.splat(8388608.0f32))
         let o = k * MAP * MAP
-        let there = std.simd.f32x4.from_array([s.depth[o + at[0].to_u64()], s.depth[o + MAP * MAP + at[1].to_u64()], s.depth[o + MAP * MAP * 2 + at[2].to_u64()], s.depth[o + MAP * MAP * 3 + at[3].to_u64()]])
+        let there = std.simd.f32x4.from_array([s.depth[o + low_bits(at[0])], s.depth[o + MAP * MAP + low_bits(at[1])], s.depth[o + MAP * MAP * 2 + low_bits(at[2])], s.depth[o + MAP * MAP * 3 + low_bits(at[3])]])
         let got = std.simd.f32x4.to_array(std.simd.f32x4.select(there <= z + std.simd.f32x4.splat(off), c, zero))
         sum = sum + got[0] + got[1] + got[2] + got[3]
         k += 4
@@ -382,13 +382,23 @@ pub fn Asks.clear(mut a: Asks) {
     let from = 0u64
     while from < n {
         let to = std.num.min(from + 1024, n)
-        for k in 0..s.n { s.one_way(k, a, from, to, slack.to_f32(), mut got) }
+        for k in 0..s.n { s.one_way(k, a, from, slack.to_f32(), mut got[from..to]) }
         from = to
     }
     got
 }
 
-@overflow(wrap) @inline(never) priv fn Sky.one_way(s: Sky, k: u64, a: Asks, from: u64, to: u64, slack: f32, mut got: [f32]) {
+/// Whole numbers from 0 to 8388607, out of numbers that have 8388608 added.
+@inline(always) priv fn low_bits(x: f32) -> u64 { (x.to_bits() & 8388607u32).to_u64() }
+
+/// Rounds down, for numbers from 0 to a few million.
+@inline(always) priv fn floored(x: simd<f32, 4>) -> simd<f32, 4> {
+    let much = std.simd.f32x4.splat(8388608.0f32)
+    let near = x + much - much
+    near - std.simd.f32x4.select(x < near, std.simd.f32x4.splat(1.0f32), std.simd.f32x4.splat(0.0f32))
+}
+
+@overflow(wrap) @inline(never) priv fn Sky.one_way(s: Sky, k: u64, a: Asks, from: u64, slack: f32, mut got: [f32]) {
     let (dx, dy, dz, weight) = (std.simd.f32x4.splat(s.dx[k]), std.simd.f32x4.splat(s.dy[k]), std.simd.f32x4.splat(s.dz[k]), std.simd.f32x4.splat(s.weight[k]))
     let (ux, uy, uz, u0) = (std.simd.f32x4.splat(s.ux[k]), std.simd.f32x4.splat(s.uy[k]), std.simd.f32x4.splat(s.uz[k]), std.simd.f32x4.splat(s.u0[k]))
     let (vx, vy, vz, v0) = (std.simd.f32x4.splat(s.vx[k]), std.simd.f32x4.splat(s.vy[k]), std.simd.f32x4.splat(s.vz[k]), std.simd.f32x4.splat(s.v0[k]))
@@ -396,29 +406,33 @@ pub fn Asks.clear(mut a: Asks) {
     let off = std.simd.f32x4.splat(slack)
     let zero = std.simd.f32x4.splat(0.0f32)
     let top = std.simd.f32x4.splat((MAP - 1).to_f64().to_f32())
-    let wide = std.simd.i32x4.splat(MAP.to_i32())
+    let wide = std.simd.f32x4.splat(MAP.to_f64().to_f32())
+    let much = std.simd.f32x4.splat(8388608.0f32)
     let depth = s.depth[(k * MAP * MAP)..((k + 1) * MAP * MAP)]
-    let i = from
-    while i + 4 <= to {
-        let c = std.simd.f32x4.max(dx * std.simd.f32x4.load_slice(a.nx, i) + dy * std.simd.f32x4.load_slice(a.ny, i) + dz * std.simd.f32x4.load_slice(a.nz, i), zero) * weight
+    let n = got.len()
+    let (x, y, z) = (a.x[from..from + n], a.y[from..from + n], a.z[from..from + n])
+    let (nx, ny, nz) = (a.nx[from..from + n], a.ny[from..from + n], a.nz[from..from + n])
+    let i = 0u64
+    while i + 4 <= n {
+        let c = std.simd.f32x4.max(dx * std.simd.f32x4.load_slice(nx, i) + dy * std.simd.f32x4.load_slice(ny, i) + dz * std.simd.f32x4.load_slice(nz, i), zero) * weight
         if std.simd.f32x4.reduce_max(c) > 0.0f32 {
-            let (px, py, pz) = (std.simd.f32x4.load_slice(a.x, i), std.simd.f32x4.load_slice(a.y, i), std.simd.f32x4.load_slice(a.z, i))
+            let (px, py, pz) = (std.simd.f32x4.load_slice(x, i), std.simd.f32x4.load_slice(y, i), std.simd.f32x4.load_slice(z, i))
             // A point off the edge of a map reads its rim, which is always empty.
-            let u = std.simd.f32x4.to_i32(std.simd.f32x4.min(std.simd.f32x4.max(ux * px + uy * py + uz * pz + u0, zero), top))
-            let v = std.simd.f32x4.to_i32(std.simd.f32x4.min(std.simd.f32x4.max(vx * px + vy * py + vz * pz + v0, zero), top))
-            let at = std.simd.i32x4.to_array(v * wide + u)
-            let there = std.simd.f32x4.from_array([depth[at[0].to_u64()], depth[at[1].to_u64()], depth[at[2].to_u64()], depth[at[3].to_u64()]])
-            let z = dx * px + dy * py + dz * pz + z0
-            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(got, i) + std.simd.f32x4.select(there <= z + off, c, zero), mut got, i)
+            let u = floored(std.simd.f32x4.min(std.simd.f32x4.max(ux * px + uy * py + uz * pz + u0, zero), top))
+            let v = floored(std.simd.f32x4.min(std.simd.f32x4.max(vx * px + vy * py + vz * pz + v0, zero), top))
+            let at = std.simd.f32x4.to_array(v * wide + u + much)
+            let there = std.simd.f32x4.from_array([depth[low_bits(at[0])], depth[low_bits(at[1])], depth[low_bits(at[2])], depth[low_bits(at[3])]])
+            let far = dx * px + dy * py + dz * pz + z0
+            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(got, i) + std.simd.f32x4.select(there <= far + off, c, zero), mut got, i)
         }
         i += 4
     }
-    while i < to {
-        let c = std.f32.max(s.dx[k] * a.nx[i] + s.dy[k] * a.ny[i] + s.dz[k] * a.nz[i], 0.0f32) * s.weight[k]
+    while i < n {
+        let c = std.f32.max(s.dx[k] * nx[i] + s.dy[k] * ny[i] + s.dz[k] * nz[i], 0.0f32) * s.weight[k]
         let edge = (MAP - 1).to_f64().to_f32()
-        let u = std.f32.min(std.f32.max(s.ux[k] * a.x[i] + s.uy[k] * a.y[i] + s.uz[k] * a.z[i] + s.u0[k], 0.0f32), edge).to_u64()
-        let v = std.f32.min(std.f32.max(s.vx[k] * a.x[i] + s.vy[k] * a.y[i] + s.vz[k] * a.z[i] + s.v0[k], 0.0f32), edge).to_u64()
-        if depth[v * MAP + u] <= s.dx[k] * a.x[i] + s.dy[k] * a.y[i] + s.dz[k] * a.z[i] + s.z0[k] + slack { got[i] = got[i] + c }
+        let u = std.f32.min(std.f32.max(s.ux[k] * x[i] + s.uy[k] * y[i] + s.uz[k] * z[i] + s.u0[k], 0.0f32), edge).to_u64()
+        let v = std.f32.min(std.f32.max(s.vx[k] * x[i] + s.vy[k] * y[i] + s.vz[k] * z[i] + s.v0[k], 0.0f32), edge).to_u64()
+        if depth[v * MAP + u] <= s.dx[k] * x[i] + s.dy[k] * y[i] + s.dz[k] * z[i] + s.z0[k] + slack { got[i] = got[i] + c }
         i += 1
     }
 }

@@ -593,21 +593,27 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
             let row = (k * f.ny + j) * f.nx
             let i = f.start[row + (if x == 0 { 0 } else { x - 1 })].to_u64()
             let to = f.start[row + std.num.min(x + 2, f.nx)].to_u64()
-            while i < to {
-                let dx = std.simd.f32x4.load_slice(f.px, i) - ox
-                let dy = std.simd.f32x4.load_slice(f.py, i) - oy
-                let dz = std.simd.f32x4.load_slice(f.pz, i) - oz
+            if i >= to { continue }
+            // Lists of one length, so that one check of it is enough for all six.
+            let n = (to - i + 3) / 4 * 4
+            let (qx, qy, qz) = (f.px[i..i + n], f.py[i..i + n], f.pz[i..i + n])
+            let (mx, my, mz) = (f.nx_[i..i + n], f.ny_[i..i + n], f.nz_[i..i + n])
+            let q = 0u64
+            while q < n {
+                let dx = std.simd.f32x4.load_slice(qx, q) - ox
+                let dy = std.simd.f32x4.load_slice(qy, q) - oy
+                let dz = std.simd.f32x4.load_slice(qz, q) - oz
                 let w = std.simd.f32x4.max(one - (dx * dx + dy * dy + dz * dz) * less, zero)
                 // The other side of something thin is not around this place.
-                let same = std.simd.f32x4.load_slice(f.nx_, i) * nx + std.simd.f32x4.load_slice(f.ny_, i) * ny + std.simd.f32x4.load_slice(f.nz_, i) * nz
+                let same = std.simd.f32x4.load_slice(mx, q) * nx + std.simd.f32x4.load_slice(my, q) * ny + std.simd.f32x4.load_slice(mz, q) * nz
                 w = std.simd.f32x4.select(behind <= same, w, zero)
-                if to - i < 4 {
-                    let left = (to - i).to_f64()
+                if to - i - q < 4 {
+                    let left = (to - i - q).to_f64()
                     w = w * std.simd.f32x4.from_array([1.0f32, if left > 1.5 { 1.0f32 } else { 0.0f32 }, if left > 2.5 { 1.0f32 } else { 0.0f32 }, 0.0f32])
                 }
                 sum = sum + (dx * nx + dy * ny + dz * nz) * w
                 all = all + w
-                i += 4
+                q += 4
             }
         }
     }
