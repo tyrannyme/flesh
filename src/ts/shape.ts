@@ -460,7 +460,7 @@ export class Shape {
     }));
     const ready = this.#paint((_, c) => c);
     const clear = [...new Set(ready.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [])].filter((k) => materials[k]!.glass > 0);
-    const r = call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, clear.length, ...clear], [ready.mesh]);
+    const r = call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, hard ? 1 : 0, clear.length, ...clear], [ready.mesh]);
     const mesh = r.mesh();
     const { f: under, i: places } = r.rest();
     const inks = new Float32Array(size * size * 3);
@@ -477,8 +477,8 @@ export class Shape {
     const high = new Float32Array(size * size);
     const bright = Math.max(1, ...new Set(before?.data ?? [0]).values().flatMap((m) => materials[m]!.glow));
     const amount = (x: number) => Math.round(Math.min(Math.max(x, 0), 1) * 255);
-    for (let k = 0, at = 0; k < places.length; k += 2, at += 14) {
-      const of = before ? before.data[places[k + 1]!]! : 0;
+    // What the script makes of one place, whose 14 numbers start at `at`.
+    const ink = (under: Float64Array, at: number, of: number): { color: Mixed; rough: number; metal: number; glow: Mixed; raised: number } => {
       const m = materials[of]!;
       const { image, finish, shine, bumps } = old.get(of)!;
       const wrap = (x: number, n: number) => Math.min(Math.floor((x - Math.floor(x)) * n), n - 1);
@@ -519,19 +519,86 @@ export class Shape {
           glowing = true;
         }
       } else if (picked) color = linear(picked as Color) as unknown as Mixed;
-      const to = places[k]!;
-      done[to] = 1;
-      high[to] = raised;
+      return { color, rough, metal, glow, raised };
+    };
+    const keep = (to: number, of: number, open: number, color: Mixed, rough: number, metal: number, glow: Mixed) => {
+      const full = base.get(of)!;
       for (let q = 0; q < 3; q++) {
         const c = Math.min(Math.max(color[q]!, 0), 1);
         inks[to * 3 + q] = c;
-        if (c > base.get(of)![q]!) base.get(of)![q] = c;
+        if (c > full[q]!) full[q] = c;
         glows[to * 3 + q] = stored(glow[q]! / bright);
       }
       // In steps of a fiftieth, which nobody sees and which pack to half the size.
-      finishes[to * 3] = amount(Math.round(under[at + 13]! * 50) / 50);
+      finishes[to * 3] = amount(Math.round(open * 50) / 50);
       finishes[to * 3 + 1] = amount(Math.round(rough * 50) / 50);
       finishes[to * 3 + 2] = amount(Math.round(metal * 50) / 50);
+    };
+    const made = (face: number) => (before ? before.data[face]! : 0);
+    // Where each pixel's numbers start, in `places`.
+    const spot = new Int32Array(size * size).fill(-1);
+    for (let k = 0; k < places.length; k += 2) {
+      const to = places[k]!;
+      const of = made(places[k + 1]!);
+      const { color, rough, metal, glow, raised } = ink(under, k * 7, of);
+      done[to] = 1;
+      high[to] = raised;
+      spot[to] = k;
+      keep(to, of, under[k * 7 + 13]!, color, rough, metal, glow);
+    }
+    // Where a pixel is far from the one beside it, an edge runs through it: four places inside it are asked, so that the edge is
+    // smooth and not made of steps.
+    if (!hard) {
+      const edges = new Uint8Array(size * size);
+      const tones = new Uint8Array(size * size * 3);
+      for (let k = 0; k < places.length; k += 2) for (let q = places[k]! * 3, end = q + 3; q < end; q++) tones[q] = stored(inks[q]!);
+      const apart = (a: number, b: number) => {
+        for (let q = a * 3, r = b * 3, end = q + 3; q < end; q++, r++) if (Math.abs(tones[q]! - tones[r]!) > 20 || Math.abs(finishes[q]! - finishes[r]!) > 40 || glows[q] !== glows[r]) return true;
+        return false;
+      };
+      for (let k = 0; k < places.length; k += 2) {
+        const to = places[k]!;
+        if (to % size < size - 1 && done[to + 1] && apart(to, to + 1)) edges[to] = edges[to + 1] = 1;
+        if (to + size < done.length && done[to + size] && apart(to, to + size)) edges[to] = edges[to + size] = 1;
+      }
+      const inside = new Float64Array(14);
+      // A quarter of the way to the pixel beside it, or away from the one before it at the end of a patch.
+      const quarter = (k: number, of: number, step: number, room: number, to: Float64Array) => {
+        to.fill(0);
+        for (let side = 1; side > -2; side -= 2) {
+          const next = room + side < 0 || room + side >= size ? -1 : spot[places[k]! + step * side]!;
+          if (next < 0 || made(places[next + 1]!) !== of) continue;
+          for (let q = 0; q < 14; q++) to[q] = (under[next * 7 + q]! - under[k * 7 + q]!) * 0.25 * side;
+          // Its place in the picture it had jumps from patch to patch.
+          if (Math.abs(to[11]!) + Math.abs(to[12]!) > 0.008) to[11] = to[12] = 0;
+          return;
+        }
+      };
+      const [across, down] = [new Float64Array(14), new Float64Array(14)];
+      const color: [number, number, number] = [0, 0, 0];
+      const glow: [number, number, number] = [0, 0, 0];
+      for (let k = 0; k < places.length; k += 2) {
+        const to = places[k]!;
+        if (!edges[to]) continue;
+        const of = made(places[k + 1]!);
+        quarter(k, of, 1, to % size, across);
+        quarter(k, of, size, (to / size) | 0, down);
+        color.fill(0);
+        glow.fill(0);
+        let [rough, metal] = [0, 0];
+        for (let s = 0; s < 4; s++) {
+          const [x, y] = [s & 1 ? 1 : -1, s & 2 ? 1 : -1];
+          for (let q = 0; q < 14; q++) inside[q] = under[k * 7 + q]! + across[q]! * x + down[q]! * y;
+          const one = ink(inside, 0, of);
+          for (let q = 0; q < 3; q++) {
+            color[q]! += Math.min(Math.max(one.color[q]!, 0), 1) / 4;
+            glow[q]! += one.glow[q]! / 4;
+          }
+          rough += one.rough / 4;
+          metal += one.metal / 4;
+        }
+        keep(to, of, under[k * 7 + 13]!, color, rough, metal, glow);
+      }
     }
     for (let k = 0; k < places.length; k += 2) {
       const full = base.get(before ? before.data[places[k + 1]!]! : 0)!;
@@ -545,14 +612,12 @@ export class Shape {
     };
     const relief = (): Texture => {
       const rgb = new Uint8Array(size * size * 3);
-      const from = new Int32Array(size * size).fill(-1);
-      for (let k = 0; k < places.length; k += 2) from[places[k]!] = (k / 2) * 14;
       // How steeply it rises from the pixel before to the one after, in metres for each metre along the surface.
       const slope = (here: number, a: number, b: number) => {
-        const [p, q] = [from[a] ?? -1, from[b] ?? -1];
+        const [p, q] = [spot[a] ?? -1, spot[b] ?? -1];
         const [i, j] = [p < 0 ? here : a, q < 0 ? here : b];
         if (i === j) return 0;
-        const [s, t] = [from[i]!, from[j]!];
+        const [s, t] = [spot[i]! * 7, spot[j]! * 7];
         const far = Math.hypot(under[t]! - under[s]!, under[t + 1]! - under[s + 1]!, under[t + 2]! - under[s + 2]!);
         return far > 0 ? (high[j]! - high[i]!) / far : 0;
       };

@@ -73,6 +73,11 @@ export function worn<T extends Shape | Parts>(model: T, amount = 0.5, { size = 1
     return t * t * (3 - 2 * t);
   };
   const darker = (c: Mixed, by: Mixed, t: number): Mixed => [c[0] * (1 + (by[0] - 1) * t), c[1] * (1 + (by[1] - 1) * t), c[2] * (1 + (by[2] - 1) * t)];
+  // Shade on anything but metal: the same colour, deeper, as light does in a fold. Brown over skin or cream only looks dirty.
+  const deeper = (c: Mixed, t: number): Mixed => {
+    const top = Math.max(c[0], c[1], c[2], 1e-6);
+    return darker(c, c.map((x) => 0.12 + 0.36 * (x / top)) as unknown as Mixed, t);
+  };
   // From no wear to plain wear at a half, and on to neglect.
   const strong = Math.min(amount * 1.6, 1);
   return paint(model, (p, here) => {
@@ -93,15 +98,17 @@ export function worn<T extends Shape | Parts>(model: T, amount = 0.5, { size = 1
       rough *= 1 - 0.3 * rubbed;
       bump = big * strong * 0.0008 * noise(p, big * 0.16, seed + 3);
     } else {
-      color = darker(color, [0.62, 0.55, 0.5], step(wide, 0.35, 0.9) * 0.5 * strong);
+      color = deeper(color, step(wide, 0.35, 0.9) * 0.22 * strong);
       // Lighter, and still its own colour.
       const lift = 1 + 0.55 * rubbed;
       color = [color[0] * lift + 0.012 * rubbed, color[1] * lift + 0.01 * rubbed, color[2] * lift + 0.008 * rubbed];
       rough += (fine - 0.5) * 0.12 * strong;
     }
     // Soft shade first, then dirt.
-    color = darker(color, [0.4, 0.34, 0.3], step(1 - here.open, 0.15, 0.9) * 0.6 * strong);
-    color = darker(color, [0.13, 0.105, 0.08], grime * 0.85);
+    // Metal has no soft light of its own to lose, so its shade is painted. On the rest the `shaded` picture does most of it.
+    const shade = step(1 - here.open, 0.15, 0.9) * (metal > 0.5 ? 0.6 : 0.3) * strong;
+    if (metal > 0.5) color = darker(darker(color, [0.4, 0.34, 0.3], shade), [0.13, 0.105, 0.08], grime * 0.85);
+    else color = darker(deeper(deeper(color, shade), Math.min(grime * 1.1, 1)), [0.3, 0.25, 0.2], grime * grime * 0.45);
     rough += (0.8 - rough) * grime * 0.85;
     return { color, rough: Math.min(Math.max(rough, 0.05), 1), metal: metal * (1 - 0.5 * grime), bump };
   }, { size, reach: big * 0.012 });

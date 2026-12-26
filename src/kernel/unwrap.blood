@@ -3,17 +3,20 @@ namespace flesh
 // Lays a surface out flat, so a picture can be painted on it, and says what is under every pixel of that picture.
 //
 // Faces that look about the same way and hang together form a chart. Each chart is laid on the plane it faces, turned to the
-// smallest box, and the boxes are packed on a skyline. All keep one scale, so a pixel is as large everywhere. A chart that
-// covers itself is split where it does, so no two places of the surface share a pixel.
+// smallest box, and the boxes are packed on a skyline. What nobody can see, buried in another part, gets next to no room, and
+// what is deep in the shade gets less. The rest keeps one scale. A chart that covers itself is split where it does, so no two
+// places of the surface share a pixel.
 
 /// Empty pixels around a chart, so a blended neighbour never shows.
 const GAP: u64 = 2
 /// Faces join a chart while they look its way within about 50 degrees.
 const WITH: f64 = 0.64
+/// A face less open than this is buried.
+const UNSEEN: f64 = 0.0005
 
 @derive(Copy)
 struct Laid { u: f64, v: f64 }
-/// Where a chart lies: its two directions in space, its lowest corner along them, its size, and its place in the picture.
+/// Where a chart lies: its two directions in space, as long as its share of the scale, its lowest corner along them, its size, and its place in the picture.
 @derive(Copy)
 struct Chart { x: V3, y: V3, u: f64, v: f64, wide: f64, high: f64, px: u64, py: u64 }
 
@@ -24,11 +27,19 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
 /// The mesh with its places in a picture of `size` pixels as UV, and every pixel it covers: which one and the face there, then where it is, the way
 /// it faces, its colour, how much the surface falls away or closes in around it within `reach`, its place in
 /// the picture it had, and how open it is: 1 where nothing stands before it, 0 deep inside. Light passes the materials in `clear`.
-@overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, clear: [u64], mut out: Block) {
+/// With `even`, a pixel is as large everywhere, seen or not.
+@overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, even: bool, clear: [u64], mut out: Block) {
     let flat = m.normals()
-    let chart_of = charts(m, flat)
     let tri = m.triangles()
     let owner = m.owners()
+    let through = Vec.filled<bool>(tri.len() / 3, false)
+    if m.find(MATERIAL) is .Some(l) {
+        for t in 0..through.len() { for c in clear { if m.layers[l].data[owner[tri[t * 3]]].to_u64() == c { through[t] = true } } }
+    }
+    let sky = Sky.around(m, tri, through)
+    let off = m.across() * 0.006
+    let shown = if even { Vec.filled<f64>(m.faces(), 1.0) } else { shown_of(m, tri, owner, flat, sky, off) }
+    let chart_of = charts(m, flat, shown)
     let normals = m.corner_normals()
     let place = Vec.filled<Laid>(m.corners.len(), Laid { u: 0.0, v: 0.0 })
     let ink = Vec.with_capacity<V3>(m.corners.len())
@@ -54,7 +65,7 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
     for round in 0..8u64 {
         let count = 0u64
         for k in chart_of { count = std.num.max(count, k + 1) }
-        let list = lay(m, flat, chart_of, count)
+        let list = lay(m, flat, chart_of, count, shown)
         let scale = arrange_boxes(mut list, size)
         finest = scale
         for f in 0..m.faces() {
@@ -66,7 +77,7 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
         }
         seen = Vec.filled<Under>(size * size, empty)
         // Two places of one chart in one pixel, further apart than neighbours can be.
-        let far = 4.0 / std.f64.max(scale, 1.0e-300)
+        let far = [4.0 / std.f64.max(scale * h.x.length(), 1.0e-300) for h in list]
         let moved = Vec.filled<bool>(m.faces(), false)
         let clash = false
         for t in 0..(tri.len() / 3) {
@@ -91,7 +102,7 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
                     let w = 1.0 - s - q
                     let p = m.corner(a).mul(w).add(m.corner(b).mul(s)).add(m.corner(c).mul(q))
                     let under = seen[y * size + x]
-                    if under.chart == id && under.p.sub(p).length() > far {
+                    if under.chart == id && under.p.sub(p).length() > far[chart_of[f]] {
                         moved[f] = true
                         clash = true
                         continue
@@ -131,11 +142,7 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
     out.mesh(kept)
 
     let bends = bends_of(seen, size, Field.of(m, tri, flat, owner, reach), reach * finest)
-    let through = Vec.filled<bool>(tri.len() / 3, false)
-    if m.find(MATERIAL) is .Some(l) {
-        for t in 0..through.len() { for c in clear { if m.layers[l].data[owner[tri[t * 3]]].to_u64() == c { through[t] = true } } }
-    }
-    let opens = opens_of(seen, size, Sky.around(m, tri, through), m)
+    let opens = opens_of(seen, size, sky, off)
     for k in 0..seen.len() {
         let u = seen[k]
         if u.chart == 0u32 { continue }
@@ -146,8 +153,47 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
     }
 }
 
-/// Which chart each face is in. Charts grow from the largest face that has none.
-@overflow(wrap) priv fn charts(m: Mesh, flat: [V3]) -> Vec<u64> {
+/// From corner to corner of the box around it.
+priv fn Mesh.across(m: Mesh) -> f64 {
+    if m.verts() == 0 { return 0.0 }
+    let low = m.at(0)
+    let high = low
+    for v in 0..m.verts() {
+        low = low.least(m.at(v))
+        high = high.most(m.at(v))
+    }
+    high.sub(low).length()
+}
+
+/// How open each face is on average, felt at places no further apart than a fiftieth of the model: 0 for one that nobody can see.
+@overflow(wrap) priv fn shown_of(m: Mesh, tri: [u64], owner: [u64], flat: [V3], sky: Sky, off: f64) -> Vec<f64> {
+    let sum = Vec.filled<f64>(m.faces(), 0.0)
+    let all = Vec.filled<f64>(m.faces(), 0.0)
+    let fine = std.f64.max(off * 3.3, 1.0e-300)
+    for t in 0..(tri.len() / 3) {
+        let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+        let f = owner[tri[t * 3]]
+        let long = std.f64.max(b.sub(a).length(), std.f64.max(c.sub(b).length(), a.sub(c).length()))
+        let n = std.f64.clamp(std.f64.ceil(long / fine), 1.0, 50.0).to_u64()
+        let area = b.sub(a).cross(c.sub(a)).length()
+        let many = ((n + 1) * (n + 2) / 2).to_f64()
+        let got = 0.0f64
+        for i in 0..n + 1 {
+            for j in 0..n + 1 - i {
+                let (s, q) = (i.to_f64() / n.to_f64(), j.to_f64() / n.to_f64())
+                let p = a.mul(1.0 - s - q).add(b.mul(s)).add(c.mul(q))
+                got = got + std.f64.min(sky.on(p.add(flat[f].mul(off)), flat[f], off), 1.0)
+            }
+        }
+        sum[f] = sum[f] + got / many * area
+        all[f] = all[f] + area
+    }
+    for f in 0..sum.len() { if all[f] > 0.0 { sum[f] = sum[f] / all[f] } }
+    sum
+}
+
+/// Which chart each face is in. Charts grow from the largest face that has none, and what can be seen stays apart from what can't.
+@overflow(wrap) priv fn charts(m: Mesh, flat: [V3], shown: [f64]) -> Vec<u64> {
     let twin = m.twins()
     let owner = m.owners()
     let big = [m.area2(f).length() for f in 0..m.faces()]
@@ -169,7 +215,7 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
             for c in m.starts[f]..m.starts[f + 1] {
                 if twin[c] == NONE { continue }
                 let g = owner[twin[c]]
-                if chart[g] != NONE || flat[g].dot(flat[seed]) < WITH { continue }
+                if chart[g] != NONE || flat[g].dot(flat[seed]) < WITH || (shown[g] > UNSEEN) != (shown[seed] > UNSEEN) { continue }
                 chart[g] = count
                 queue.push(g)
             }
@@ -179,8 +225,10 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
     chart
 }
 
-/// Lays every chart on the plane it faces, turned so its box is the smallest.
-@overflow(wrap) priv fn lay(m: Mesh, flat: [V3], chart_of: [u64], count: u64) -> Vec<Chart> {
+/// Lays every chart on the plane it faces, turned so its box is the smallest, and as large as it deserves.
+@overflow(wrap) priv fn lay(m: Mesh, flat: [V3], chart_of: [u64], count: u64, shown: [f64]) -> Vec<Chart> {
+    let open = Vec.filled<f64>(count, 0.0)
+    let whole = Vec.filled<f64>(count, 0.0)
     let up = Vec.filled<V3>(count, v3(0.0, 0.0, 0.0))
     let long = Vec.filled<V3>(count, v3(0.0, 0.0, 0.0))
     let first = Vec.filled<u64>(count, NONE)
@@ -189,6 +237,8 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
         let k = chart_of[f]
         let a = m.area2(f)
         up[k] = up[k].add(a)
+        open[k] = open[k] + shown[f] * a.length()
+        whole[k] = whole[k] + a.length()
         if a.length() > big[k] {
             big[k] = a.length()
             first[k] = f
@@ -247,7 +297,9 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
         let h = Chart { x: ax, y: ay, u: low_u[best], v: low_v[best], wide: std.f64.max(high_u[best] - low_u[best], 0.0), high: std.f64.max(high_v[best] - low_v[best], 0.0), px: 0, py: 0 }
         // Lying down packs better.
         if h.high > h.wide { h = Chart { x: ay, y: ax.mul(-1.0), u: low_v[best], v: -high_u[best], wide: h.high, high: h.wide, px: 0, py: 0 } }
-        list.push(h)
+        let mean = if whole[k] > 0.0 { open[k] / whole[k] } else { 1.0 }
+        let s = if mean <= UNSEEN { 0.08 } else { std.f64.min(0.45 + 1.1 * mean, 1.0) }
+        list.push(Chart { x: h.x.mul(s), y: h.y.mul(s), u: h.u * s, v: h.v * s, wide: h.wide * s, high: h.high * s, px: 0, py: 0 })
     }
     list
 }
@@ -469,23 +521,40 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
 
 /// How the surface bends under every pixel. `wide` is how many pixels the reach covers: over many, half of them are blended.
 priv fn bends_of(seen: [Under], size: u64, field: Field, wide: f64) -> Vec<f64> {
-    felt(seen, size, wide > 8.0) { (u: Under) -> f64 => field.bend(u.p, u.n) }
+    felt(seen, size, wide > 8.0, false) { (u: Under) -> f64 => field.bend(u.p, u.n) }
 }
 
-priv fn opens_of(seen: [Under], size: u64, sky: Sky, m: Mesh) -> Vec<f64> {
-    let low = m.at(0)
-    let high = low
-    for v in 0..m.verts() {
-        low = low.least(m.at(v))
-        high = high.most(m.at(v))
+priv fn opens_of(seen: [Under], size: u64, sky: Sky, off: f64) -> Vec<f64> {
+    felt(seen, size, true, true) { (u: Under) -> f64 => std.f64.min(sky.on(u.p.add(u.n.mul(off)), u.n, off), 1.0) }
+}
+
+/// Smooths the worked-out pixels, every other one, along one chart: a few directions of light leave streaks that no soft light has.
+@overflow(wrap) priv fn calm(mut out: Vec<f64>, seen: [Under], size: u64) {
+    for step in [2u64, size * 2, 2u64, size * 2] {
+        let was = out.clone()
+        for y in 0..(size / 2) {
+            for x in 0..(size / 2) {
+                let k = (y * size + x) * 2
+                if seen[k].chart == 0u32 { continue }
+                // Pixels free on either side, so nothing wraps around.
+                let room = if step == 2 { std.num.min(x, size / 2 - 1 - x) } else { std.num.min(y, size / 2 - 1 - y) }
+                let sum = was[k]
+                let n = 1.0f64
+                for d in 1..std.num.min(room, 3) + 1 {
+                    let (a, b) = (k - d * step, k + d * step)
+                    if seen[a].chart != seen[k].chart || seen[b].chart != seen[k].chart || seen[a].n.dot(seen[k].n) < 0.8 || seen[b].n.dot(seen[k].n) < 0.8 { break }
+                    sum = sum + was[a] + was[b]
+                    n = n + 2.0
+                }
+                out[k] = sum / n
+            }
+        }
     }
-    let off = high.sub(low).length() * 0.006
-    felt(seen, size, true) { (u: Under) -> f64 => std.f64.min(sky.on(u.p.add(u.n.mul(off)), u.n, off), 1.0) }
 }
 
 /// A number for every pixel. With `some`, every other pixel is worked out and the ones between are blended, where they lie on the
-/// same smooth stretch.
-@overflow(wrap) priv fn felt(seen: [Under], size: u64, some: bool, how: (Under) -> f64) -> Vec<f64> {
+/// same smooth stretch. `soft` smooths what was worked out first.
+@overflow(wrap) priv fn felt(seen: [Under], size: u64, some: bool, soft: bool, how: (Under) -> f64) -> Vec<f64> {
     let out = Vec.filled<f64>(size * size, 0.0)
     for y in 0..size {
         for x in 0..size {
@@ -494,6 +563,7 @@ priv fn opens_of(seen: [Under], size: u64, sky: Sky, m: Mesh) -> Vec<f64> {
         }
     }
     if !some { return out }
+    if soft { calm(mut out, seen, size) }
     for y in 0..size {
         for x in 0..size {
             let k = y * size + x

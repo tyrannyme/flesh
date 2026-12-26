@@ -3,7 +3,7 @@ namespace flesh
 /// Lays it out and checks that every pixel belongs to one place: the faces' areas in the picture add up to what is covered.
 priv fn lies_flat(m: Mesh, size: u64) -> bool {
     let out = Block.new()
-    unwrap(m, size, 0.02, [], mut out)
+    unwrap(m, size, 0.02, false, [], mut out)
     let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
     let made = r.mesh()
     let covered = ((out.i.len() - r.iat) / 2).to_f64()
@@ -43,4 +43,32 @@ test "a picture covers a box, a ball, a ring and a spiral, no place twice" {
     for k in 0..(points.len() / 3) { m.vert(v3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2])) }
     for k in 0..59u64 { m.face([k * 2, k * 2 + 1, k * 2 + 3, k * 2 + 2]) }
     assert lies_flat(m, 256)
+}
+
+/// The pixels that show each of two parts: the faces below `split`, and the rest.
+priv fn room(m: Mesh, split: u64, even: bool) -> (u64, u64) {
+    let out = Block.new()
+    unwrap(m, 256, 0.02, even, [], mut out)
+    let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
+    let _made = r.mesh()
+    let got = (0u64, 0u64)
+    let k = r.iat
+    while k < out.i.len() {
+        if out.i[k + 1].to_u64() < split { got = (got.0 + 1, got.1) } else { got = (got.0, got.1 + 1) }
+        k += 2
+    }
+    got
+}
+
+test "a part buried in another gets next to no room" {
+    let m = box(0.9, 0.9, 0.9)
+    let split = m.faces()
+    let around = box(1.0, 1.0, 1.0)
+    let from = m.verts()
+    for v in 0..around.verts() { m.vert(around.at(v)) }
+    for f in 0..around.faces() { m.face([around.corners[c] + from for c in around.starts[f]..around.starts[f + 1]]) }
+    let (inside, outside) = room(m, split, false)
+    assert inside > 0 && inside * 50 < outside
+    let (inside, outside) = room(m, split, true)
+    assert inside * 2 > outside
 }
