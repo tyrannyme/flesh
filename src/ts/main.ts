@@ -9,7 +9,7 @@ const args = process.argv.slice(2);
 const values: Record<string, string> = {};
 const closes: string[] = [];
 for (let at = 0; (at = args.indexOf("--close")) >= 0; ) closes.push(args.splice(at, 2)[1] ?? "");
-for (const flag of ["--only", "--at", "--from"]) {
+for (const flag of ["--only", "--at", "--from", "--beside"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
@@ -18,10 +18,13 @@ if (!file || args.includes("--help")) {
   console.log(`flesh: a script in, a model out.
 
   flesh chair.ts     writes chair.glb, and chair.png with the model from four sides
+  flesh old.glb      shows and measures a finished model. Its picture goes into the folder you are in
   flesh guide        every word a script can use
+  flesh guide moving how to move a Blender script
 
   --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
                        say it again for each place you want to see: one run shows them all
+  --beside old.glb     also this model above that one, at one scale, and how far they are apart
   --only door,frame    also a picture of these parts alone, to see what the others hide
   --from front,left,30 the extra picture from these sides: front, back, left, right, top, below, or degrees around, where 90 is right
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
@@ -29,7 +32,12 @@ if (!file || args.includes("--help")) {
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
 }
 if (file === "guide") {
-  process.stdout.write(fs.readFileSync(new URL("../../docs/guide.md", import.meta.url), "utf8"));
+  const which = args[args.indexOf(file) + 1] ?? "guide";
+  if (which !== "guide" && which !== "moving") {
+    console.error(`There is no guide "${which}". There are two: flesh guide, and flesh guide moving.`);
+    process.exit(1);
+  }
+  process.stdout.write(fs.readFileSync(new URL(`../../docs/${which}.md`, import.meta.url), "utf8"));
   process.exit(0);
 }
 const { run, steady } = await import("./run.ts");
@@ -37,20 +45,23 @@ const { glb } = await import("./glb.ts");
 const { moments, picture } = await import("./picture.ts");
 const { png } = await import("./png.ts");
 const { check, flat, metres } = await import("./check.ts");
+const { open, read } = await import("./read.ts");
 const clock = performance.now.bind(performance);
 steady();
 try {
   if (!fs.existsSync(file)) throw new Error("There is no such file.");
-  const { name, parts: still, motion } = await run(file);
+  const done = /\.glb$/i.test(file);
+  const { name, parts: still, motion } = done ? { name: path.basename(file, path.extname(file)), parts: read(fs.readFileSync(file)), motion: undefined } : await run(file);
   const { bytes, triangles } = motion ? glb(name, motion.parts, motion) : glb(name, still);
   const image = png(picture(still));
-  const to = path.join(path.dirname(file), name);
-  fs.writeFileSync(`${to}.glb`, bytes);
+  // A finished model may lie in a folder that is not ours to write in.
+  const to = done ? name : path.join(path.dirname(file), name);
+  if (!done) fs.writeFileSync(`${to}.glb`, bytes);
   fs.writeFileSync(`${to}.png`, image);
   const { size, parts: list, notes, ideas } = check(still);
   const big = Math.max(...size);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
-  console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${(bytes.length / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
+  console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${((done ? fs.statSync(file).size : bytes.length) / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
   {
     const wide = Math.min(28, Math.max(...list.map((p) => p.name.length)));
     for (const p of list.slice(0, 24)) {
@@ -65,6 +76,7 @@ try {
     const moved = [...new Set(c.tracks.map((t) => t.part.split(".").pop()!))];
     console.log(`  clip ${c.name}  ${metres(motion!.long(c.name))} s${c.loop ? ", looping" : ""}  moves ${moved.slice(0, 12).join(", ")}${moved.length > 12 ? ` and ${moved.length - 12} more` : ""}`);
   }
+  if (done) for (const c of open(fs.readFileSync(file)).clips) console.log(`  clip ${c.name}  ${metres(Math.max(...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0)))} s${c.loop ? ", looping" : ""}`);
   const drawn = [`${to}.png`];
   let parts = still;
   let strip: Part[][] | undefined;
@@ -81,7 +93,7 @@ try {
   if (strip) {
     fs.writeFileSync(`${to}-at.png`, png(moments(strip)));
     drawn.push(`${to}-at.png`);
-  } else if (closes.length || Object.keys(values).length) {
+  } else if (closes.length || values["--only"] !== undefined || values["--from"] !== undefined || values["--at"] !== undefined) {
     const all = flat(parts);
     const named = (text: string) =>
       text.split(",").flatMap((n) => {
@@ -116,9 +128,18 @@ try {
     fs.writeFileSync(extra, png({ width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
     drawn.push(rows.length > 1 ? `${extra}  rows from the top: ${closes.join("; ")}` : extra);
   }
+  if (values["--beside"] !== undefined) {
+    const { both, differs } = await import("./beside.ts");
+    const other = values["--beside"];
+    if (!/\.glb$/i.test(other) || !fs.existsSync(other)) throw new Error(`--beside ${other}: it takes a finished model, a file that ends in .glb.`);
+    const theirs = read(fs.readFileSync(other));
+    fs.writeFileSync(`${to}-beside.png`, png(both(still, theirs)));
+    drawn.push(`${to}-beside.png  yours above, ${path.basename(other)} below`);
+    for (const line of differs(still, theirs, path.basename(other))) console.log(line);
+  }
   for (const note of [...notes, ...(motion?.notes ?? [])]) console.log(`! ${note}`);
-  for (const idea of ideas) console.log(`? ${idea}`);
-  console.log(`${to}.glb\n${drawn.join("\n")}`);
+  if (!done) for (const idea of ideas) console.log(`? ${idea}`);
+  console.log(`${done ? "" : `${to}.glb\n`}${drawn.join("\n")}`);
 } catch (error) {
   const { explain } = await import("./help.ts");
   const e = error as Error;

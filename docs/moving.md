@@ -3,11 +3,12 @@
 An old model keeps its finished GLB, which needs no script. Move the script only to change the model. The aim is the same model
 in fewer lines, not the same lines in another language.
 
-1. Look at the old model from all sides, and read its script once. Write down its parts, their sizes and their colours.
+1. `flesh old.glb` draws the old model and prints its parts, their sizes, its materials and its clips. Look at it, and read its
+   script once.
 2. Write it new with the words in `flesh guide`, from those facts. Helpers, loops over vertices and node setups mostly
    disappear into one word.
-3. Put both side by side: `flesh model.ts` draws the new one. Its size and the size of each part are printed: they should be
-   within a hundredth of the old ones where they matter to a game, such as a door that must fit a wall.
+3. `flesh model.ts --beside old.glb` draws yours above the old one at the same scale, and says how far apart they are and where most.
+   Sizes should be within a hundredth where they matter to a game, such as a door that must fit a wall.
 4. Keep the names a game may look for: of the parts, the materials, the bones and the clips.
 
 ## Where things are
