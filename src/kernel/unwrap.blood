@@ -33,6 +33,8 @@ pub struct Sheet {
     seen: Vec<u32>
     /// The chart of every pixel, counted from 1, and the way the surface faces there.
     chart: Vec<u32>, way: Vec<V3>
+    /// 1 for a pixel that can be blended from the ones around it, of which every other one is worked out.
+    even: Vec<u8>
     bend: Vec<f64>, open: Vec<f64>
 }
 
@@ -198,13 +200,14 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     let sheet = Sheet {
         size: size, fine: finest, mesh: move kept, tri: move tri, place: move place, normals: move normals, was: move was,
         ink: spread_out(m, COLOR, owner, v3(1.0, 1.0, 1.0)), owner: move owner, seen: move seen,
-        chart: Vec.filled<u32>(size * size, 0u32), way: Vec.filled<V3>(size * size, v3(0.0, 0.0, 0.0)), bend: [], open: [],
+        chart: Vec.filled<u32>(size * size, 0u32), way: Vec.filled<V3>(size * size, v3(0.0, 0.0, 0.0)), even: Vec.filled<u8>(size * size, 0u8), bend: [], open: [],
     }
     for y in 0..size { sheet.face_row(y, chart_of) }
+    for y in 0..size { sheet.even_row(y) }
     let field = Field.of(m, sheet.tri, flat, sheet.owner, reach)
     // Over many pixels, half of them are blended.
-    let bend = felt(sheet, reach * finest > 8.0, false, 0.04, field.low, 0.0) { (at: Asks) -> Vec<f64> => field.bends(at) }
-    let open = felt(sheet, true, true, 0.04, v3(0.0, 0.0, 0.0), off) { (at: Asks) -> Vec<f64> => [std.f64.min(x.to_f64(), 1.0) for x in sky.each(at, off)] }
+    let bend = felt(sheet, reach * finest > 8.0, false, field.low, 0.0) { (at: Asks) -> Vec<f64> => field.bends(at) }
+    let open = felt(sheet, true, true, v3(0.0, 0.0, 0.0), off) { (at: Asks) -> Vec<f64> => [std.f64.min(x.to_f64(), 1.0) for x in sky.each(at, off)] }
     sheet.bend = move bend
     sheet.open = move open
     sheet
@@ -233,6 +236,9 @@ priv fn Mesh.across(m: Mesh) -> f64 {
     }
     high.sub(low).length()
 }
+
+/// How far a place is from cell `k`, counting along one way.
+@inline(always) priv fn apart_from(x: f64, k: u64, cell: f64) -> f64 { std.f64.max(std.f64.max(k.to_f64() * cell - x, x - (k + 1).to_f64() * cell), 0.0) }
 
 /// How open each face is on average, felt at places no further apart than a fiftieth of the model: 0 for one that nobody can see.
 @overflow(wrap) priv fn shown_of(m: Mesh, tri: [u64], owner: [u64], flat: [V3], sky: Sky, off: f64) -> Vec<f64> {
@@ -581,6 +587,9 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
     let z = std.num.min(std.f64.max(o.z / f.cell, 0.0).to_u64(), f.nz - 1)
     for k in (if z == 0 { 0 } else { z - 1 })..std.num.min(z + 2, f.nz) {
         for j in (if y == 0 { 0 } else { y - 1 })..std.num.min(y + 2, f.ny) {
+            // A row that lies further off than the reach adds nothing.
+            let (far_y, far_z) = (apart_from(o.y, j, f.cell), apart_from(o.z, k, f.cell))
+            if far_y * far_y + far_z * far_z > f.reach * f.reach * 1.001 { continue }
             let row = (k * f.ny + j) * f.nx
             let i = f.start[row + (if x == 0 { 0 } else { x - 1 })].to_u64()
             let to = f.start[row + std.num.min(x + 2, f.nx)].to_u64()
@@ -637,70 +646,70 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
     }
 }
 
-/// A number for every pixel. With `some`, every fourth pixel is worked out, the ones halfway where those around them don't agree to
-/// within `near`, and the rest are blended, where they lie on the same smooth stretch. `soft` smooths what was worked out first.
-@overflow(wrap) priv fn felt(sh: Sheet, some: bool, soft: bool, near: f64, from: V3, lift: f64, how: (Asks) -> Vec<f64>) -> Vec<f64> {
+/// A number for every pixel. With `some`, every other pixel is worked out and the ones between are blended, where they lie on the
+/// same smooth stretch. `soft` smooths what was worked out first.
+@overflow(wrap) priv fn felt(sh: Sheet, some: bool, soft: bool, from: V3, lift: f64, how: (Asks) -> Vec<f64>) -> Vec<f64> {
     let size = sh.size
     let out = Vec.filled<f64>(size * size, 0.0)
     let asks = Asks.new(from, lift)
     let who = Vec.new<u32>()
-    let skip = if some { 3u64 } else { 0u64 }
-    for y in 0..size {
-        if y & skip != 0 { continue }
-        for x in 0..size {
-            let k = y * size + x
-            if sh.chart[k] != 0u32 && x & skip == 0 { who.push(k.to_u32()) }
-        }
-    }
+    let skip = if some { 1u64 } else { 0u64 }
+    for y in 0..size { if y & skip == 0 { sh.under_row(y, skip, mut who) } }
     sh.ask(who, mut asks)
     settle_in(mut out, who, how(asks))
     if !some { return out }
-    for half in [2u64, 1u64] {
-        if half == 1 && soft { calm(mut out, sh) }
-        who.clear()
-        asks.clear()
-        for y in 0..(size / half) { blend_row(mut out, sh, y * half, half, if half == 2 { near } else { 1.0e30 }, mut who) }
-        sh.ask(who, mut asks)
-        settle_in(mut out, who, how(asks))
-    }
+    if soft { calm(mut out, sh) }
+    who.clear()
+    asks.clear()
+    for y in 0..size { blend_row(mut out, sh, y, mut who) }
+    sh.ask(who, mut asks)
+    settle_in(mut out, who, how(asks))
     out
+}
+
+/// The pixels of a row that the surface covers: all, or every other one with a `skip` of 1.
+@overflow(wrap) @inline(never) priv fn Sheet.under_row(sh: Sheet, y: u64, skip: u64, mut who: Vec<u32>) {
+    let k = y * sh.size
+    let end = k + sh.size
+    while k < end {
+        if sh.chart[k] != 0u32 { who.push(k.to_u32()) }
+        k += 1 + skip
+    }
 }
 
 @overflow(wrap) @inline(never) priv fn Sheet.ask(sh: Sheet, who: [u32], mut asks: Asks) { for k in who { asks.push(sh.point(k.to_u64()), sh.way[k.to_u64()]) } }
 
 priv fn settle_in(mut out: [f64], who: [u32], got: [f64]) { for i in 0..who.len() { out[who[i].to_u64()] = got[i] } }
 
-/// Blends the pixels of a row that lie halfway between worked-out ones, `half` away, where those are no more than `near` apart.
-/// The others go into `who`.
-@overflow(wrap) @inline(never) priv fn blend_row(mut out: [f64], sh: Sheet, y: u64, half: u64, near: f64, mut who: Vec<u32>) {
+/// Marks the pixels of a row that lie between four of every other column and row, all on the same smooth stretch.
+@overflow(wrap) @inline(never) priv fn Sheet.even_row(mut sh: Sheet, y: u64) {
     let size = sh.size
-    let v = y & half
-    let x = 0u64
+    let v = y & 1
+    if y + v >= size { return }
+    let (up, down) = ((y - v) * size, (y + v) * size)
+    for x in 0..size {
+        let chart = sh.chart[y * size + x]
+        let h = x & 1
+        if chart == 0u32 || h | v == 0 || x + h >= size { continue }
+        if sh.chart[up + x - h] != chart || sh.chart[up + x + h] != chart || sh.chart[down + x - h] != chart || sh.chart[down + x + h] != chart { continue }
+        let way = sh.way[y * size + x]
+        if sh.way[up + x - h].dot(way) < 0.95 || sh.way[up + x + h].dot(way) < 0.95 || sh.way[down + x - h].dot(way) < 0.95 || sh.way[down + x + h].dot(way) < 0.95 { continue }
+        sh.even[y * size + x] = 1u8
+    }
+}
+
+/// Blends the pixels of a row that lie between worked-out ones. Those that can't be go into `who`.
+@overflow(wrap) @inline(never) priv fn blend_row(mut out: [f64], sh: Sheet, y: u64, mut who: Vec<u32>) {
+    let size = sh.size
+    let v = y & 1
+    let x = 1 - v
     while x < size {
         let k = y * size + x
-        let h = x & half
-        let chart = sh.chart[k]
-        if chart == 0u32 || h | v == 0 {
-            x += half
-            continue
-        }
-        let fine = x + h < size && y + v < size
-        let sum = 0.0f64
-        if fine {
-            let way = sh.way[k]
-            let (least, most) = (1.0e30f64, -1.0e30f64)
-            for a in [(y - v) * size + x - h, (y - v) * size + x + h, (y + v) * size + x - h, (y + v) * size + x + h] {
-                if sh.chart[a] != chart || sh.way[a].dot(way) < 0.95 {
-                    fine = false
-                    break
-                }
-                least = std.f64.min(least, out[a])
-                most = std.f64.max(most, out[a])
-                sum = sum + out[a]
-            }
-            fine = fine && most - least <= near
-        }
-        if fine { out[k] = sum / 4.0 } else { who.push(k.to_u32()) }
-        x += half
+        let h = x & 1
+        if sh.even[k] != 0u8 {
+            let (up, down) = ((y - v) * size, (y + v) * size)
+            out[k] = (out[up + x - h] + out[up + x + h] + out[down + x - h] + out[down + x + h]) / 4.0
+        } else if sh.chart[k] != 0u32 { who.push(k.to_u32()) }
+        x += 2 - v
     }
 }

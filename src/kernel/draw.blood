@@ -168,13 +168,14 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
     let fy = y - std.f64.floor(y)
     let (i, j) = (step_to(std.f64.floor(x), w), step_to(std.f64.floor(y), h))
     let (i2, j2) = (if i + 1 == w { 0 } else { i + 1 }, if j + 1 == h { 0 } else { j + 1 })
-    let (gx, gy) = (fx.to_f32(), fy.to_f32())
-    let from_ = p.levels[level].view_of()
-    let above = std.simd.f32x4.load_slice(from_, (j * w + i) * 4) * std.simd.f32x4.splat(1.0f32 - gx) + std.simd.f32x4.load_slice(from_, (j * w + i2) * 4) * std.simd.f32x4.splat(gx)
-    let below = std.simd.f32x4.load_slice(from_, (j2 * w + i) * 4) * std.simd.f32x4.splat(1.0f32 - gx) + std.simd.f32x4.load_slice(from_, (j2 * w + i2) * 4) * std.simd.f32x4.splat(gx)
-    let sum = std.simd.f32x4.to_array(above * std.simd.f32x4.splat(1.0f32 - gy) + below * std.simd.f32x4.splat(gy))
-    v3(sum[0].to_f64(), sum[1].to_f64(), sum[2].to_f64())
+    let from = p.levels[level].view_of()
+    let sum = pixel(from, j * w + i).mul((1.0 - fx) * (1.0 - fy))
+    sum = sum.add(pixel(from, j * w + i2).mul(fx * (1.0 - fy)))
+    sum = sum.add(pixel(from, j2 * w + i).mul((1.0 - fx) * fy))
+    sum.add(pixel(from, j2 * w + i2).mul(fx * fy))
 }
+
+@overflow(wrap) @inline(always) priv fn pixel(from: [f32], k: u64) -> V3 { v3(from[k * 4].to_f64(), from[k * 4 + 1].to_f64(), from[k * 4 + 2].to_f64()) }
 
 /// A whole number of pixels, brought into a picture `n` wide that repeats.
 @inline(always) priv fn step_to(x: f64, n: u64) -> u64 {
@@ -620,14 +621,7 @@ priv fn tones() -> Vec<f64> {
             for i in x0.to_u64()..std.num.min(x1.to_u64() + 1, SUN / CELL) { busy[j * (SUN / CELL) + i] = true }
         }
     }
-    // What casts shade from each direction: the far side of something solid adds nothing to its near side.
-    let casts = Vec.filled<bool>(tris.len(), false)
-    let at = Vec.filled<V3>(m.verts(), v3(0.0, 0.0, 0.0))
-    for k in 0..SKY {
-        facing(tris, looks, dirs[k].z, solid, mut casts)
-        seen_from(m, dirs[k], mut at)
-        cover_all(m, corners, casts, at, mut sky.depth, k * MAP * MAP)
-    }
+    for k in 0..SKY { shade_from(tris, looks, dirs[k], solid, mut sky.depth, k * MAP * MAP) }
     let light = Light { sky: move sky, sun: move sun, busy: move busy, reach: reach }
 
     // Light on the floor, once for all views.
@@ -821,9 +815,12 @@ priv fn tones() -> Vec<f64> {
     out.b.push_bytes(image)
 }
 
-/// Marks the triangles that stand in the way of light from `z`.
-@overflow(wrap) @inline(never) priv fn facing(tris: [Tri], looks: [Look], z: V3, solid: bool, mut casts: [bool]) {
-    for t in 0..tris.len() { casts[t] = looks[tris[t].look].clear <= 0.0 && !(solid && tris[t].ab.cross(tris[t].ac).dot(z) <= 0.0) }
+/// Draws the depths of what stands in the way of light from one direction. The far side of something solid adds nothing to its near side.
+@overflow(wrap) @inline(never) priv fn shade_from(tris: [Tri], looks: [Look], from: Shade, solid: bool, mut depth: [f32], start: u64) {
+    for t in tris {
+        if looks[t.look].clear > 0.0 || solid && t.ab.cross(t.ac).dot(from.z) <= 0.0 { continue }
+        cover(mut depth, start, MAP, from.of(t.a), from.of(t.a.add(t.ab)), from.of(t.a.add(t.ac)))
+    }
 }
 
 /// One view, ready to be coloured: what is seen from where, the light at every fourth pixel, and which squares have anything in them.
