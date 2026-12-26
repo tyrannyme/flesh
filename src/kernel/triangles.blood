@@ -55,7 +55,8 @@ priv fn turn_edges(m: Mesh, f: u64, first: u64, mut out: Vec<u64>) {
     }
     let n = (flat.len() - 2) * 3
     let t = Vec.with_capacity<u64>(n)
-    for k in 0..n { t.push(out[first + k] - from) }
+    // The middle one, cut last, comes first.
+    for k in 0..n { t.push(out[first + (k + n - 3) % n] - from) }
     // Side k runs from corner t[k] to the next one of its triangle. `twin` is the same side in the neighbour.
     let twin = Vec.filled<u64>(n, NONE)
     for a in 0..n {
