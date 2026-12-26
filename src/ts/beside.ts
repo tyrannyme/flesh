@@ -62,7 +62,7 @@ export function differs(mine: Part[], other: Part[], name: string): string[] {
   };
   lines.push(say("its surface has yours", off(b, a), "What it has and you don't is up to"));
   lines.push(say("yours has its surface", off(a, b), "What you have and it doesn't is up to"));
-  const [mineNames, names] = [flat(mine), flat(other)].map((l) => new Set(l.map((p) => p.name.split(".").pop()!))) as [Set<string>, Set<string>];
+  const [mineNames, names] = [flat(mine), flat(other)].map((l) => new Set(l.flatMap((p) => p.name.split(".")))) as [Set<string>, Set<string>];
   const gone = [...names].filter((n) => !mineNames.has(n));
   if (gone.length) lines.push(`  parts it has and you don't: ${gone.slice(0, 12).join(", ")}${gone.length > 12 ? ` and ${gone.length - 12} more` : ""}`);
   return lines;
