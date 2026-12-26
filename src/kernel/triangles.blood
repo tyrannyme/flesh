@@ -1,0 +1,189 @@
+namespace modeler
+
+/// Every face as triangles, three corners each. A quad splits from its first corner to its third, unless that
+/// folds it: then from its second to its fourth. More sides lose every other corner, round and round from the first.
+pub fn Mesh.triangles(m: Mesh) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(m.corners.len() * 3)
+    for f in 0..m.faces() {
+        let from = m.starts[f]
+        let n = m.starts[f + 1] - from
+        if n < 3 { continue }
+        if n == 3 {
+            out.push(from)
+            out.push(from + 1)
+            out.push(from + 2)
+        } else if n == 4 {
+            let a = m.corner(from)
+            let b = m.corner(from + 1)
+            let c = m.corner(from + 2)
+            let d = m.corner(from + 3)
+            // A bent quad is a different surface each way, so which way is up to whoever ordered its corners, not to its size.
+            let first = b.sub(a).cross(c.sub(a)).dot(c.sub(a).cross(d.sub(a))) >= 0.0
+            let pick: [u64; 6] = if first { [0, 1, 2, 0, 2, 3] } else { [0, 1, 3, 1, 2, 3] }
+            for k in pick { out.push(from + k) }
+        } else {
+            clip(m, from, n, mut out)
+        }
+    }
+    out
+}
+
+/// The same, with every face's triangles as round as they get: an edge between two of them is turned while that helps.
+/// Bent faces are measured as they look from straight above. Best for a mesh that will be moved or cut further.
+pub fn Mesh.even_triangles(m: Mesh) -> Vec<u64> {
+    let out = m.triangles()
+    let next = 0u64
+    for f in 0..m.faces() {
+        let n = m.starts[f + 1] - m.starts[f]
+        if n < 3 { continue }
+        if n > 3 { turn_edges(m, f, next, mut out) }
+        next += (n - 2) * 3
+    }
+    out
+}
+
+/// Turns the edges between the triangles of face `f`, which start at `first` in `out`.
+priv fn turn_edges(m: Mesh, f: u64, first: u64, mut out: Vec<u64>) {
+    let from = m.starts[f]
+    let up = m.area2(f).unit()
+    let x = up.square()
+    let y = up.cross(x)
+    let flat = Vec.with_capacity<V3>(m.starts[f + 1] - from)
+    for c in from..m.starts[f + 1] {
+        let p = m.corner(c).sub(m.corner(from))
+        flat.push(v3(p.dot(x), p.dot(y), 0.0))
+    }
+    let n = (flat.len() - 2) * 3
+    let t = Vec.with_capacity<u64>(n)
+    for k in 0..n { t.push(out[first + k] - from) }
+    // Side k runs from corner t[k] to the next one of its triangle. `twin` is the same side in the neighbour.
+    let twin = Vec.filled<u64>(n, NONE)
+    for a in 0..n {
+        for b in 0..a { if t[a] == t[side_after(b)] && t[b] == t[side_after(a)] {
+            twin[a] = b
+            twin[b] = a
+        } }
+    }
+    let gain = Vec.with_capacity<f64>(n)
+    for a in 0..n { gain.push(turn_gain(flat, t, twin, a)) }
+    for _turn in 0..(n * 50) {
+        let a = 0u64
+        // Of equals the first, or rounding would choose.
+        for k in 1..n { if gain[k] > gain[a] * 1.000001 { a = k } }
+        if gain[a] <= 0.0 { break }
+        let b = twin[a]
+        let a2 = side_after(side_after(a))
+        let b2 = side_after(side_after(b))
+        let over_a = twin[a2]
+        let over_b = twin[b2]
+        let p = t[a2]
+        t[a] = t[b2]
+        t[b] = p
+        twin[a] = over_b
+        if over_b != NONE { twin[over_b] = a }
+        twin[b] = over_a
+        if over_a != NONE { twin[over_a] = b }
+        twin[a2] = b2
+        twin[b2] = a2
+        for k in [a, side_after(a), a2, b, side_after(b), b2] {
+            gain[k] = turn_gain(flat, t, twin, k)
+            if twin[k] != NONE { gain[twin[k]] = turn_gain(flat, t, twin, twin[k]) }
+        }
+    }
+    for k in 0..n { out[first + k] = from + t[k] }
+}
+
+@inline priv fn side_after(k: u64) -> u64 { if k % 3 == 2 { k - 2 } else { k + 1 } }
+
+/// How much rounder the two triangles at a side get when it is turned to join the two corners across it. 0 when it can't
+/// be turned or that doesn't help. Each side is told by the first of its twins.
+priv fn turn_gain(flat: [V3], t: [u64], twin: [u64], a: u64) -> f64 {
+    let b = twin[a]
+    if b == NONE || b < a { return 0.0 }
+    let r = flat[t[a]]
+    let l = flat[t[b]]
+    let p = flat[t[side_after(side_after(a))]]
+    let q = flat[t[side_after(side_after(b))]]
+    if l.sub(q).cross(p.sub(q)).z <= 0.0 || r.sub(p).cross(q.sub(p)).z <= 0.0 { return 0.0 }
+    let now = width_of(r, l, p) + width_of(l, r, q)
+    let then = width_of(q, l, p) + width_of(p, r, q)
+    if then > now * 1.0000001 { then - now } else { 0.0 }
+}
+
+/// Twice the area over the way around: how wide a triangle is.
+priv fn width_of(a: V3, b: V3, c: V3) -> f64 {
+    let around = b.sub(a).length() + c.sub(b).length() + a.sub(c).length()
+    if around > 0.0 { b.sub(a).cross(c.sub(a)).length() / around } else { 0.0 }
+}
+
+/// The least angle of a triangle, as a number that only grows with it.
+priv fn round_of(a: V3, b: V3, c: V3) -> f64 {
+    let ab = b.sub(a)
+    let bc = c.sub(b)
+    let ca = a.sub(c)
+    let long = ab.dot(ab) + bc.dot(bc) + ca.dot(ca)
+    if long > 0.0 { ab.cross(bc).length() / long } else { 0.0 }
+}
+
+priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
+    let up = v3(0.0, 0.0, 0.0)
+    let o = m.corner(from)
+    for k in 1..(n - 1) { up = up.add(m.corner(from + k).sub(o).cross(m.corner(from + k + 1).sub(o))) }
+    let left = Vec.with_capacity<u64>(n)
+    for k in 0..n { left.push(from + k) }
+    // How good an ear each corner makes. Clipping one changes its two neighbours, and may free one it stood in.
+    let worth = Vec.with_capacity<f64>(n)
+    for k in 0..n { worth.push(ear(m, left, k, up)) }
+    let at = 0u64
+    let missed = 0u64
+    while left.len() > 3 {
+        let count = left.len()
+        at = at % count
+        if worth[at] < 0.0 && worth[at] > -2.0 { worth[at] = ear(m, left, at, up) }
+        if worth[at] <= 0.0 {
+            at += 1
+            missed += 1
+            if missed < count { continue }
+            at = 0
+            for k in 1..count { if worth[k] > worth[at] { at = k } }
+        }
+        missed = 0
+        out.push(left[(at + count - 1) % count])
+        out.push(left[at])
+        out.push(left[(at + 1) % count])
+        let _corner = left.remove(at) ?? 0
+        let _worth = worth.remove(at) ?? 0.0
+        let now = left.len()
+        for k in [(at + now - 1) % now, at % now] { worth[k] = ear(m, left, k, up) }
+        at += 1
+    }
+    for k in left { out.push(k) }
+}
+
+/// Below zero for a corner that can't be clipped, or how round its triangle is. A cut through another corner would leave a
+/// face that touches itself, so it is a last resort.
+priv fn ear(m: Mesh, left: [u64], k: u64, up: V3) -> f64 {
+    let n = left.len()
+    let ai = m.corners[left[(k + n - 1) % n]]
+    let bi = m.corners[left[k]]
+    let ci = m.corners[left[(k + 1) % n]]
+    let a = m.at(ai)
+    let b = m.at(bi)
+    let c = m.at(ci)
+    let side = b.sub(a).cross(c.sub(b)).dot(up)
+    if side < 0.0 { return -2.0 }
+    let hair = up.dot(up) * 1.0e-13
+    let touches = false
+    for i in 0..n {
+        let v = m.corners[left[i]]
+        if v == ai || v == bi || v == ci { continue }
+        let p = m.at(v)
+        let x = b.sub(a).cross(p.sub(a)).dot(up)
+        let y = c.sub(b).cross(p.sub(b)).dot(up)
+        let z = a.sub(c).cross(p.sub(c)).dot(up)
+        if x > hair && y > hair && z > hair { return -1.0 }
+        if x > -hair && y > -hair && z > -hair { touches = true }
+    }
+    if side == 0.0 { return 0.0 }
+    if touches { -0.5 } else { round_of(a, b, c) }
+}

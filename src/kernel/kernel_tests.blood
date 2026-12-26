@@ -40,3 +40,24 @@ test "a round shape is smooth on its side and sharp at its rim" {
     let cap = m.faces() - 1
     for c in m.starts[cap]..m.starts[cap + 1] { assert n[c].y > 0.999 }
 }
+
+test "a bent quad splits at its first corner, long way or short, unless that folds it" {
+    let bent = Mesh.empty()
+    for p in [v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.2), v3(3.0, 1.0, 0.0), v3(0.0, 1.0, 0.2)] { let _v = bent.vert(p) }
+    bent.face([0, 1, 2, 3])
+    bent.face([1, 2, 3, 0])
+    assert bent.triangles() == [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]
+    let dart = Mesh.empty()
+    for p in [v3(0.0, 0.0, 0.0), v3(2.0, 1.0, 0.0), v3(0.0, 2.0, 0.0), v3(0.5, 1.0, 0.0)] { let _v = dart.vert(p) }
+    dart.face([0, 1, 2, 3])
+    assert dart.triangles() == [0, 1, 3, 1, 2, 3]
+}
+
+test "more sides are cut at every other corner, or into the roundest triangles" {
+    let m = Mesh.empty()
+    for p in [v3(0.0, 0.0, 0.0), v3(4.0, 0.0, 0.3), v3(5.0, 1.0, 0.0), v3(4.0, 2.0, 0.3), v3(0.0, 2.0, 0.0), v3(-1.0, 1.0, 0.3)] { let _v = m.vert(p) }
+    m.face([0, 1, 2, 3, 4, 5])
+    assert m.triangles() == [5, 0, 1, 1, 2, 3, 3, 4, 5, 1, 3, 5]
+    // The pointed ends stay whole, and the middle is cut from side to side.
+    assert m.even_triangles() == [5, 0, 4, 1, 2, 3, 3, 4, 0, 1, 3, 0]
+}

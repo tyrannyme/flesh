@@ -169,8 +169,9 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             out.mesh(weighted(m, by_angle))
         }
         TRIANGLES => {
+            let even = r.int() != 0
             let m = r.mesh()
-            for c in m.triangles() { out.i.push(c.to_i32()) }
+            for c in if even { m.even_triangles() } else { m.triangles() } { out.i.push(c.to_i32()) }
         }
         _ => { return false }
     }
