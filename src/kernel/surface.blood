@@ -63,20 +63,32 @@ priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
     for k in left { out.push(k) }
 }
 
-/// -1 for a corner that can't be clipped, or how round its triangle is.
+/// Below zero for a corner that can't be clipped, or how round its triangle is. A cut through another corner would leave a
+/// face that touches itself, so it is a last resort.
 priv fn ear(m: Mesh, left: [u64], k: u64, up: V3) -> f64 {
     let n = left.len()
-    let a = m.corner(left[(k + n - 1) % n])
-    let b = m.corner(left[k])
-    let c = m.corner(left[(k + 1) % n])
+    let ai = m.corners[left[(k + n - 1) % n]]
+    let bi = m.corners[left[k]]
+    let ci = m.corners[left[(k + 1) % n]]
+    let a = m.at(ai)
+    let b = m.at(bi)
+    let c = m.at(ci)
     let side = b.sub(a).cross(c.sub(b)).dot(up)
     if side < 0.0 { return -2.0 }
+    let hair = up.dot(up) * 1.0e-13
+    let touches = false
     for i in 0..n {
-        if i == k || i == (k + 1) % n || i == (k + n - 1) % n { continue }
-        let p = m.corner(left[i])
-        if b.sub(a).cross(p.sub(a)).dot(up) > 0.0 && c.sub(b).cross(p.sub(b)).dot(up) > 0.0 && a.sub(c).cross(p.sub(c)).dot(up) > 0.0 { return -1.0 }
+        let v = m.corners[left[i]]
+        if v == ai || v == bi || v == ci { continue }
+        let p = m.at(v)
+        let x = b.sub(a).cross(p.sub(a)).dot(up)
+        let y = c.sub(b).cross(p.sub(b)).dot(up)
+        let z = a.sub(c).cross(p.sub(c)).dot(up)
+        if x > hair && y > hair && z > hair { return -1.0 }
+        if x > -hair && y > -hair && z > -hair { touches = true }
     }
-    if side == 0.0 { 0.0 } else { round_of(a, b, c) }
+    if side == 0.0 { return 0.0 }
+    if touches { -0.5 } else { round_of(a, b, c) }
 }
 
 /// The normal at every corner. Faces share one across an edge that turns by less than both their creases, weighted by
