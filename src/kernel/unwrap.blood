@@ -569,7 +569,7 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
 priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(), a.y[i].to_f64(), a.z[i].to_f64()), v3(a.nx[i].to_f64(), a.ny[i].to_f64(), a.nz[i].to_f64())) for i in 0..a.x.len()] }
 
 /// From -1 on a sharp edge to 1 in a tight corner, and 0 where it is flat. `o` is measured from the lowest corner.
-@overflow(wrap) priv fn Field.bend(f: Field, o: V3, n: V3) -> f64 {
+@overflow(wrap) @inline(never) priv fn Field.bend(f: Field, o: V3, n: V3) -> f64 {
     let ox = std.simd.f32x4.splat(o.x.to_f32())
     let oy = std.simd.f32x4.splat(o.y.to_f32())
     let oz = std.simd.f32x4.splat(o.z.to_f32())
