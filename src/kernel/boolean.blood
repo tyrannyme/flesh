@@ -10,7 +10,8 @@ namespace modeler
 //     No sign is ever guessed: `exact.blood` answers in whole numbers when floats can't.
 //  5. One ray for each connected part counts how often each shape goes around it. Crossing a piece changes that by one, so
 //     every other place follows. Pieces with solid on one side only are the result.
-//  6. Pieces of one face become one face again. Points a hair apart become one, and thin slivers close up.
+//  6. Pieces of one face become one face again. New points closer than half a step of a 32-bit float become one, and
+//     slivers that thin close up.
 //  7. Every step from 2 on keeps each edge used as often one way as the other, so pairing faces around edges and giving
 //     each fan of faces its own point always gives a closed surface.
 //
@@ -117,7 +118,8 @@ priv fn Skin.new(mut j: Job, s: States, how: i32) -> Skin {
     for i in 0..j.g.spots.len() {
         let p = if j.home[i] == NONE { j.g.spots[i].p } else { j.grid[j.home[i]] }
         k.at.push(p)
-        k.hair.push(near_enough(p))
+        // Two of these are half a step of a 32-bit float.
+        k.hair.push(near_enough(p) * 4.0)
         k.old.push(j.home[i] != NONE)
     }
     // What stays, which way out is, and which triangle it is a part of.

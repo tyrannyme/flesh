@@ -1,0 +1,42 @@
+namespace fuzz.pace
+
+fn best(shapes: [modeler.Mesh], how: i32, runs: u64) -> (u64, u64) {
+    let least = std.u64.MAX
+    let faces = 0u64
+    for _i in 0..runs {
+        let from = std.perf.now_ns()
+        let c = modeler.boolean(shapes, how)
+        least = std.num.min(least, std.perf.now_ns() - from)
+        faces = c.mesh.faces()
+    }
+    (least, faces)
+}
+
+/// Times a few booleans: the best of many runs, in microseconds. A word picks the ones with it in their name.
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let still = [modeler.v3(1.0, 0.0, 0.0), modeler.v3(0.0, 1.0, 0.0), modeler.v3(0.0, 0.0, 1.0)]
+        let d = fuzz.Dice { state: 9 }
+        let a = modeler.box(1.0, 1.0, 1.0)
+        let b = fuzz.placed(a, still, modeler.v3(0.3, 0.4, 0.5))
+        let leaned = fuzz.placed(a, d.turn(), modeler.v3(0.3, 0.4, 0.5))
+        let ball = modeler.ico(1.0, 16)
+        let other = fuzz.placed(ball, d.turn(), modeler.v3(0.5, 0.2, 0.1))
+        let many: Vec<modeler.Mesh> = [modeler.box(20.0, 1.0, 20.0)]
+        for x in 0..20u64 { for y in 0..10u64 { many.push(fuzz.placed(modeler.box(0.5, 2.0, 1.0), still, modeler.v3(x.to_f64() - 9.5, 0.0, y.to_f64() * 2.0 - 9.0))) } }
+        tell("two boxes", [a.clone(), b], 2000)?
+        tell("two boxes, one leaned", [a.clone(), leaned], 2000)?
+        tell("the same box twice", [a.clone(), a.clone()], 2000)?
+        tell("two balls of ${ball.faces()}", [ball.clone(), other], 60)?
+        tell("one minus 200", many, 60)?
+    }
+}
+
+fn tell(name: str, shapes: [modeler.Mesh], runs: u64) needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let a = std.os.args()
+    if a.len() > 0 && !name.contains(a[0]) { return }
+    for how in 0..2i32 {
+        let (ns, faces) = best(shapes, how, runs)
+        std.sys.Stdio.write_out("$name, ${if how == 0 { "joined" } else { "cut" }}: ${ns / 1000} us, $faces faces\n")?
+    }
+}

@@ -214,15 +214,25 @@ fn flaw(m: modeler.Mesh, size: f64) -> str {
     }
     for f in 0..m.faces() {
         let long = 0.0f64
+        let here = 0.0f64
         let from = m.starts[f]
         let to = m.starts[f + 1]
         for c in from..to {
             for d in (c + 1)..to { if m.corners[c] == m.corners[d] { return "face $f has a corner twice" } }
+            let q = m.corner(c)
+            here = std.f64.max(here, std.f64.max(q.x.abs(), std.f64.max(q.y.abs(), q.z.abs())))
             long = std.f64.max(long, m.corner(c).sub(m.corner(if c + 1 == to { from } else { c + 1 })).length())
         }
         let a = m.area2(f).length()
-        if a <= long * size * 1.0e-9 { return "face $f has no area" }
-        if area[f] > a * 1.0001 + long * size * 1.0e-7 {
+        if a <= long * here * 1.0e-9 {
+            let at = ""
+            for c in from..to {
+                let p = m.corner(c)
+                at.push(" (${p.x} ${p.y} ${p.z})")
+            }
+            return "face $f has no area:$at"
+        }
+        if area[f] > a * 1.0001 + long * here * 4.0e-7 {
             let at = ""
             for c in from..to {
                 let p = m.corner(c)
