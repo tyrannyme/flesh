@@ -654,23 +654,37 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
     let asks = Asks.new(from, lift)
     let who = Vec.new<u32>()
     let skip = if some { 1u64 } else { 0u64 }
-    for y in 0..size { if y & skip == 0 { sh.under_row(y, skip, mut who) } }
+    // In small squares, because places near each other read the same memory.
+    each_square(size) { (y: u64, x0: u64, x1: u64) -> () => if y & skip == 0 { sh.under_row(y, x0, x1, skip, mut who) } }
     sh.ask(who, mut asks)
     settle_in(mut out, who, how(asks))
     if !some { return out }
     if soft { calm(mut out, sh) }
     who.clear()
     asks.clear()
-    for y in 0..size { blend_row(mut out, sh, y, mut who) }
+    each_square(size) { (y: u64, x0: u64, x1: u64) -> () => blend_row(mut out, sh, y, x0, x1, mut who) }
     sh.ask(who, mut asks)
     settle_in(mut out, who, how(asks))
     out
 }
 
+/// Goes over a picture in squares of 32 pixels, and calls `f` with each of their rows: which one, and from where to where.
+@overflow(wrap) @inline(always) priv fn each_square(size: u64, f: (u64, u64, u64) -> ()) {
+    let top = 0u64
+    while top < size {
+        let left = 0u64
+        while left < size {
+            for y in top..std.num.min(top + 32, size) { f(y, left, std.num.min(left + 32, size)) }
+            left += 32
+        }
+        top += 32
+    }
+}
+
 /// The pixels of a row that the surface covers: all, or every other one with a `skip` of 1.
-@overflow(wrap) @inline(never) priv fn Sheet.under_row(sh: Sheet, y: u64, skip: u64, mut who: Vec<u32>) {
-    let k = y * sh.size
-    let end = k + sh.size
+@overflow(wrap) @inline(never) priv fn Sheet.under_row(sh: Sheet, y: u64, x0: u64, x1: u64, skip: u64, mut who: Vec<u32>) {
+    let k = y * sh.size + x0
+    let end = y * sh.size + x1
     while k < end {
         if sh.chart[k] != 0u32 { who.push(k.to_u32()) }
         k += 1 + skip
@@ -702,11 +716,11 @@ priv fn settle_in(mut out: [f64], who: [u32], got: [f64]) { for i in 0..who.len(
 }
 
 /// Blends the pixels of a row that lie between worked-out ones. Those that can't be go into `who`.
-@overflow(wrap) @inline(never) priv fn blend_row(mut out: [f64], sh: Sheet, y: u64, mut who: Vec<u32>) {
+@overflow(wrap) @inline(never) priv fn blend_row(mut out: [f64], sh: Sheet, y: u64, x0: u64, x1: u64, mut who: Vec<u32>) {
     let size = sh.size
     let v = y & 1
-    let x = 1 - v
-    while x < size {
+    let x = x0 + 1 - v
+    while x < x1 {
         let k = y * size + x
         let h = x & 1
         if sh.even[k] != 0u8 {
