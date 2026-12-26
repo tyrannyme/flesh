@@ -94,7 +94,7 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
           material: used.get(m),
         });
       }
-      const [bones, loose, morphs] = [r.int() ?? 0, r.int() ?? 0, r.int() ?? 0] as const;
+      const [bones, loose, morphs] = [r.int(), r.int(), r.int()] as const;
       if (rigged) {
         const wanted = skeletons.find((s) => s.name === part.skeleton);
         if (!wanted) throw new Error(`"${part.name}" is bent by "${part.skeleton}", which is no skeleton of the model.`);
