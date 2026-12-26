@@ -448,7 +448,7 @@ priv fn Skin.rename(mut k: Skin, mut up: Vec<u64>) {
                 let a = k.at[u]
                 let line = k.at[w].sub(a)
                 let ll = line.dot(line)
-                let fine = std.f64.max(4.0 * k.hair[v], std.f64.sqrt(ll) * 9.5367431640625e-7)
+                let fine = std.f64.max(4.0 * k.hair[v], std.f64.sqrt(ll) * 2.384185791015625e-7)
                 let straight = ll > 0.0 && w != u
                 let before = 0.0f64
                 for p in run {
@@ -785,6 +785,8 @@ priv fn opens(q: Dot, d: Dot, r: Dot, p: Dot) -> bool {
     if area3(q, d, r) > 0.0 { area3(q, d, p) >= 0.0 && area3(d, r, p) >= 0.0 } else { area3(q, d, p) >= 0.0 || area3(d, r, p) >= 0.0 }
 }
 
+priv fn span(a: Dot, b: Dot) -> f64 { (b.x - a.x).abs() + (b.y - a.y).abs() }
+
 /// Cuts a ring into triangles, ear by ear.
 @overflow(wrap) priv fn ears(move ring: Vec<u64>, dots: [Dot]) -> Vec<[u64; 3]> {
     let out = Vec.with_capacity<[u64; 3]>(ring.len())
@@ -795,6 +797,8 @@ priv fn opens(q: Dot, d: Dot, r: Dot, p: Dot) -> bool {
         size = std.f64.max(size, std.f64.max((d.x - o.x).abs(), (d.y - o.y).abs()))
     }
     let thin = size * size * 1.0e-15
+    // A neck a few hairs wide may be turned over. An ear with the other side of the neck just outside would cut it off.
+    let near_ = size * 2.0e-7
     // Left to right, so that an ear is held only against points above and below it.
     let across = ring.clone()
     across.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(dots[a].x, dots[b].x, a, b) }
@@ -824,6 +828,15 @@ priv fn opens(q: Dot, d: Dot, r: Dot, p: Dot) -> bool {
             care = 0
             continue
         }
+        // The same one corner on or one back: that goes first.
+        if ring[(i + 2) % n] == b {
+            i += 1
+            continue
+        }
+        if ring[(i + n - 2) % n] == b {
+            i = (i + n - 1) % n
+            continue
+        }
         let fine = false
         if care >= 3 { fine = true } else {
             let big = area3(dots[a], dots[b], dots[c])
@@ -833,18 +846,21 @@ priv fn opens(q: Dot, d: Dot, r: Dot, p: Dot) -> bool {
                 let high = std.f64.max(dots[a].x, std.f64.max(dots[b].x, dots[c].x))
                 let floor = std.f64.min(dots[a].y, std.f64.min(dots[b].y, dots[c].y))
                 let roof = std.f64.max(dots[a].y, std.f64.max(dots[b].y, dots[c].y))
-                let near = std.slice.partition_point(across.view_of()) { v => dots[v].x < low }
+                let slack = if care == 0 { near_ } else { 0.0 }
+                let ab = slack * span(dots[a], dots[b]) + thin
+                let bc = slack * span(dots[b], dots[c]) + thin
+                let ca = slack * span(dots[c], dots[a]) + thin
+                let near = std.slice.partition_point(across.view_of()) { v => dots[v].x < low - slack }
                 for k in near..across.len() {
                     let v = across[k]
                     let p = dots[v]
-                    if p.x > high { break }
-                    if p.y < floor || p.y > roof || left[v] == 0 || v == a || v == b || v == c { continue }
+                    if p.x > high + slack { break }
+                    if p.y < floor - slack || p.y > roof + slack || left[v] == 0 || v == a || v == b || v == c { continue }
                     let x = area3(dots[a], dots[b], p)
                     let y = area3(dots[b], dots[c], p)
                     let z = area3(dots[c], dots[a], p)
                     // First keep clear of points on the edges too, so that no flat triangle is left over.
-                    let least = if care == 0 { -thin } else { thin }
-                    if x > least && y > least && z > least {
+                    if if care == 0 { x > -ab && y > -bc && z > -ca } else { x > thin && y > thin && z > thin } {
                         fine = false
                         break
                     }
@@ -891,10 +907,11 @@ struct Seal { a: u64, b: u64, x: u64, y: u64, flat: bool, long: f64 }
             let b = t[(e + 1) % 3]
             if sides.lookup(Key { a: b, b: a, c: 0 }) is .Some(o) {
                 let u = tris[o]
-                let thin = std.f64.min(area3(dots[t[0]], dots[t[1]], dots[t[2]]).abs(), area3(dots[u[0]], dots[u[1]], dots[u[2]]).abs())
+                let thin = std.f64.min(area3(dots[t[0]], dots[t[1]], dots[t[2]]), area3(dots[u[0]], dots[u[1]], dots[u[2]]))
                 let dx = dots[a].x - dots[b].x
                 let dy = dots[a].y - dots[b].y
-                seals.push(Seal { a: a, b: b, x: i, y: o, flat: thin <= size * 1.0e-9, long: dx * dx + dy * dy })
+                // A sliver that is turned over stays apart: joined, it would put a fold in its neighbour.
+                if thin >= 0.0 { seals.push(Seal { a: a, b: b, x: i, y: o, flat: thin <= size * 1.0e-9, long: dx * dx + dy * dy }) }
                 let _o = sides.remove(Key { a: b, b: a, c: 0 })
             } else {
                 sides.insert(Key { a: a, b: b, c: 0 }, i)
@@ -1086,7 +1103,7 @@ priv fn place_of(l: [u64], v: u64) -> u64 {
         let p = k.at[k.from[v]].sub(a)
         let ll = line.dot(line)
         let t = p.dot(line)
-        if t <= 0.0 || t >= ll || p.sub(line.mul(t / ll)).length() > std.f64.max(4.0 * k.hair[k.from[v]], std.f64.sqrt(ll) * 9.5367431640625e-7) { continue }
+        if t <= 0.0 || t >= ll || p.sub(line.mul(t / ll)).length() > std.f64.max(4.0 * k.hair[k.from[v]], std.f64.sqrt(ll) * 2.384185791015625e-7) { continue }
         // Another edge between the same two would make four faces share one.
         let taken = false
         let e = head[u]
@@ -1295,10 +1312,9 @@ priv fn Skin.mix(k: Skin, j: Job, m: Mesh, f: u64, source: u64, p: V3, first: [u
         let v = m.corner(c[2]).mul(j.scale).sub(a)
         let n = u.cross(v)
         let nn = n.dot(n)
-        if nn == 0.0 { continue }
         let d = p.sub(a)
-        let y = d.cross(v).dot(n) / nn
-        let z = u.cross(d).dot(n) / nn
+        let y = if nn > 0.0 { d.cross(v).dot(n) / nn } else { -1.0 }
+        let z = if nn > 0.0 { u.cross(d).dot(n) / nn } else { -1.0 }
         if y >= 0.0 && z >= 0.0 && y + z <= 1.0 {
             // A flat triangle has no plane to speak of, and may claim points far from it.
             let away = d.sub(u.mul(y)).sub(v.mul(z)).length()

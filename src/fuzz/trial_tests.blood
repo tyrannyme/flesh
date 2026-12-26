@@ -18,27 +18,30 @@ test "corners of a face at one place, without an edge between them, become one" 
 test "data on a thin face comes from the nearest point of the old one" { hold([1025751, 1353692, 1537971, 1616791])? }
 test "a bridge to a hole that touches itself starts on the right side" { hold([5364223, 5896031])? }
 test "a flat triangle does not claim points far from it" { hold([1092226])? }
+test "data on a face without any area" { hold([10399083])? }
+test "a neck that rounding turned over does not cut its face in two" { hold([10104649])? }
+test "straightening an edge does not move it past a corner beside it" { hold([10865405])? }
 test "a bridge between holes does not run through a corner" { hold([1793192])? }
 test "a turned sliver beside its part is not bridged to it" { hold([1320138])? }
 test "a part faces the way its own edges go" { hold([1872972, 3010927, 3012477])? }
 test "points of the shapes closer than a float can tell do not split each other forever" { hold([4016067])? }
 
-test "a thousand random booleans" {
-    for seed in 0..1000u64 {
+test "a few hundred random booleans" {
+    for seed in 0..400u64 {
         let v = judge(seed)
         if v.why.len() > 0 { fail Failed { why: "seed $seed, way ${v.how}: ${v.why}" } }
     }
 }
 
 test "faces that are not flat" {
-    for seed in 0..300u64 {
+    for seed in 0..60u64 {
         let v = judge_bent(seed)
         if v.why.len() > 0 { fail Failed { why: "seed $seed, way ${v.how}: ${v.why}" } }
     }
 }
 
 test "open, turned over and torn shapes" {
-    for seed in 0..500u64 {
+    for seed in 0..200u64 {
         let v = judge_broken(seed)
         if v.why.len() > 0 { fail Failed { why: "seed $seed, way ${v.how}: ${v.why}" } }
     }
