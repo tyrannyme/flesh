@@ -110,7 +110,7 @@ row with that step. `join(a, b, …)` puts shapes together as one. `each(parts, 
 | `.taper(top)` | narrower toward the top, to that share of its width |
 | `.twist(degrees)` | the top turned. Needs rings along its height |
 | `.move(([x, y, z]) => [x, y, z])` | any bend you can write |
-| `.subdivide(times?, sharp?)` | a soft body from a few coarse rings or a pushed box, a little smaller. `([x, y, z]) => (y < 0 ? 1 : 0)` keeps the edges there sharp, 0.5 half |
+| `.subdivide(times?, sharp?)` | a soft body from a few coarse rings or a pushed box, a little smaller. `([x, y, z]) => (y < 0 ? 1 : 0)` keeps the edges there sharp, 0.5 half. `.subdivide(2, 1)` keeps them all: the same form, with points to bend |
 | `.remesh(size)` | one new skin of even squares: overlapping parts grow together. Do it before pictures |
 | `.relax(times?)` | bumps evened out. Needs many points, as `.remesh` gives |
 | `.simplify(triangles)` | the same form with at most so many triangles |

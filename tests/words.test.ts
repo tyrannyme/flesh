@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ball, box, curve, drum, loft, tube } from "../src/ts/index.ts";
+import * as words from "../src/ts/index.ts";
+import { ball, box, curve, drum, finish, loft, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { linear, type Shape } from "../src/ts/shape.ts";
 import { check, kitOf } from "../src/ts/check.ts";
@@ -73,4 +74,14 @@ test("fewer radii than points and fewer colours than rings are spread evenly", (
   loft(rings, { colors: ["#000000", "#ffffff"] }).paint(([, y], here) => (Math.abs(y - 0.5) < 1e-6 && seen.push(linear(here.color)[0]), here.color));
   assert.ok(seen.length && seen.every((x) => Math.abs(x - 0.5) < 1e-6), `${seen}`);
   assert.throws(() => tube(path, []), /empty/);
+});
+
+test("types can be imported like words, finish takes its options alone, and a shape gets points to bend", () => {
+  assert.ok("Point" in words && "Ink" in words && "Parts" in words);
+  const bar = box(1, 0.1, 0.1);
+  const more = bar.subdivide(2, 1);
+  assert.deepEqual(more.size.map((x) => +x.toFixed(9)), [1, 0.1, 0.1]);
+  assert.equal(new Set(more.points.map((p) => p[0].toFixed(6))).size, 5);
+  const image = (s: Shape) => glb("m", [{ name: "m", shape: s, parts: [] }]).bytes;
+  assert.deepEqual(image(finish(bar, { size: 64, wear: 0.2 })), image(finish(bar, 0.2, { size: 64 })));
 });

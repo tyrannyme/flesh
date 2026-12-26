@@ -56,11 +56,17 @@ function faces(m: Mesh, from: number, to: number): Mesh {
   };
 }
 
+/** How large its picture is, in pixels, and which blotches it gets. */
+type Finish = { size?: number; seed?: number };
+
 /** Finishes a model: paints all of it in one picture, with the grain of what each part is made of, soft shade where little light
  * comes, and as much wear as you say: grime in corners and where parts meet, edges rubbed bare, dirt near the ground, dull spots on
  * metal. `wear` goes from 0, as new, to 1, dug up. Glass and what glows stay as they are. A material keeps its name and can still
  * be recoloured. */
-export function finish<T extends Shape | Parts>(model: T, wear = 0.35, { size = 1024, seed = 0 }: { size?: number; seed?: number } = {}): T {
+export function finish<T extends Shape | Parts>(model: T, wear?: number, options?: Finish): T;
+export function finish<T extends Shape | Parts>(model: T, options?: Finish & { wear?: number }): T;
+export function finish<T extends Shape | Parts>(model: T, first: number | (Finish & { wear?: number }) = {}, more: Finish = {}): T {
+  const { wear = 0.35, size = 1024, seed = 0 } = typeof first === "number" ? { ...more, wear: first } : { ...first, ...more };
   if (!(wear >= 0 && wear <= 1)) throw new Error(`finish: a wear of ${wear} is not between 0, as new, and 1, dug up.`);
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];

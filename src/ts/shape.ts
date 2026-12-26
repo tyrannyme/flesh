@@ -477,8 +477,9 @@ export class Shape {
   }
   /** The smooth body that these faces are the cage of. Each time cuts every face in four; the form is the same after one, only finer.
    * It lies inside the cage. `sharp` says by place how sharp the edges stay: 1 for always, 0.5 for half, 0 or nothing for not at all. An
-   * edge counts when both its ends and its middle do. */
-  subdivide(times = 2, sharp?: (p: Point) => number | undefined | void): Shape {
+   * edge counts when both its ends and its middle do. A number is for all of them, so 1 keeps the form and gives it points to bend. */
+  subdivide(times = 2, sharp?: number | ((p: Point) => number | undefined | void)): Shape {
+    if (typeof sharp === "number") return this.subdivide(times, () => sharp);
     if (!Number.isInteger(times) || times < 1 || times > 8) throw new Error(`subdivide: times is ${times}. It must be a whole number from 1 to 8.`);
     if (sharp !== undefined && typeof sharp !== "function") throw new Error("subdivide: say which edges stay sharp by place: .subdivide(2, ([x, y, z]) => (y < 0 ? 1 : 0)).");
     const { corners, starts } = this.mesh;

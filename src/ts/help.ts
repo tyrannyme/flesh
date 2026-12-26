@@ -82,7 +82,7 @@ const own = (o: object) => Object.getOwnPropertyNames(o);
 /** Every word a script can use: the exports, and what a shape can do. */
 const all = (): string[] => {
   const some = words.box(1, 1, 1);
-  return [...Object.keys(words), ...own(Object.getPrototypeOf(some)), ...own(some)].filter((w) => w !== "constructor" && w !== "mesh" && w !== "Shape");
+  return [...Object.entries(words).flatMap(([name, word]) => (word === undefined ? [] : [name])), ...own(Object.getPrototypeOf(some)), ...own(some)].filter((w) => w !== "constructor" && w !== "mesh" && w !== "Shape");
 };
 
 function steps(a: string, b: string): number {
