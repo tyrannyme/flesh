@@ -1,0 +1,9 @@
+.blood/
+.venv/
+__pycache__/
+*.so
+*.dylib
+*.dll
+*.o
+/out/
+/sample/
