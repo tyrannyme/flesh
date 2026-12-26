@@ -74,6 +74,7 @@ const PRISM: i32 = 4
 const ICO: i32 = 5
 const LOFT: i32 = 6
 const BEVEL: i32 = 10
+const BOOLEAN: i32 = 30
 const EXPORT: i32 = 20
 const MEASURE: i32 = 21
 const DRAW: i32 = 22
@@ -121,6 +122,16 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let high = r.int() != 0
             let points = r.nums(n * rows * 3)
             out.mesh(loft(points, n, looped, low, high))
+        }
+        BOOLEAN => {
+            let how = r.int()
+            let n = r.count()
+            let shapes = Vec.with_capacity<Mesh>(n)
+            for _i in 0..n { shapes.push(r.mesh()) }
+            let made = boolean(shapes, how)
+            out.i.push(if made.trouble != 0 { 1 } else { 0 })
+            for w in made.wrong { out.i.push(w) }
+            out.mesh(made.mesh)
         }
         BEVEL => {
             let steps = r.count()

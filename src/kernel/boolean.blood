@@ -35,7 +35,7 @@ pub struct Carved {
 
 /// What a layer says where a shape doesn't have it.
 pub fn missing(id: i32, k: u64) -> f64 {
-    if id == COLOR { if k < 3 { 0.6 } else { 1.0 } } else if id == CREASE { 40.0 } else { 0.0 }
+    if id == COLOR { 1.0 } else if id == CREASE { 40.0 } else { 0.0 }
 }
 
 /// Joins shapes, takes all others from the first, or keeps what is in every one. Inside is where a shape goes around at

@@ -13,7 +13,7 @@ extern service Host {
         Host.reply(out.f, out.i, out.b.view_of())
         0
     } else {
-        Host.refuse(b"the engine has no operation $op")
+        Host.refuse(b"the engine has no such operation")
         1
     }
 }

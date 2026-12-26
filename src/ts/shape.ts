@@ -90,6 +90,9 @@ function need(call: string, name: string, x: number, least = -Infinity): number 
   return x;
 }
 
+/** What a boolean says of a shape that can't be cut. */
+const NOT_A_PLACE = 3;
+
 /** A solid or a surface. Every method gives a new shape and leaves this one as it was. Metres, Y up, front to +Z. */
 export class Shape {
   #bounds: { low: Point; high: Point } | undefined;
@@ -259,6 +262,27 @@ export class Shape {
     need(name, "width", width, 0);
     need(name, "steps", steps, 1);
     return new Shape(call(op.bevel, [width, 40], [Math.min(Math.round(steps), 16), soft ? 1 : 0], [this.mesh]).mesh(), this.origin);
+  }
+
+  /** One closed solid of this and the others, without the walls inside. */
+  union = (...others: Shape[]) => this.#boolean("union", 0, others);
+  /** This without the others: holes, slots, a hollow. Let them stick out, so no thin skin is left. */
+  cut = (...others: Shape[]) => this.#boolean("cut", 1, others);
+  /** Only where this and all the others are. */
+  keep = (...others: Shape[]) => this.#boolean("keep", 2, others);
+  #boolean(name: string, how: number, others: Shape[]): Shape {
+    if (!others.length) throw new Error(`${name}: give it at least one other shape.`);
+    others.forEach((o, i) => {
+      if (!(o instanceof Shape)) throw new Error(`${name}: argument ${i + 1} is not a shape.`);
+    });
+    const all = [this, ...others];
+    const r = call(op.boolean, [], [how, all.length], all.map((s) => s.mesh));
+    if (r.int()) throw new Error(`${name}: these shapes meet in a way the engine can't solve yet, which is a bug in the engine. Moving one of them by a millimetre may get past it.`);
+    const lost = all.map(() => r.int()).indexOf(NOT_A_PLACE);
+    if (lost >= 0) throw new Error(`${name}: ${lost ? `argument ${lost}` : "this shape"} has a point that isn't a number, or is too far away.`);
+    const made = r.mesh();
+    if (!made.corners.length) throw new Error(name === "cut" ? "cut: nothing is left. The other shape covers all of this one." : "keep: the shapes don't meet, so nothing is left.");
+    return new Shape(made, this.origin);
   }
 
   /** Narrows toward the top, to `top` of its width there. */
