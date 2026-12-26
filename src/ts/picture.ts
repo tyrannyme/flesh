@@ -8,16 +8,28 @@ const everything = (parts: Part[]): Shape[] => parts.flatMap((p) => [...(p.shape
 /** The front three-quarter view, the side, the back three-quarter view and one from above. */
 export const FOUR: Point[] = [[0.62, 0.38, 1], [1, 0.12, 0.001], [-0.62, 0.38, -1], [-0.35, 1.5, 0.75]];
 
-const opened = new WeakMap<Texture, number[]>();
-/** A texture the way the kernel takes it: its size, whether it has hard pixels or holds amounts, and the pixels. */
-function pixels(t: Texture, amounts: boolean): number[] {
-  let found = opened.get(t);
-  if (!found) {
-    const { width, height, rgba } = unpng(t.png);
-    found = [width, height, (t.hard ? 1 : 0) + (amounts ? 2 : 0)];
-    for (let k = 0; k < rgba.length; k += 4) found.push((rgba[k]! << 16) | (rgba[k + 1]! << 8) | rgba[k + 2]!);
-    opened.set(t, found);
+const opened = new WeakMap<Texture, Map<number, number[]>>();
+/** A texture the way the kernel takes it: its size, whether it has hard pixels or holds amounts, and the pixels. One far finer
+ * than the picture is halved until it is at most `most` wide, which nobody can see. */
+function pixels(t: Texture, amounts: boolean, most: number): number[] {
+  const kept = opened.get(t) ?? new Map<number, number[]>();
+  opened.set(t, kept);
+  let found = kept.get(most);
+  if (found) return found;
+  let { width, height, rgba } = unpng(t.png);
+  while (!t.hard && Math.max(width, height) > most && width % 2 === 0 && height % 2 === 0) {
+    const half = new Uint8Array((rgba.length / 4) | 0);
+    for (let y = 0, to = 0; y < height; y += 2)
+      for (let x = 0; x < width; x += 2, to += 4) {
+        const k = (y * width + x) * 4;
+        const down = k + width * 4;
+        for (let q = 0; q < 4; q++) half[to + q] = (rgba[k + q]! + rgba[k + 4 + q]! + rgba[down + q]! + rgba[down + 4 + q]! + 2) >> 2;
+      }
+    [rgba, width, height] = [half, width / 2, height / 2];
   }
+  found = [width, height, (t.hard ? 1 : 0) + (amounts ? 2 : 0)];
+  for (let k = 0; k < rgba.length; k += 4) found.push((rgba[k]! << 16) | (rgba[k + 1]! << 8) | rgba[k + 2]!);
+  kept.set(most, found);
   return found;
 }
 
@@ -40,7 +52,7 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   const { bytes } = call(
     op.draw,
     [...looks.flatMap(({ m, image, shine, finish }) => [m.rough, m.metal, ...m.glow, ...m.base, m.glass, image, shine, finish]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners],
-    [size, from.length, options.frame ? 2 : options.fitted === false ? 0 : 1, looks.length, textures.length, ...textures.flatMap((t) => pixels(t, amounts.has(t)))],
+    [size, from.length, options.frame ? 2 : options.fitted === false ? 0 : 1, looks.length, textures.length, ...textures.flatMap((t) => pixels(t, amounts.has(t), options.frame ? 4096 : size * 1.25))],
     [whole.mesh],
   );
   const width = size * from.length;
