@@ -208,7 +208,7 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
     };
   });
   const json = {
-    asset: { version: "2.0", generator: "modeler" },
+    asset: { version: "2.0", generator: "flesh" },
     scene: 0,
     scenes: [{ name, nodes: roots }],
     nodes,

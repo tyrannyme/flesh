@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 // Pictures, drawn on the processor. The light is a sky: many directions, each with a map of what it can see of the model,
 // so the shade in every corner is real and is the same from every side. One of them is a brighter sun.

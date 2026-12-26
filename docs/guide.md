@@ -1,9 +1,9 @@
-# Making models with modeler
+# Making models with flesh
 
 Write a TypeScript file, run it, look at the picture, change it.
 
 ```ts
-import { box, rod, worn } from "modeler";
+import { box, rod, worn } from "flesh";
 
 const seat = box(0.46, 0.05, 0.44).round(0.018).up(0.45).color("#8f5f3a");
 const legs = rod(0.45, 0.022).taper(1.4).under(seat, 0.02).corners(0.36, 0.34).color("#5d3c26");
@@ -12,11 +12,11 @@ const back = box(0.46, 0.46, 0.04).round(0.018).tilt(-8).on(seat, 0.01).back(0.2
 export default worn({ seat, legs, back }, 0.4);
 ```
 
-`modeler chair.ts` writes `chair.glb` and `chair.png`: the model from the front, the side, the back and above. It prints
+`flesh chair.ts` writes `chair.glb` and `chair.png`: the model from the front, the side, the back and above. It prints
 the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.** A run takes about a second.
 
-For a closer look, `modeler chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
+For a closer look, `flesh chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
 does the same for a place: x, y, z and how many metres across. `--only legs,seat` draws those parts alone, to see what the
 others hide.
 

@@ -1,8 +1,8 @@
 {
-  "name": "modeler",
+  "name": "flesh",
   "version": "0.1.0",
   "type": "module",
   "exports": "./src/ts/index.ts",
-  "bin": { "modeler": "./src/ts/main.ts" },
+  "bin": { "flesh": "./src/ts/main.ts" },
   "engines": { "node": ">=24" }
 }

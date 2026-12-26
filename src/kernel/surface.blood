@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// For each corner, whether the surface runs on over the edge that starts at it.
 pub fn Mesh.smooth_edges(m: Mesh) -> Vec<bool> {

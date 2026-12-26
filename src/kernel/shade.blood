@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// The mesh with its corner normals written down, as `NORMAL`.
 pub fn shaded(m: Mesh) -> Mesh { with_normals(m, m.corner_normals()) }

@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 // Rounds or cuts the sharp edges of a mesh.
 //

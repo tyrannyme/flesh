@@ -6,10 +6,10 @@ extern service Host {
     fn refuse(why: [u8]) = "host_refuse";
 }
 
-@export("modeler_call") pub fn modeler_call(op: i32, f: [f64], i: [i32]) -> i32 needs { Host } {
-    let r = modeler.Reader { f: f, i: i, fat: 0, iat: 0 }
-    let out = modeler.Block.new()
-    if modeler.answer(op, mut r, mut out) {
+@export("flesh_call") pub fn flesh_call(op: i32, f: [f64], i: [i32]) -> i32 needs { Host } {
+    let r = flesh.Reader { f: f, i: i, fat: 0, iat: 0 }
+    let out = flesh.Block.new()
+    if flesh.answer(op, mut r, mut out) {
         Host.reply(out.f, out.i, out.b.view_of())
         0
     } else {
@@ -19,12 +19,12 @@ extern service Host {
 }
 
 // The script's own maths, so that it gives the same numbers wherever it runs.
-@export("modeler_sin") pub fn modeler_sin(x: f64) -> f64 { std.f64.sin(x) }
-@export("modeler_cos") pub fn modeler_cos(x: f64) -> f64 { std.f64.cos(x) }
-@export("modeler_tan") pub fn modeler_tan(x: f64) -> f64 { std.f64.tan(x) }
-@export("modeler_asin") pub fn modeler_asin(x: f64) -> f64 { std.f64.asin(x) }
-@export("modeler_acos") pub fn modeler_acos(x: f64) -> f64 { std.f64.acos(x) }
-@export("modeler_atan2") pub fn modeler_atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
-@export("modeler_exp") pub fn modeler_exp(x: f64) -> f64 { std.f64.exp(x) }
-@export("modeler_ln") pub fn modeler_ln(x: f64) -> f64 { std.f64.ln(x) }
-@export("modeler_pow") pub fn modeler_pow(x: f64, y: f64) -> f64 { std.f64.pow(x, y) }
+@export("flesh_sin") pub fn flesh_sin(x: f64) -> f64 { std.f64.sin(x) }
+@export("flesh_cos") pub fn flesh_cos(x: f64) -> f64 { std.f64.cos(x) }
+@export("flesh_tan") pub fn flesh_tan(x: f64) -> f64 { std.f64.tan(x) }
+@export("flesh_asin") pub fn flesh_asin(x: f64) -> f64 { std.f64.asin(x) }
+@export("flesh_acos") pub fn flesh_acos(x: f64) -> f64 { std.f64.acos(x) }
+@export("flesh_atan2") pub fn flesh_atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+@export("flesh_exp") pub fn flesh_exp(x: f64) -> f64 { std.f64.exp(x) }
+@export("flesh_ln") pub fn flesh_ln(x: f64) -> f64 { std.f64.ln(x) }
+@export("flesh_pow") pub fn flesh_pow(x: f64, y: f64) -> f64 { std.f64.pow(x, y) }

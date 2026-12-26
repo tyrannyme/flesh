@@ -14,7 +14,7 @@ export function same(): Partial<Math> {
     atan2,
     atan: (x) => atan2(x, 1),
     log: maths("ln"),
-    random: refuse("Math.random", "Use random(seed) from modeler."),
+    random: refuse("Math.random", "Use random(seed) from flesh."),
   };
 }
 

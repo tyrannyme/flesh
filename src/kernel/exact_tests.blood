@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 priv fn num(x: f64) -> Big { Big.of(x) }
 

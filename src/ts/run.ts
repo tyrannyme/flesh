@@ -11,7 +11,7 @@ let within = "";
 
 registerHooks({
   resolve(name, context, next) {
-    if (name === "modeler") return { url: words, shortCircuit: true };
+    if (name === "flesh") return { url: words, shortCircuit: true };
     const found = next(name, context);
     // A script's own files are read again on every run; the engine's are not.
     return within && found.url.startsWith(within) && found.url !== words ? { ...found, url: `${found.url.split("?")[0]}?run=${turn}` } : found;

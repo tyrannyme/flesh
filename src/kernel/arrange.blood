@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 // The parts of a boolean that must be exact: where triangles meet, what pieces that leaves, and how often each shape goes
 // around each piece. After Zhou, Grinspun, Zorin and Jacobson, "Mesh Arrangements for Solid Geometry", 2016. The steps

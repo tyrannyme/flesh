@@ -5,22 +5,22 @@ namespace fuzz
 pub fn judge_round(seed: u64) -> str {
     let d = Dice { state: seed ^ 0x51ED270B7F4A7C15 }
     let shapes = shapes_of(seed)
-    let made = modeler.boolean(shapes, d.pick(3).to_i32())
+    let made = flesh.boolean(shapes, d.pick(3).to_i32())
     let m = made.mesh
     if made.trouble != 0 || m.corners.len() == 0 { return "" }
-    let low = modeler.v3(1.0e30, 1.0e30, 1.0e30)
-    let high = modeler.v3(-1.0e30, -1.0e30, -1.0e30)
+    let low = flesh.v3(1.0e30, 1.0e30, 1.0e30)
+    let high = flesh.v3(-1.0e30, -1.0e30, -1.0e30)
     for v in 0..m.verts() {
         let p = m.at(v)
-        low = modeler.v3(std.f64.min(low.x, p.x), std.f64.min(low.y, p.y), std.f64.min(low.z, p.z))
-        high = modeler.v3(std.f64.max(high.x, p.x), std.f64.max(high.y, p.y), std.f64.max(high.z, p.z))
+        low = flesh.v3(std.f64.min(low.x, p.x), std.f64.min(low.y, p.y), std.f64.min(low.z, p.z))
+        high = flesh.v3(std.f64.max(high.x, p.x), std.f64.max(high.y, p.y), std.f64.max(high.z, p.z))
     }
     let big = high.sub(low).length()
     // Mostly the few percent people ask for, sometimes far too much.
     let width = big * (if d.pick(4) == 0 { d.real(0.05, 0.4) } else { d.real(0.002, 0.05) })
-    let out = modeler.bevel(m, width, 1 + d.pick(4), 40.0, true)
+    let out = flesh.bevel(m, width, 1 + d.pick(4), 40.0, true)
     for x in out.co { if !(x.abs() < 1.0e6) { return "a point is not a number" } }
-    for t in out.twins() { if t == modeler.NONE { return "open" } }
+    for t in out.twins() { if t == flesh.NONE { return "open" } }
     let was = m.volume()
     let now = out.volume()
     if now <= 0.0 { return "inside out" }
@@ -31,14 +31,14 @@ pub fn judge_round(seed: u64) -> str {
     // surface where a face is bent. The boolean joins points closer than about a billionth of the size, which moves it that much.
     let flat = in_triangles(out)
     now = flat.volume()
-    let tidy = modeler.boolean([move flat], 0)
+    let tidy = flesh.boolean([move flat], 0)
     if tidy.trouble != 0 { return "the boolean refuses it" }
     if (tidy.mesh.volume() - now).abs() > was * 1.0e-6 + area * big * 1.0e-8 { return "crosses itself" }
     ""
 }
 
 /// The same surface with nothing but triangles.
-pub fn in_triangles(m: modeler.Mesh) -> modeler.Mesh {
+pub fn in_triangles(m: flesh.Mesh) -> flesh.Mesh {
     let corners = [m.corners[c] for c in m.triangles()]
-    modeler.Mesh { co: m.co.clone(), starts: [k * 3 for k in 0..(corners.len() / 3 + 1)], corners: move corners, layers: [] }
+    flesh.Mesh { co: m.co.clone(), starts: [k * 3 for k in 0..(corners.len() / 3 + 1)], corners: move corners, layers: [] }
 }

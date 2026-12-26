@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 pub const TURN: f64 = 6.283185307179586
 

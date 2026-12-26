@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 priv fn moved(m: Mesh, x: f64, y: f64, z: f64) -> Mesh {
     let out = m.clone()

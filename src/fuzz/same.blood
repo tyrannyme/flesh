@@ -9,13 +9,13 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let first = if a.len() > 1 { std.num.parse_u64(a[1])? } else { 0 }
         for seed in first..(first + count) {
             let shapes = fuzz.shapes_of(seed)
-            let ask = modeler.Block.new()
+            let ask = flesh.Block.new()
             ask.i.push((seed % 3).to_i32())
             ask.i.push(shapes.len().to_i32())
             for s in shapes { ask.mesh(s) }
-            let r = modeler.Reader { f: ask.f.view_of(), i: ask.i.view_of(), fat: 0, iat: 0 }
-            let out = modeler.Block.new()
-            let _known = modeler.answer(30, mut r, mut out)
+            let r = flesh.Reader { f: ask.f.view_of(), i: ask.i.view_of(), fat: 0, iat: 0 }
+            let out = flesh.Block.new()
+            let _known = flesh.answer(30, mut r, mut out)
             let line = "$seed;"
             for x in ask.i { line.push("$x ") }
             line.push(";")
@@ -27,7 +27,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 }
 
 /// FNV-1a over every number, whole ones first.
-@overflow(wrap) fn sum_of(b: modeler.Block) -> u64 {
+@overflow(wrap) fn sum_of(b: flesh.Block) -> u64 {
     let h = 0xcbf29ce484222325u64
     for x in b.i { h = (h ^ x.to_i64().to_u64()) * 0x100000001b3u64 }
     for x in b.f { h = (h ^ x.to_bits()) * 0x100000001b3u64 }

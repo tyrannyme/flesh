@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// Numbers and meshes, in or out. Integers say how many and which; floats and bytes are what they count.
 pub struct Block { f: Vec<f64>, i: Vec<i32>, b: std.bytes.Bytes }

@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// Named data on a mesh. Operations carry it without knowing what it means.
 pub struct Layer {

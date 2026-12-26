@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 // Points and planes whose signs are never wrong. Every point is a whole number of grid steps, or is defined by the planes
 // it lies on. Each keeps a rounded place and how far off that may be. A question is answered from the rounded places when

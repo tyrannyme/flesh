@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 priv fn sound(m: Mesh) -> bool {
     for t in m.twins() { if t == NONE { return false } }

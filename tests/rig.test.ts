@@ -9,7 +9,7 @@ import { open, read } from "../src/ts/read.ts";
 import type { Clip, Skeleton } from "../src/ts/rig.ts";
 import { box, Shape } from "../src/ts/shape.ts";
 
-if (process.env["MODELER_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["MODELER_WASM"])));
+if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
 const half = Math.sqrt(0.5);
 const layer = (id: number, width: number, data: number[]): Layer => ({ id, on: 0, width, mixes: true, data: Float64Array.from(data) });

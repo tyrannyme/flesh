@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 // What lets a shape bend: bones and morphs, for a GLB. `from` has a corner for every vertex of the GLB.
 

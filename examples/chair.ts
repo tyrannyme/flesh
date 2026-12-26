@@ -1,4 +1,4 @@
-import { box, rod } from "modeler";
+import { box, rod } from "flesh";
 
 const seat = box(0.46, 0.05, 0.44).round(0.018).up(0.45).color("#8f5f3a");
 const legs = rod(0.45, 0.022).taper(1.4).under(seat, 0.02).corners(0.36, 0.34).color("#5d3c26");

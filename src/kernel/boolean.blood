@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 // Joins, cuts and overlaps of any number of shapes at once. How it works:
 //

@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// Every two faces that pass through each other, given the mesh's triangles. A face that folds through itself is there twice. Faces that only touch, or share a point there, don't count.
 ///

@@ -16,15 +16,15 @@ pub fn Dice.pick(mut d: Dice, n: u64) -> u64 { d.next() % n }
 /// From a to b.
 pub fn Dice.real(mut d: Dice, a: f64, b: f64) -> f64 { a + (b - a) * ((d.next() >> 11).to_f64() / 9007199254740992.0) }
 
-pub fn Dice.turn(mut d: Dice) -> [modeler.V3; 3] {
-    let axis = modeler.v3(d.real(-1.0, 1.0), d.real(-1.0, 1.0), d.real(-1.0, 1.0)).unit()
+pub fn Dice.turn(mut d: Dice) -> [flesh.V3; 3] {
+    let axis = flesh.v3(d.real(-1.0, 1.0), d.real(-1.0, 1.0), d.real(-1.0, 1.0)).unit()
     let a = d.real(0.0, 6.283185307179586)
     let c = std.f64.cos(a)
     let s = std.f64.sin(a)
-    [modeler.v3(1.0, 0.0, 0.0).turned(axis, c, s), modeler.v3(0.0, 1.0, 0.0).turned(axis, c, s), modeler.v3(0.0, 0.0, 1.0).turned(axis, c, s)]
+    [flesh.v3(1.0, 0.0, 0.0).turned(axis, c, s), flesh.v3(0.0, 1.0, 0.0).turned(axis, c, s), flesh.v3(0.0, 0.0, 1.0).turned(axis, c, s)]
 }
 
-pub fn placed(m: modeler.Mesh, t: [modeler.V3; 3], by: modeler.V3) -> modeler.Mesh {
+pub fn placed(m: flesh.Mesh, t: [flesh.V3; 3], by: flesh.V3) -> flesh.Mesh {
     let out = m.clone()
     for v in 0..m.verts() {
         let p = m.at(v)
@@ -36,11 +36,11 @@ pub fn placed(m: modeler.Mesh, t: [modeler.V3; 3], by: modeler.V3) -> modeler.Me
     out
 }
 
-const STILL: [modeler.V3; 3] = [modeler.V3 { x: 1.0, y: 0.0, z: 0.0 }, modeler.V3 { x: 0.0, y: 1.0, z: 0.0 }, modeler.V3 { x: 0.0, y: 0.0, z: 1.0 }]
+const STILL: [flesh.V3; 3] = [flesh.V3 { x: 1.0, y: 0.0, z: 0.0 }, flesh.V3 { x: 0.0, y: 1.0, z: 0.0 }, flesh.V3 { x: 0.0, y: 0.0, z: 1.0 }]
 
 /// Two shapes in one mesh.
-pub fn joined(a: modeler.Mesh, b: modeler.Mesh) -> modeler.Mesh {
-    let out = modeler.Mesh { co: a.co.clone(), starts: a.starts.clone(), corners: a.corners.clone(), layers: [] }
+pub fn joined(a: flesh.Mesh, b: flesh.Mesh) -> flesh.Mesh {
+    let out = flesh.Mesh { co: a.co.clone(), starts: a.starts.clone(), corners: a.corners.clone(), layers: [] }
     out.co.append_copy(b.co)
     for c in b.corners { out.corners.push(c + a.verts()) }
     for f in 1..b.starts.len() { out.starts.push(b.starts[f] + a.corners.len()) }
@@ -48,8 +48,8 @@ pub fn joined(a: modeler.Mesh, b: modeler.Mesh) -> modeler.Mesh {
 }
 
 /// Every face as triangles, on a grid of quarters.
-fn coarse(m: modeler.Mesh, step: f64) -> modeler.Mesh {
-    let out = modeler.Mesh.empty()
+fn coarse(m: flesh.Mesh, step: f64) -> flesh.Mesh {
+    let out = flesh.Mesh.empty()
     for x in m.co { out.co.push(std.f64.round(x / step) * step) }
     let t = m.triangles()
     for i in 0..(t.len() / 3) { out.face([m.corners[t[i * 3]], m.corners[t[i * 3 + 1]], m.corners[t[i * 3 + 2]]]) }
@@ -70,61 +70,61 @@ fn ring(sides: u64, r: f64, star: f64) -> Vec<f64> {
 }
 
 /// One closed shape around the origin.
-fn Dice.shape(mut d: Dice, snapped: bool, deep: u64) -> modeler.Mesh {
+fn Dice.shape(mut d: Dice, snapped: bool, deep: u64) -> flesh.Mesh {
     let kind = d.pick(if deep > 0 { 12 } else { 10 })
-    if kind < 3 { return modeler.box(d.size(snapped), d.size(snapped), d.size(snapped)) }
+    if kind < 3 { return flesh.box(d.size(snapped), d.size(snapped), d.size(snapped)) }
     if kind == 3 {
         let outline = ring(3 + d.pick(6), d.size(snapped), 1.0)
-        return modeler.prism(outline, d.size(snapped))
+        return flesh.prism(outline, d.size(snapped))
     }
     if kind == 4 {
         let outline = ring(6 + 2 * d.pick(4), d.size(snapped), 0.5)
-        return modeler.prism(outline, d.size(snapped))
+        return flesh.prism(outline, d.size(snapped))
     }
-    if kind == 5 { return modeler.ico(d.size(snapped), 1 + d.pick(3)) }
+    if kind == 5 { return flesh.ico(d.size(snapped), 1 + d.pick(3)) }
     if kind == 6 {
         // A stair, all right angles.
         let a = d.size(snapped)
         let b = d.size(snapped)
-        return modeler.prism([0.0, 0.0, 2.0 * a, 0.0, 2.0 * a, b, a, b, a, 2.0 * b, 0.0, 2.0 * b], d.size(snapped))
+        return flesh.prism([0.0, 0.0, 2.0 * a, 0.0, 2.0 * a, b, a, b, a, 2.0 * b, 0.0, 2.0 * b], d.size(snapped))
     }
     if kind == 7 {
         // A rod with a waist, or a cone.
         let r = d.size(snapped)
         let h = d.size(snapped)
         let w = if d.pick(3) == 0 { 0.0 } else { d.size(snapped) }
-        return modeler.lathe([r, -h, r, 0.0, w, h], 3 + d.pick(12), false)
+        return flesh.lathe([r, -h, r, 0.0, w, h], 3 + d.pick(12), false)
     }
     if kind == 8 {
         // A ring.
         let r = d.size(snapped)
-        return modeler.lathe([r, 0.0, 2.0 * r, 0.0, 2.0 * r, r, r, r], 3 + d.pick(10), true)
+        return flesh.lathe([r, 0.0, 2.0 * r, 0.0, 2.0 * r, r, r, r], 3 + d.pick(10), true)
     }
     if kind == 9 {
         let r = d.size(snapped)
         let h = d.size(snapped)
-        return modeler.lathe([r, 0.0, r, h], 3 + d.pick(14), false)
+        return flesh.lathe([r, 0.0, r, h], 3 + d.pick(14), false)
     }
     let a = d.shape(snapped, deep - 1)
     let b = d.shape(snapped, deep - 1)
     let by = d.shift(snapped)
     let there = placed(b, STILL, by)
-    if kind == 10 { joined(a, there) } else { modeler.boolean([move a, move there], d.pick(3).to_i32()).mesh }
+    if kind == 10 { joined(a, there) } else { flesh.boolean([move a, move there], d.pick(3).to_i32()).mesh }
 }
 
-fn Dice.shift(mut d: Dice, snapped: bool) -> modeler.V3 {
-    if snapped { modeler.v3((d.pick(9).to_f64() - 4.0) * 0.25, (d.pick(9).to_f64() - 4.0) * 0.25, (d.pick(9).to_f64() - 4.0) * 0.25) } else { modeler.v3(d.real(-1.0, 1.0), d.real(-1.0, 1.0), d.real(-1.0, 1.0)) }
+fn Dice.shift(mut d: Dice, snapped: bool) -> flesh.V3 {
+    if snapped { flesh.v3((d.pick(9).to_f64() - 4.0) * 0.25, (d.pick(9).to_f64() - 4.0) * 0.25, (d.pick(9).to_f64() - 4.0) * 0.25) } else { flesh.v3(d.real(-1.0, 1.0), d.real(-1.0, 1.0), d.real(-1.0, 1.0)) }
 }
 
 /// The shapes of a case, the same for the same seed.
-pub fn shapes_of(seed: u64) -> Vec<modeler.Mesh> {
+pub fn shapes_of(seed: u64) -> Vec<flesh.Mesh> {
     let d = Dice { state: seed }
     let _warm = d.next()
     let style = d.pick(8)
     // 0 to 3 on the coarse grid, 4 the same and then leaned together, 5 with a hair of noise, 6 and 7 anywhere.
     let snapped = style < 6
     let count = if d.pick(6) == 0 { 3 + d.pick(4) } else { 2 }
-    let out = Vec.new<modeler.Mesh>()
+    let out = Vec.new<flesh.Mesh>()
     for i in 0..count {
         if i > 0 && d.pick(12) == 0 {
             out.push(out[d.pick(i)].clone())
@@ -135,9 +135,9 @@ pub fn shapes_of(seed: u64) -> Vec<modeler.Mesh> {
             m = placed(m, d.turn(), d.shift(false))
         } else {
             let how = d.pick(4)
-            if how == 1 { m = placed(m, [modeler.v3(0.0, 1.0, 0.0), modeler.v3(0.0, 0.0, 1.0), modeler.v3(1.0, 0.0, 0.0)], modeler.v3(0.0, 0.0, 0.0)) }
-            if how == 2 { m = placed(m, [modeler.v3(0.0, 0.0, 1.0), modeler.v3(0.0, 1.0, 0.0), modeler.v3(-1.0, 0.0, 0.0)], modeler.v3(0.0, 0.0, 0.0)) }
-            if how == 3 && style < 2 { m = coarse(placed(m, d.turn(), modeler.v3(0.0, 0.0, 0.0)), 0.25) }
+            if how == 1 { m = placed(m, [flesh.v3(0.0, 1.0, 0.0), flesh.v3(0.0, 0.0, 1.0), flesh.v3(1.0, 0.0, 0.0)], flesh.v3(0.0, 0.0, 0.0)) }
+            if how == 2 { m = placed(m, [flesh.v3(0.0, 0.0, 1.0), flesh.v3(0.0, 1.0, 0.0), flesh.v3(-1.0, 0.0, 0.0)], flesh.v3(0.0, 0.0, 0.0)) }
+            if how == 3 && style < 2 { m = coarse(placed(m, d.turn(), flesh.v3(0.0, 0.0, 0.0)), 0.25) }
             m = placed(m, STILL, d.shift(true))
         }
         out.push(move m)
@@ -153,12 +153,12 @@ pub fn shapes_of(seed: u64) -> Vec<modeler.Mesh> {
     // Very small, very large, far away or very flat.
     let odd = d.pick(16)
     if odd < 4 {
-        let s = [modeler.v3(0.001, 0.0, 0.0), modeler.v3(0.0, 0.001, 0.0), modeler.v3(0.0, 0.0, 0.001)]
+        let s = [flesh.v3(0.001, 0.0, 0.0), flesh.v3(0.0, 0.001, 0.0), flesh.v3(0.0, 0.0, 0.001)]
         for i in 0..count {
-            if odd == 0 { out[i] = placed(out[i], s, modeler.v3(0.0, 0.0, 0.0)) }
-            if odd == 1 && i > 0 { out[i] = placed(out[i], s, modeler.v3(0.25, 0.25, 0.25)) }
-            if odd == 2 { out[i] = placed(out[i], STILL, modeler.v3(100.0, -40.0, 7.0)) }
-            if odd == 3 { out[i] = placed(out[i], [modeler.v3(1.0, 0.0, 0.0), modeler.v3(0.0, 0.0001, 0.0), modeler.v3(0.0, 0.0, 1.0)], modeler.v3(0.0, 0.0, 0.0)) }
+            if odd == 0 { out[i] = placed(out[i], s, flesh.v3(0.0, 0.0, 0.0)) }
+            if odd == 1 && i > 0 { out[i] = placed(out[i], s, flesh.v3(0.25, 0.25, 0.25)) }
+            if odd == 2 { out[i] = placed(out[i], STILL, flesh.v3(100.0, -40.0, 7.0)) }
+            if odd == 3 { out[i] = placed(out[i], [flesh.v3(1.0, 0.0, 0.0), flesh.v3(0.0, 0.0001, 0.0), flesh.v3(0.0, 0.0, 1.0)], flesh.v3(0.0, 0.0, 0.0)) }
         }
     }
     out
@@ -167,7 +167,7 @@ pub fn shapes_of(seed: u64) -> Vec<modeler.Mesh> {
 // What must hold
 
 /// How often a mesh, as triangles, goes around a point: Van Oosterom and Strackee, 1983.
-fn around(m: modeler.Mesh, tris: [u64], p: modeler.V3) -> f64 {
+fn around(m: flesh.Mesh, tris: [u64], p: flesh.V3) -> f64 {
     let sum = 0.0f64
     for i in 0..(tris.len() / 3) {
         let a = m.corner(tris[i * 3]).sub(p)
@@ -181,7 +181,7 @@ fn around(m: modeler.Mesh, tris: [u64], p: modeler.V3) -> f64 {
     sum / 6.283185307179586
 }
 
-fn nearest(m: modeler.Mesh, tris: [u64], p: modeler.V3) -> f64 {
+fn nearest(m: flesh.Mesh, tris: [u64], p: flesh.V3) -> f64 {
     let best = 1.0e300
     for i in 0..(tris.len() / 3) {
         let a = m.corner(tris[i * 3])
@@ -196,15 +196,15 @@ fn nearest(m: modeler.Mesh, tris: [u64], p: modeler.V3) -> f64 {
     best
 }
 
-fn volume_of(m: modeler.Mesh, tris: [u64], o: modeler.V3) -> f64 {
+fn volume_of(m: flesh.Mesh, tris: [u64], o: flesh.V3) -> f64 {
     let sum = 0.0f64
     for i in 0..(tris.len() / 3) { sum = sum + m.corner(tris[i * 3]).sub(o).dot(m.corner(tris[i * 3 + 1]).sub(o).cross(m.corner(tris[i * 3 + 2]).sub(o))) }
     sum / 6.0
 }
 
 /// What is wrong with a mesh by itself, or nothing.
-fn flaw(m: modeler.Mesh, size: f64) -> str {
-    for t in m.twins() { if t == modeler.NONE { return "open edge" } }
+fn flaw(m: flesh.Mesh, size: f64) -> str {
+    for t in m.twins() { if t == flesh.NONE { return "open edge" } }
     let tris = m.triangles()
     let area = Vec.filled<f64>(m.faces(), 0.0)
     let owner = m.owners()
@@ -231,7 +231,7 @@ fn flaw(m: modeler.Mesh, size: f64) -> str {
 }
 
 /// The corners of a face, to read.
-fn corners_of(m: modeler.Mesh, f: u64) -> str {
+fn corners_of(m: flesh.Mesh, f: u64) -> str {
     let at = ""
     for c in m.starts[f]..m.starts[f + 1] {
         let p = m.corner(c)
@@ -240,28 +240,28 @@ fn corners_of(m: modeler.Mesh, f: u64) -> str {
     at
 }
 
-fn same(a: modeler.Mesh, b: modeler.Mesh) -> bool {
+fn same(a: flesh.Mesh, b: flesh.Mesh) -> bool {
     a.co == b.co && a.starts == b.starts && a.corners == b.corners
 }
 
 pub struct Verdict { why: str, how: i32 }
 
 /// Gives every corner its own place as data, and every face its number.
-fn marked(m: modeler.Mesh) -> modeler.Mesh {
+fn marked(m: flesh.Mesh) -> flesh.Mesh {
     let out = m.clone()
     let place = Vec.with_capacity<f64>(m.corners.len() * 3)
     let number = Vec.with_capacity<f64>(m.faces())
     for v in m.corners { for x in 0..3u64 { place.push(m.co[v * 3 + x]) } }
     for f in 0..m.faces() { number.push(f.to_f64()) }
     out.layers = []
-    out.layers.push(modeler.Layer { id: 40, on: modeler.ON_CORNER, width: 3, mixes: true, data: move place })
-    out.layers.push(modeler.Layer { id: 41, on: modeler.ON_FACE, width: 1, mixes: false, data: move number })
+    out.layers.push(flesh.Layer { id: 40, on: flesh.ON_CORNER, width: 3, mixes: true, data: move place })
+    out.layers.push(flesh.Layer { id: 41, on: flesh.ON_FACE, width: 1, mixes: false, data: move number })
     out
 }
 
 /// Whether data followed the cuts: every corner's data is still its place, on the plane of the face it names, which faces
 /// the same way, or the other way when it was cut away.
-fn strayed(c: modeler.Carved, shapes: [modeler.Mesh], how: i32, size: f64) -> str {
+fn strayed(c: flesh.Carved, shapes: [flesh.Mesh], how: i32, size: f64) -> str {
     let m = c.mesh
     if m.faces() == 0 { return "" }
     if m.layers.len() != 2 { return "layers lost" }
@@ -271,10 +271,10 @@ fn strayed(c: modeler.Carved, shapes: [modeler.Mesh], how: i32, size: f64) -> st
         if m.layers[1].data[f] != c.face[f].to_f64() { return "face $f has the number of another" }
         let s = c.shape[f]
         let old = shapes[s].area2(c.face[f]).unit()
-        let way = if how == modeler.DIFFERENCE && s > 0 { -1.0 } else { 1.0 }
+        let way = if how == flesh.DIFFERENCE && s > 0 { -1.0 } else { 1.0 }
         for k in m.starts[f]..m.starts[f + 1] {
             let p = m.corner(k)
-            let d = modeler.v3(m.layers[0].data[k * 3], m.layers[0].data[k * 3 + 1], m.layers[0].data[k * 3 + 2]).sub(p)
+            let d = flesh.v3(m.layers[0].data[k * 3], m.layers[0].data[k * 3 + 1], m.layers[0].data[k * 3 + 2]).sub(p)
             if d.length() > slack { return "face $f has data ${d.length()} from its corner:${corners_of(m, f)}, was${corners_of(shapes[s], c.face[f])}" }
         }
         // A face that was itself bent or tiny has no clear way.
@@ -284,9 +284,9 @@ fn strayed(c: modeler.Carved, shapes: [modeler.Mesh], how: i32, size: f64) -> st
 }
 
 /// Points on straight edges that no shape came with.
-fn needless(m: modeler.Mesh, shapes: [modeler.Mesh], size: f64) -> str {
-    let one = Vec.filled<u64>(m.verts(), modeler.NONE)
-    let two = Vec.filled<u64>(m.verts(), modeler.NONE)
+fn needless(m: flesh.Mesh, shapes: [flesh.Mesh], size: f64) -> str {
+    let one = Vec.filled<u64>(m.verts(), flesh.NONE)
+    let two = Vec.filled<u64>(m.verts(), flesh.NONE)
     let more = Vec.filled<bool>(m.verts(), false)
     for f in 0..m.faces() {
         for c in m.starts[f]..m.starts[f + 1] {
@@ -294,12 +294,12 @@ fn needless(m: modeler.Mesh, shapes: [modeler.Mesh], size: f64) -> str {
             let b = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
             for e in [[a, b], [b, a]] {
                 let v = e[0]
-                if one[v] == modeler.NONE { one[v] = e[1] } else if one[v] != e[1] { if two[v] == modeler.NONE { two[v] = e[1] } else if two[v] != e[1] { more[v] = true } }
+                if one[v] == flesh.NONE { one[v] = e[1] } else if one[v] != e[1] { if two[v] == flesh.NONE { two[v] = e[1] } else if two[v] != e[1] { more[v] = true } }
             }
         }
     }
     for v in 0..m.verts() {
-        if more[v] || one[v] == modeler.NONE || two[v] == modeler.NONE { continue }
+        if more[v] || one[v] == flesh.NONE || two[v] == flesh.NONE { continue }
         let p = m.at(v)
         let a = m.at(one[v]).sub(p)
         let b = m.at(two[v]).sub(p)
@@ -314,12 +314,12 @@ fn needless(m: modeler.Mesh, shapes: [modeler.Mesh], size: f64) -> str {
 /// Runs a case all three ways. `why` is empty when everything held.
 pub fn judge(seed: u64) -> Verdict {
     let plain = shapes_of(seed)
-    let shapes = Vec.new<modeler.Mesh>()
+    let shapes = Vec.new<flesh.Mesh>()
     for s in plain { shapes.push(marked(s)) }
     let n = shapes.len()
     let size = 0.0f64
-    let low = modeler.v3(1.0e300, 1.0e300, 1.0e300)
-    let high = modeler.v3(-1.0e300, -1.0e300, -1.0e300)
+    let low = flesh.v3(1.0e300, 1.0e300, 1.0e300)
+    let high = flesh.v3(-1.0e300, -1.0e300, -1.0e300)
     for s in shapes {
         for v in 0..s.verts() {
             let p = s.at(v)
@@ -330,12 +330,12 @@ pub fn judge(seed: u64) -> Verdict {
     }
     let span = high.sub(low).length()
     let slack = 1.0e-6 * size * span * span
-    let out = Vec.new<modeler.Mesh>()
+    let out = Vec.new<flesh.Mesh>()
     let cuts = Vec.new<Vec<u64>>()
     let volume = Vec.new<f64>()
     for how in 0..3i32 {
-        let c = modeler.boolean(shapes, how)
-        for w in c.wrong { if w == modeler.OPEN { return Verdict { why: "an input came out open", how: how } } }
+        let c = flesh.boolean(shapes, how)
+        for w in c.wrong { if w == flesh.OPEN { return Verdict { why: "an input came out open", how: how } } }
         if c.trouble > 0 || c.again > 0 { return Verdict { why: "trouble ${c.trouble}, again ${c.again}", how: how } }
         let f = flaw(c.mesh, size)
         if f.len() > 0 { return Verdict { why: move f, how: how } }
@@ -344,7 +344,7 @@ pub fn judge(seed: u64) -> Verdict {
         f = needless(c.mesh, shapes, size)
         if f.len() > 0 { return Verdict { why: move f, how: how } }
         if seed % 16 == 0 {
-            let again = modeler.boolean(shapes, how)
+            let again = flesh.boolean(shapes, how)
             if !same(c.mesh, again.mesh) { return Verdict { why: "not the same twice", how: how } }
         }
         let t = c.mesh.triangles()
@@ -353,10 +353,10 @@ pub fn judge(seed: u64) -> Verdict {
         out.push(move c.mesh)
     }
     // The first shape without the others, and what is in both the first and the rest, make the first.
-    let rest = Vec.new<modeler.Mesh>()
+    let rest = Vec.new<flesh.Mesh>()
     for i in 1..n { rest.push(shapes[i].clone()) }
-    let first = modeler.boolean([shapes[0].clone()], modeler.UNION)
-    let others = modeler.boolean(rest, modeler.UNION)
+    let first = flesh.boolean([shapes[0].clone()], flesh.UNION)
+    let others = flesh.boolean(rest, flesh.UNION)
     let a = volume_of(first.mesh, first.mesh.triangles(), low)
     let b = volume_of(others.mesh, others.mesh.triangles(), low)
     if (volume[0] - b - volume[1]).abs() > slack { return Verdict { why: "volumes: all ${volume[0]}, rest $b, first without rest ${volume[1]}", how: 1 } }
@@ -366,7 +366,7 @@ pub fn judge(seed: u64) -> Verdict {
     let flat = Vec.new<Vec<u64>>()
     for s in shapes { flat.push(s.triangles()) }
     for _i in 0..6u64 {
-        let p = modeler.v3(d.real(low.x, high.x), d.real(low.y, high.y), d.real(low.z, high.z))
+        let p = flesh.v3(d.real(low.x, high.x), d.real(low.y, high.y), d.real(low.z, high.z))
         let in_ = 0u64
         let one = false
         for i in 0..n {
@@ -389,13 +389,13 @@ pub fn judge(seed: u64) -> Verdict {
 }
 
 /// The same shapes with something wrong: faces missing or turned over, sheets, points that are not numbers.
-pub fn broken_of(seed: u64) -> Vec<modeler.Mesh> {
+pub fn broken_of(seed: u64) -> Vec<flesh.Mesh> {
     let shapes = shapes_of(seed)
     let d = Dice { state: seed ^ 0xABCDEF }
     for i in 0..shapes.len() {
         let what = d.pick(6)
         if what == 0 || shapes[i].verts() == 0 { continue }
-        let m = modeler.Mesh { co: shapes[i].co.clone(), starts: [0], corners: [], layers: [] }
+        let m = flesh.Mesh { co: shapes[i].co.clone(), starts: [0], corners: [], layers: [] }
         let odds = 1 + d.pick(8)
         for f in 0..shapes[i].faces() {
             let l = shapes[i].corners.slice(shapes[i].starts[f], shapes[i].starts[f + 1])
@@ -415,14 +415,14 @@ pub fn broken_of(seed: u64) -> Vec<modeler.Mesh> {
 pub fn judge_broken(seed: u64) -> Verdict {
     let shapes = broken_of(seed)
     for how in 0..3i32 {
-        let c = modeler.boolean(shapes, how)
+        let c = flesh.boolean(shapes, how)
         if c.trouble > 0 || c.again > 0 { return Verdict { why: "trouble ${c.trouble}, again ${c.again}", how: how } }
-        for t in c.mesh.twins() { if t == modeler.NONE { return Verdict { why: "open edge", how: how } } }
+        for t in c.mesh.twins() { if t == flesh.NONE { return Verdict { why: "open edge", how: how } } }
         for x in c.mesh.co { if !std.f64.is_finite(x) { return Verdict { why: "not a place", how: how } } }
         for i in 0..shapes.len() {
             let open = false
-            for t in shapes[i].twins() { if t == modeler.NONE { open = true } }
-            if c.wrong[i] == modeler.OPEN && !open { return Verdict { why: "a closed shape was called open", how: how } }
+            for t in shapes[i].twins() { if t == flesh.NONE { open = true } }
+            if c.wrong[i] == flesh.OPEN && !open { return Verdict { why: "a closed shape was called open", how: how } }
         }
     }
     Verdict { why: "", how: 0 }
@@ -434,8 +434,8 @@ pub fn judge_bent(seed: u64) -> Verdict {
     let shapes = shapes_of(seed)
     let d = Dice { state: seed ^ 0xBE47 }
     let by = [0.0001f64, 0.01, 0.1][d.pick(3)]
-    let low = modeler.v3(1.0e30, 1.0e30, 1.0e30)
-    let high = modeler.v3(-1.0e30, -1.0e30, -1.0e30)
+    let low = flesh.v3(1.0e30, 1.0e30, 1.0e30)
+    let high = flesh.v3(-1.0e30, -1.0e30, -1.0e30)
     for i in 0..shapes.len() {
         for k in 0..shapes[i].co.len() { shapes[i].co[k] = shapes[i].co[k] + d.real(-by, by) }
         for v in 0..shapes[i].verts() {
@@ -447,12 +447,12 @@ pub fn judge_bent(seed: u64) -> Verdict {
     let flat = Vec.new<Vec<u64>>()
     for s in shapes { flat.push(s.triangles()) }
     for how in 0..3i32 {
-        let c = modeler.boolean(shapes, how)
+        let c = flesh.boolean(shapes, how)
         if c.trouble > 0 || c.again > 0 { return Verdict { why: "trouble ${c.trouble}, again ${c.again}", how: how } }
-        for t in c.mesh.twins() { if t == modeler.NONE { return Verdict { why: "open edge", how: how } } }
+        for t in c.mesh.twins() { if t == flesh.NONE { return Verdict { why: "open edge", how: how } } }
         let cuts = c.mesh.triangles()
         for _i in 0..40u64 {
-            let p = modeler.v3(d.real(low.x, high.x), d.real(low.y, high.y), d.real(low.z, high.z))
+            let p = flesh.v3(d.real(low.x, high.x), d.real(low.y, high.y), d.real(low.z, high.z))
             let in_ = 0u64
             let one = false
             for i in 0..shapes.len() {

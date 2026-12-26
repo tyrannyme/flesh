@@ -86,8 +86,8 @@ export function explain(error: Error): string {
     /export named '(\w+)'/.exec(text)?.[1] ?? /^(\w+) is not defined/.exec(text)?.[1] ?? /(?:^|\.)(\w+) is not a function/.exec(text)?.[1];
   if (!word) return text;
   const real = all();
-  if (real.includes(word)) return word in words ? `${word} is there, but this script doesn't import it. Add it to: import { ${word} } from "modeler"` : text;
+  if (real.includes(word)) return word in words ? `${word} is there, but this script doesn't import it. Add it to: import { ${word} } from "flesh"` : text;
   if (HERE[word]) return `There is no ${word}. Write ${HERE[word]}.`;
   const near = real.map((w) => [steps(word.toLowerCase(), w.toLowerCase()), w] as const).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1))[0]!;
-  return near[0] <= Math.max(1, word.length / 3) ? `There is no ${word}. Did you mean ${near[1]}?` : /not a function/.test(text) ? `There is no ${word}. \`modeler guide\` lists every word.` : text;
+  return near[0] <= Math.max(1, word.length / 3) ? `There is no ${word}. Did you mean ${near[1]}?` : /not a function/.test(text) ? `There is no ${word}. \`flesh guide\` lists every word.` : text;
 }

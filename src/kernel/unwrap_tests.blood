@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// Lays it out and checks that every pixel belongs to one place: the faces' areas in the picture add up to what is covered.
 priv fn lies_flat(m: Mesh, size: u64) -> bool {

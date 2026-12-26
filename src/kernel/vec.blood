@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 @derive(Copy)
 pub struct V3 { x: f64, y: f64, z: f64 }

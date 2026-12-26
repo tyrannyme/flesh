@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// A mesh as triangles ready for a GLB: one run of vertices, and one run of indices for each material. Corners that
 /// agree on everything share a vertex. Then the bones and morphs that move those vertices.

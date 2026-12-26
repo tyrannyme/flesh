@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 // Lays a surface out flat, so a picture can be painted on it, and says what is under every pixel of that picture.
 //

@@ -1,4 +1,4 @@
 Package {
-    name: "modeler"
+    name: "flesh"
     version: "0.1.0"
 }

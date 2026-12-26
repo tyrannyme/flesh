@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// Makes a mesh out of another, and lets its layers follow.
 pub struct Builder {

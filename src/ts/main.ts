@@ -12,10 +12,10 @@ for (const flag of ["--close", "--only"]) {
 }
 const file = args.find((a) => !a.startsWith("-"));
 if (!file || args.includes("--help")) {
-  console.log(`modeler: a script in, a model out.
+  console.log(`flesh: a script in, a model out.
 
-  modeler chair.ts     writes chair.glb, and chair.png with the model from four sides
-  modeler guide        every word a script can use
+  flesh chair.ts     writes chair.glb, and chair.png with the model from four sides
+  flesh guide        every word a script can use
 
   --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
   --only door,frame    also a picture of these parts alone, to see what the others hide
@@ -86,6 +86,6 @@ try {
   const e = error as Error;
   const line = e.stack?.split("\n").find((l) => l.includes(path.basename(file)))?.match(/:(\d+)(?::\d+\)?)?$/)?.[1];
   console.error(`${path.basename(file)}${line ? `:${line}` : ""}  ${explain(e)}`);
-  if (process.env["MODELER_TRACE"]) console.error(e);
+  if (process.env["FLESH_TRACE"]) console.error(e);
   process.exit(1);
 }

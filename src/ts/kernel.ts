@@ -35,8 +35,8 @@ interface Exports {
   __wasm_call_ctors(): void;
   blood_alloc(size: number, align: number): number;
   blood_free(at: number, size: number): void;
-  modeler_call(op: number, f: number, fn: number, i: number, inn: number): number;
-  [maths: `modeler_${string}`]: (...x: number[]) => number;
+  flesh_call(op: number, f: number, fn: number, i: number, inn: number): number;
+  [maths: `flesh_${string}`]: (...x: number[]) => number;
 }
 
 let module: WebAssembly.Module | undefined;
@@ -53,7 +53,7 @@ export function load(bytes: Uint8Array<ArrayBuffer>): void {
 /** The kernel, started on first use and again after a trap, which leaves its memory unusable. */
 function kernel(): Exports {
   if (live) return live;
-  module ??= new WebAssembly.Module(fs.readFileSync(new URL("../../modeler.wasm", import.meta.url)));
+  module ??= new WebAssembly.Module(fs.readFileSync(new URL("../../flesh.wasm", import.meta.url)));
   const instance = new WebAssembly.Instance(module, {
     env: {
       host_reply(f: number, fn: number, i: number, inn: number, b: number, bn: number) {
@@ -139,7 +139,7 @@ export function call(what: number, floats: ArrayLike<number>, ints: ArrayLike<nu
   refusal = "";
   let failed: number;
   try {
-    failed = k.modeler_call(what, fp, fn, ip, inn);
+    failed = k.flesh_call(what, fp, fn, ip, inn);
   } catch (error) {
     live = undefined;
     throw new Error(`The engine stopped inside operation ${what}. This is a bug in the engine, not in the script.`, { cause: error });
@@ -151,4 +151,4 @@ export function call(what: number, floats: ArrayLike<number>, ints: ArrayLike<nu
 }
 
 /** The kernel's own maths, the same on every computer. */
-export const maths = (name: string) => (...x: number[]): number => kernel()[`modeler_${name}`]!(...x);
+export const maths = (name: string) => (...x: number[]): number => kernel()[`flesh_${name}`]!(...x);

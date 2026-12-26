@@ -1,4 +1,4 @@
-import { box, drum, plate, rock, star } from "modeler";
+import { box, drum, plate, rock, star } from "flesh";
 
 export default {
   one: box(1, 1, 1).round(0.15, 1).left(3).color("#e0574f"),

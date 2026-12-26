@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// Boxes in a tree, to find those that touch without comparing all of them. They are sorted along a Morton curve (Morton,
 /// 1966) and halved from there.

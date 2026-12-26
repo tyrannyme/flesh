@@ -1,4 +1,4 @@
-namespace modeler
+namespace flesh
 
 /// Every face as triangles, three corners each. A quad splits from its first corner to its third, unless that
 /// folds it: then from its second to its fourth. More sides lose every other corner, round and round from the first.
