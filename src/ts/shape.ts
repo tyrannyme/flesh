@@ -10,26 +10,66 @@ const cos = maths("cos");
 const pow = maths("pow");
 const RAD = Math.PI / 180;
 
-/** What a surface is made of, besides its colour. */
+/** A picture on a surface, as the bytes of a PNG. */
+export interface Texture {
+  name: string;
+  png: Uint8Array;
+  /** Shows its pixels as squares instead of blending them. */
+  hard?: boolean;
+}
+
+/** What a surface is made of. */
 export interface Material {
+  name: string;
+  /** The light it sends back, times the colours painted on the shape. */
+  base: readonly [r: number, g: number, b: number];
   rough: number;
   metal: number;
   /** The colour it gives off, and how strongly. */
   glow: readonly [r: number, g: number, b: number];
+  /** How much light goes through it, 0 to 1. */
   glass: number;
+  /** Drawn from both sides, for leaves and cloth without thickness. */
+  double: boolean;
+  /** The colours, times `base`. Clear pixels are cut out where `cut` is set. */
+  image?: Texture;
+  cut?: boolean;
+  /** Where light comes off differently: a normal map, a map of roughness (green) and metal (blue), and one of the glow. */
+  bumps?: Texture;
+  finish?: Texture;
+  shine?: Texture;
 }
 export const materials: Material[] = [];
 const known = new Map<string, number>();
-export function material(m: Material): number {
-  const key = JSON.stringify(m);
+const textures = new Map<Texture, number>();
+export function store(m: Material): number {
+  const key = JSON.stringify(m, (_, v) => {
+    if (!v || !(v.png instanceof Uint8Array)) return v;
+    if (!textures.has(v)) textures.set(v, textures.size);
+    return textures.get(v);
+  });
   let at = known.get(key);
   if (at === undefined) known.set(key, (at = materials.push(m) - 1));
   return at;
 }
-const PLAIN: Material = { rough: 0.8, metal: 0, glow: [0, 0, 0], glass: 0 };
-material(PLAIN);
+/** Shapes start as this: grey, with no name of its own. */
+const PLAIN: Material = { name: "", base: [0.6, 0.6, 0.6], rough: 0.8, metal: 0, glow: [0, 0, 0], glass: 0, double: false };
+store(PLAIN);
 
-const GREY = [0.6, 0.6, 0.6, 1] as const;
+/** A material with a name, which is how a game finds it again: to recolour it, or to make it move like water.
+ * `const gold = material("gold", "#fdb679", { rough: 0.3 })`, then `ball(1).of(gold)`. */
+export function material(
+  name: string,
+  color: Color = "#ffffff",
+  { rough = 0.8, metal = 0, glow, strength = 1, ...more }: { rough?: number; metal?: number; glow?: Color; strength?: number } & Partial<Pick<Material, "glass" | "double" | "image" | "cut" | "bumps" | "finish" | "shine">> = {},
+): Material {
+  if (!name) throw new Error("material: give it a name. For a colour without one, use .color().");
+  const [r, g, b] = linear(color);
+  const [gr, gg, gb] = glow ? linear(glow) : [0, 0, 0];
+  return { name, base: [r, g, b], rough: need("material", "rough", rough, 0), metal, glow: [gr * strength, gg * strength, gb * strength], glass: 0, double: false, ...more };
+}
+
+const WHITE = [1, 1, 1, 1] as const;
 const light = new Map<string, readonly [number, number, number, number]>();
 export function linear(color: Color): readonly [number, number, number, number] {
   let found = light.get(color);
@@ -243,17 +283,25 @@ export class Shape {
 
   // Its surface
 
+  /** The colours painted so far, with the material's own colour in them. Paint covers what a shape is made of. */
+  #base(f: number): readonly [number, number, number] {
+    const l = this.mesh.layers.find((l) => l.id === MATERIAL);
+    return materials[l ? l.data[f]! : 0]!.base;
+  }
   #paint(f: (p: Point, had: readonly [number, number, number]) => readonly number[]): Shape {
     const { co, corners } = this.mesh;
     const old = this.mesh.layers.find((l) => l.id === COLOR);
     const data = new Float64Array(corners.length * 4);
+    let face = 0;
     for (let c = 0; c < corners.length; c++) {
+      while (this.mesh.starts[face + 1]! <= c) face++;
       const v = corners[c]! * 3;
-      const had = old ? ([old.data[c * 4]!, old.data[c * 4 + 1]!, old.data[c * 4 + 2]!] as const) : ([GREY[0], GREY[1], GREY[2]] as const);
+      const base = this.#base(face);
+      const had = old ? ([old.data[c * 4]! * base[0], old.data[c * 4 + 1]! * base[1], old.data[c * 4 + 2]! * base[2]] as const) : base;
       const to = f([co[v]!, co[v + 1]!, co[v + 2]!], had);
       for (let k = 0; k < 4; k++) data[c * 4 + k] = to[k] ?? 1;
     }
-    return this.#layer({ id: COLOR, on: 2, width: 4, mixes: true, data });
+    return this.#layer({ id: COLOR, on: 2, width: 4, mixes: true, data }).#material({ base: [1, 1, 1] });
   }
   #layer(layer: Layer): Shape {
     return new Shape({ ...this.mesh, layers: [...this.mesh.layers.filter((l) => l.id !== layer.id), layer] }, this.origin);
@@ -301,11 +349,19 @@ export class Shape {
     const to = new Map<number, number>();
     for (let f = 0; f < n; f++) {
       const was = old ? old.data[f]! : 0;
-      if (!to.has(was)) to.set(was, material({ ...materials[was]!, ...change }));
+      if (!to.has(was)) to.set(was, store({ ...materials[was]!, ...change }));
       data[f] = to.get(was)!;
     }
     return this.#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data });
   }
+  /** Makes the whole shape of one material, without the colours painted on it before. */
+  of(m: Material): Shape {
+    if (!m || typeof m !== "object" || !("rough" in m)) throw new Error('of: this is not a material. Make one with material("gold", "#fdb679").');
+    const bare = new Shape({ ...this.mesh, layers: this.mesh.layers.filter((l) => l.id !== COLOR) }, this.origin);
+    return bare.#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(this.mesh.starts.length - 1).fill(store(m)) });
+  }
+  /** Gives what it is made of a name, so a game can find it. */
+  named = (material: string) => this.#material({ name: material });
   /** 0 is a mirror and 1 is chalk. Shapes start at 0.8. */
   rough = (amount: number) => this.#material({ rough: need("rough", "amount", amount, 0) });
   metal = (rough = 0.35) => this.#material({ metal: 1, rough });
@@ -325,7 +381,7 @@ export class Shape {
   flat = () => this.smooth(0);
 }
 
-const DEFAULTS: Record<number, readonly number[]> = { [COLOR]: GREY, [CREASE]: [40], [MATERIAL]: [0], [UV]: [0, 0] };
+const DEFAULTS: Record<number, readonly number[]> = { [COLOR]: WHITE, [CREASE]: [40], [MATERIAL]: [0], [UV]: [0, 0] };
 
 /** Puts shapes together as one, each as it is. Where they overlap, both stay: use `union` to cut the inside away. */
 export function join(...shapes: Shape[]): Shape {

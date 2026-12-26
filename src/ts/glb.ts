@@ -1,5 +1,5 @@
 import { call, op } from "./kernel.ts";
-import { materials, type Shape } from "./shape.ts";
+import { materials, type Shape, type Texture } from "./shape.ts";
 
 /** One part of a model: a shape, or parts of its own. */
 export interface Part {
@@ -8,6 +8,11 @@ export interface Part {
   parts: Part[];
 }
 
+/** Blended or in squares, repeating both ways. */
+const SAMPLERS = [
+  { magFilter: 9729, minFilter: 9987 },
+  { magFilter: 9728, minFilter: 9984 },
+];
 const round = (x: number) => Math.fround(x);
 
 /** The finished model as a binary glTF file. */
@@ -20,8 +25,8 @@ export function glb(name: string, parts: Part[]): { bytes: Uint8Array; triangles
   const used = new Map<number, number>();
   const meshes: object[] = [];
   const nodes: object[] = [];
-  const store = (bytes: Uint8Array, target: number) => {
-    views.push({ buffer: 0, byteOffset: size, byteLength: bytes.length, target });
+  const store = (bytes: Uint8Array, target?: number) => {
+    views.push({ buffer: 0, byteOffset: size, byteLength: bytes.length, ...(target ? { target } : {}) });
     chunks.push(bytes, new Uint8Array(-bytes.length & 3));
     size += (bytes.length + 3) & ~3;
     return views.length - 1;
@@ -67,23 +72,45 @@ export function glb(name: string, parts: Part[]): { bytes: Uint8Array; triangles
     return at;
   };
   const roots = parts.map(node);
+  const images: { image: object; sampler: number }[] = [];
+  const kept = new Map<Texture, number>();
+  const texture = (t: Texture) => {
+    if (!kept.has(t)) {
+      kept.set(t, images.length);
+      images.push({ image: { name: t.name, mimeType: "image/png", bufferView: store(t.png) }, sampler: t.hard ? 1 : 0 });
+    }
+    return { index: kept.get(t)! };
+  };
+  const looks = [...used.keys()].map((k) => {
+    const m = materials[k]!;
+    const lit = m.glow.some((x) => x > 0);
+    const strength = Math.max(1, ...m.glow);
+    const base = [...m.base, 1 - m.glass].map(round);
+    return {
+      name: m.name || (m.glass ? "Glass" : lit ? "Glow" : m.metal ? "Metal" : "Paint"),
+      pbrMetallicRoughness: {
+        ...(base.some((x) => x !== 1) ? { baseColorFactor: base } : {}),
+        ...(m.image ? { baseColorTexture: texture(m.image) } : {}),
+        metallicFactor: m.metal,
+        roughnessFactor: round(m.rough),
+        ...(m.finish ? { metallicRoughnessTexture: texture(m.finish) } : {}),
+      },
+      ...(m.bumps ? { normalTexture: texture(m.bumps) } : {}),
+      ...(m.shine ? { emissiveTexture: texture(m.shine) } : {}),
+      ...(m.glass ? { alphaMode: "BLEND" } : m.cut ? { alphaMode: "MASK", alphaCutoff: 0.5 } : {}),
+      ...(m.double ? { doubleSided: true } : {}),
+      ...(lit ? { emissiveFactor: m.glow.map((x) => round(x / strength)) } : {}),
+      ...(strength > 1 ? { extensions: { KHR_materials_emissive_strength: { emissiveStrength: round(strength) } } } : {}),
+    };
+  });
   const json = {
     asset: { version: "2.0", generator: "modeler" },
     scene: 0,
     scenes: [{ name, nodes: roots }],
     nodes,
     meshes,
-    materials: [...used.keys()].map((k) => {
-      const m = materials[k]!;
-      const strength = Math.max(1, ...m.glow);
-      return {
-        name: m.glass ? "Glass" : m.glow.some((x) => x > 0) ? "Glow" : m.metal ? "Metal" : "Paint",
-        pbrMetallicRoughness: { metallicFactor: m.metal, roughnessFactor: m.rough, ...(m.glass ? { baseColorFactor: [1, 1, 1, 1 - m.glass] } : {}) },
-        ...(m.glass ? { alphaMode: "BLEND" } : {}),
-        ...(m.glow.some((x) => x > 0) ? { emissiveFactor: m.glow.map((x) => round(x / strength)) } : {}),
-        ...(strength > 1 ? { extensions: { KHR_materials_emissive_strength: { emissiveStrength: round(strength) } } } : {}),
-      };
-    }),
+    materials: looks,
+    ...(images.length ? { textures: images.map(({ sampler }, source) => ({ sampler, source })), images: images.map(({ image }) => image), samplers: SAMPLERS } : {}),
     ...([...used.keys()].some((k) => Math.max(...materials[k]!.glow) > 1) ? { extensionsUsed: ["KHR_materials_emissive_strength"] } : {}),
     accessors,
     bufferViews: views,

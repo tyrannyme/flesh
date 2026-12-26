@@ -81,9 +81,88 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
 }
 
 @derive(Copy)
-struct Look { rough: f64, metal: f64, glow: V3 }
+struct Look { rough: f64, metal: f64, glow: V3, base: V3, picture: u64 }
 
-struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: V3, look: u64 }
+struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: V3, look: u64, uv: [f64; 6] }
+
+/// A texture: pixels as light, side by side, four numbers each, and the same at half the size, again and again.
+struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
+
+@overflow(wrap) priv fn Picture.read(mut r: Reader) -> Picture {
+    let wide = r.count()
+    let high = r.count()
+    let hard = r.int() != 0
+    let light = Vec.with_capacity<f32>(256)
+    for k in 0..256u64 {
+        let x = k.to_f64() / 255.0
+        light.push((if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }).to_f32())
+    }
+    let first = Vec.with_capacity<f32>(wide * high * 4)
+    for _k in 0..(wide * high) {
+        let c = r.count()
+        first.push(light[c >> 16 & 255])
+        first.push(light[c >> 8 & 255])
+        first.push(light[c & 255])
+        first.push(0.0f32)
+    }
+    let levels = Vec.new<Vec<f32>>()
+    levels.push(first)
+    let w = wide
+    let h = high
+    while w > 1 && h > 1 {
+        let hw = w / 2
+        let hh = h / 2
+        let next = Vec.with_capacity<f32>(hw * hh * 4)
+        let last = levels.len() - 1
+        for y in 0..hh {
+            for x in 0..hw {
+                let k = (y * 2 * w + x * 2) * 4
+                for c in 0..4u64 { next.push((levels[last][k + c] + levels[last][k + 4 + c] + levels[last][k + w * 4 + c] + levels[last][k + w * 4 + 4 + c]) * 0.25f32) }
+            }
+        }
+        levels.push(next)
+        w = hw
+        h = hh
+    }
+    Picture { wide: wide, high: high, hard: hard, levels: levels }
+}
+
+@inline(always) priv fn around(x: f64, n: u64) -> u64 {
+    let k = (x - std.f64.floor(x)) * n.to_f64()
+    std.num.min(k.to_u64(), n - 1)
+}
+
+/// The colour at a place on the texture, from the level whose pixels are about `across` of the texture wide.
+@overflow(wrap) priv fn Picture.at(p: Picture, u: f64, v: f64, across: f64) -> V3 {
+    let level = 0u64
+    let w = p.wide
+    let h = p.high
+    let left = across * std.num.min(w, h).to_f64()
+    while left > 1.5 && level + 1 < p.levels.len() {
+        left = left * 0.5
+        level += 1
+        w = w / 2
+        h = h / 2
+    }
+    // Row 0 is the top of the picture, and v counts up from the bottom.
+    if p.hard && level == 0 {
+        let k = (around(1.0 - v, h) * w + around(u, w)) * 4
+        return v3(p.levels[0][k].to_f64(), p.levels[0][k + 1].to_f64(), p.levels[0][k + 2].to_f64())
+    }
+    let x = u * w.to_f64() - 0.5
+    let y = (1.0 - v) * h.to_f64() - 0.5
+    let fx = x - std.f64.floor(x)
+    let fy = y - std.f64.floor(y)
+    let sum = v3(0.0, 0.0, 0.0)
+    for q in 0..4u64 {
+        let i = around((std.f64.floor(x) + (q & 1).to_f64() + 0.5) / w.to_f64(), w)
+        let j = around((std.f64.floor(y) + (q / 2).to_f64() + 0.5) / h.to_f64(), h)
+        let k = (j * w + i) * 4
+        let share = (if q & 1 == 0 { 1.0 - fx } else { fx }) * (if q < 2 { 1.0 - fy } else { fy })
+        sum = sum.add(v3(p.levels[level][k].to_f64(), p.levels[level][k + 1].to_f64(), p.levels[level][k + 2].to_f64()).mul(share))
+    }
+    sum
+}
 
 /// The sky's directions side by side, four to a step, and their maps end to end.
 struct Sky {
@@ -193,7 +272,15 @@ priv fn sky_at(d: V3) -> f64 {
 }
 
 @derive(Copy)
-struct Hit { p: V3, n: V3, base: V3 }
+struct Hit { p: V3, n: V3, base: V3, u: f64, v: f64 }
+
+/// How much of the texture one pixel spans on this triangle, seen straight on.
+priv fn Tri.fine(t: Tri, eye: V3, zoom: f64) -> f64 {
+    let area = t.ab.cross(t.ac).length()
+    let on = ((t.uv[2] - t.uv[0]) * (t.uv[5] - t.uv[1]) - (t.uv[4] - t.uv[0]) * (t.uv[3] - t.uv[1])).abs()
+    if area <= 0.0 { return 0.0 }
+    std.f64.sqrt(on / area) * eye.sub(t.a).length() / zoom
+}
 
 /// Where a line of sight meets a triangle, kept inside it for samples at its rim.
 @overflow(wrap) priv fn meet(t: Tri, eye: V3, dir: V3) -> Hit {
@@ -212,7 +299,7 @@ struct Hit { p: V3, n: V3, base: V3 }
     if t.ab.cross(t.ac).dot(dir) > 0.0 { n = n.mul(-1.0) }
     let away = n.dot(dir)
     if away > 0.0 { n = n.sub(dir.mul(away)).unit() }
-    Hit { p: t.a.add(t.ab.mul(u)).add(t.ac.mul(v)), n: n, base: t.ca.mul(w).add(t.cb.mul(u)).add(t.cc.mul(v)) }
+    Hit { p: t.a.add(t.ab.mul(u)).add(t.ac.mul(v)), n: n, base: t.ca.mul(w).add(t.cb.mul(u)).add(t.cc.mul(v)), u: t.uv[0] * w + t.uv[2] * u + t.uv[4] * v, v: t.uv[1] * w + t.uv[3] * u + t.uv[5] * v }
 }
 
 const STEP: u64 = 4
@@ -299,8 +386,12 @@ priv fn tones() -> Vec<f64> {
     for _i in 0..count {
         let rough = r.num()
         let metal = r.num()
-        looks.push(Look { rough: rough, metal: metal, glow: r.point() })
+        let glow = r.point()
+        looks.push(Look { rough: rough, metal: metal, glow: glow, base: r.point(), picture: r.num().to_u64() })
     }
+    let pictures = Vec.new<Picture>()
+    let textures = r.count()
+    for _i in 0..textures { pictures.push(Picture.read(mut r)) }
     let back = r.point()
     let eyes = Vec.new<V3>()
     for _i in 0..views { eyes.push(r.point().unit()) }
@@ -311,6 +402,7 @@ priv fn tones() -> Vec<f64> {
     let corners = m.triangles()
     let color = m.find(COLOR)
     let mat = m.find(MATERIAL)
+    let uv = m.find(UV)
     let tris = Vec.with_capacity<Tri>(corners.len() / 3)
     let low = v3(1.0e30, 1.0e30, 1.0e30)
     let high = v3(-1.0e30, -1.0e30, -1.0e30)
@@ -324,7 +416,7 @@ priv fn tones() -> Vec<f64> {
         if color is .Some(l) {
             let at = spot(m, l, c, owner)
             paint.push(v3(m.layers[l].data[at], m.layers[l].data[at + 1], m.layers[l].data[at + 2]))
-        } else { paint.push(v3(0.6, 0.6, 0.6)) }
+        } else { paint.push(v3(1.0, 1.0, 1.0)) }
     }
     for k in 0..(corners.len() / 3) {
         let a = corners[k * 3]
@@ -333,7 +425,18 @@ priv fn tones() -> Vec<f64> {
         let look = 0u64
         if mat is .Some(l) { look = m.layers[l].data[owner[a]].to_u64() }
         let p = m.corner(a)
-        tris.push(Tri { a: p, ab: m.corner(b).sub(p), ac: m.corner(c).sub(p), na: normals[a], nb: normals[b], nc: normals[c], ca: paint[a], cb: paint[b], cc: paint[c], look: std.num.min(look, count - 1) })
+        look = std.num.min(look, count - 1)
+        let base = looks[look].base
+        let flat: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        if uv is .Some(l) {
+            let corner: [u64; 3] = [a, b, c]
+            for q in 0..3u64 {
+                let at = spot(m, l, corner[q], owner)
+                flat[q * 2] = m.layers[l].data[at]
+                flat[q * 2 + 1] = m.layers[l].data[at + 1]
+            }
+        }
+        tris.push(Tri { a: p, ab: m.corner(b).sub(p), ac: m.corner(c).sub(p), na: normals[a], nb: normals[b], nc: normals[c], ca: paint[a].times(base), cb: paint[b].times(base), cc: paint[c].times(base), look: look, uv: flat })
     }
 
     let mid = low.add(high).mul(0.5)
@@ -481,7 +584,7 @@ priv fn tones() -> Vec<f64> {
             mark(mut depth, mut seen, size, a, b, c, (k + 1).to_u32())
         }
         let wide_ = size / STEP + 2
-        let lattice = Lattice { wide: wide_, id: Vec.filled<u32>(wide_ * wide_, 0u32), at: Vec.filled<Hit>(wide_ * wide_, Hit { p: eye, n: eye, base: eye }), sky: Vec.filled<f64>(wide_ * wide_, 0.0), shade: Vec.filled<f32>(wide_ * wide_ * 4, 0.0f32), sun: Vec.filled<f32>(wide_ * wide_ * 4, 0.0f32) }
+        let lattice = Lattice { wide: wide_, id: Vec.filled<u32>(wide_ * wide_, 0u32), at: Vec.filled<Hit>(wide_ * wide_, Hit { p: eye, n: eye, base: eye, u: 0.0, v: 0.0 }), sky: Vec.filled<f64>(wide_ * wide_, 0.0), shade: Vec.filled<f32>(wide_ * wide_ * 4, 0.0f32), sun: Vec.filled<f32>(wide_ * wide_ * 4, 0.0f32) }
         for j in 0..wide_ {
             for i in 0..wide_ {
                 let px = std.num.min(i * STEP, size - 1)
@@ -571,6 +674,15 @@ priv fn tones() -> Vec<f64> {
                         let p = eye.add(dir.mul(t.a.sub(eye).dot(up) / dir.dot(up)))
                         c = c + blend(lattice.sun, tile, wide_, fx, fy) * std.simd.f32x4.splat(light.sunny(p.add(n.mul(reach * 0.004)), reach * 0.003).to_f32())
                     }
+                    let look = looks[tris[(one - 1).to_u64()].look].picture
+                    if look > 0 {
+                        let px = i.to_f64() + 0.5 - c0
+                        let py = c0 - j.to_f64() - 0.5
+                        let t = tris[(one - 1).to_u64()]
+                        let h = meet(t, eye, x.mul(px / zoom + mx).add(y.mul(py / zoom + my)).add(z).unit())
+                        let ink = pictures[look - 1].at(h.u, h.v, t.fine(eye, zoom))
+                        c = c * std.simd.f32x4.from_array([ink.x.to_f32(), ink.y.to_f32(), ink.z.to_f32(), 0.0f32])
+                    }
                     let zero = std.simd.f32x4.splat(0.0f32)
                     let got = std.simd.f32x4.to_array(std.simd.f32x4.sqrt(std.simd.f32x4.min(std.simd.f32x4.max(c, zero), std.simd.f32x4.splat(3.99f32))) * std.simd.f32x4.splat(2048.0f32))
                     image[to] = bytes[got[0].to_u64()]
@@ -603,7 +715,9 @@ priv fn tones() -> Vec<f64> {
                     } else {
                         let t = tris[(id - 1).to_u64()]
                         let h = meet(t, eye, dir)
-                        toned(table, shade(h, looks[t.look], light.on(h.p, h.n, lattice.read(i, j, h, light)), dir))
+                        let look = looks[t.look]
+                        if look.picture > 0 { h.base = h.base.times(pictures[look.picture - 1].at(h.u, h.v, t.fine(eye, zoom))) }
+                        toned(table, shade(h, look, light.on(h.p, h.n, lattice.read(i, j, h, light)), dir))
                     }
                     sum = sum.add(got.mul(n))
                 }

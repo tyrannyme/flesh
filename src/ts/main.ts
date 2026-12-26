@@ -14,7 +14,8 @@ if (!file) {
 }
 const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
-const { picture, png } = await import("./picture.ts");
+const { picture } = await import("./picture.ts");
+const { png } = await import("./png.ts");
 const clock = performance.now.bind(performance);
 steady();
 try {

@@ -7,6 +7,8 @@ pub struct V3 { x: f64, y: f64, z: f64 }
 @inline(always) pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
 @inline(always) pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
 @inline(always) pub fn V3.mul(a: V3, s: f64) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+/// Each number of `a` by the same one of `b`: light through a colour.
+@inline(always) pub fn V3.times(a: V3, b: V3) -> V3 { v3(a.x * b.x, a.y * b.y, a.z * b.z) }
 @inline(always) pub fn V3.dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
 @inline(always) pub fn V3.cross(a: V3, b: V3) -> V3 {
     v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)

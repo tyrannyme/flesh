@@ -1,7 +1,8 @@
 // Processor time for one script, after a few runs to warm up: `node tools/bench.ts FILE [RUNS]`.
 import { run } from "../src/ts/run.ts";
 import { glb } from "../src/ts/glb.ts";
-import { picture, png } from "../src/ts/picture.ts";
+import { picture } from "../src/ts/picture.ts";
+import { png } from "../src/ts/png.ts";
 
 const [file, runs = "12"] = process.argv.slice(2);
 const spent: Record<string, number[]> = {};
