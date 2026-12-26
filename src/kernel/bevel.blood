@@ -512,7 +512,8 @@ priv fn Rings.of(m: Mesh, over: f64) -> Rings {
         let t = twin[c]
         if t == NONE { continue }
         let sharp = flat[owner[c]].dot(flat[owner[t]]) < bend
-        if hard is .Some(l) { if m.layers[l].data[c] != 0.0 { sharp = true } }
+        // Either side may say so: where a triangle closed up, its two edges are one now, and only one may have been marked.
+        if hard is .Some(l) { if m.layers[l].data[c] != 0.0 || m.layers[l].data[t] != 0.0 { sharp = true } }
         if sharp && m.corner(c).sub(m.corner(t)).length() > 0.0 {
             cut[c] = true
             any = true

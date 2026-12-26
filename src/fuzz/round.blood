@@ -6,7 +6,13 @@ pub const SKIPS: [str; 3] = ["empty", "flat", "refused by the boolean"]
 
 /// What went wrong with rounding a random solid, or nothing. The solid is what a boolean leaves, so it has notches, slivers and
 /// edges of every length.
-pub fn judge_round(seed: u64) -> str {
+pub fn judge_round(seed: u64) -> str { judge_rounded(seed, false) }
+
+/// The same where edges are marked by hand, as in old scripts: some of those between flat faces too, and not all of the sharp ones.
+/// Half of the solids are nothing but triangles, which close up when a side of them is too short to keep.
+pub fn judge_marked(seed: u64) -> str { judge_rounded(seed, true) }
+
+priv fn judge_rounded(seed: u64, marked: bool) -> str {
     let d = Dice { state: seed ^ 0x51ED270B7F4A7C15 }
     let shapes = shapes_of(seed)
     let made = flesh.boolean(shapes, d.pick(3).to_i32())
@@ -29,7 +35,9 @@ pub fn judge_round(seed: u64) -> str {
     let big = high.sub(low).length()
     // Mostly the few percent people ask for, sometimes far too much.
     let width = big * (if d.pick(4) == 0 { d.real(0.05, 0.4) } else { d.real(0.002, 0.05) })
-    let out = flesh.bevel(m, width, 1 + d.pick(4), 40.0, true)
+    let steps = 1 + d.pick(4)
+    if marked { mark(mut d, mut m) }
+    let out = flesh.bevel(m, width, steps, if marked { 180.0 } else { 40.0 }, true)
     for x in out.co { if !(x.abs() < 1.0e6) { return "a point is not a number" } }
     for t in out.twins() { if t == flesh.NONE { return "open" } }
     let flat = in_triangles(out)
@@ -50,6 +58,29 @@ pub fn judge_round(seed: u64) -> str {
     if tidy.trouble != 0 { return "the boolean refuses it" }
     if (tidy.mesh.volume() - now).abs() > was * 1.0e-6 + span * big * 1.0e-8 { return "crosses itself" }
     ""
+}
+
+priv fn mark(mut d: Dice, mut m: flesh.Mesh) {
+    if d.pick(2) == 0 {
+        // Not where two triangles of one face would share an edge with a third.
+        let split = in_triangles(m)
+        let whole = true
+        for t in split.twins() { if t == flesh.NONE { whole = false } }
+        if whole { m = move split }
+    }
+    let twin = m.twins()
+    let flat = m.normals()
+    let owner = m.owners()
+    let hard = Vec.filled<f64>(m.corners.len(), 0.0)
+    for c in 0..hard.len() {
+        let t = twin[c]
+        if c > t { continue }
+        let bent = flat[owner[c]].dot(flat[owner[t]]) < 0.766
+        if d.pick(10) >= (if bent { 8u64 } else { 1u64 }) { continue }
+        hard[c] = 1.0
+        hard[t] = 1.0
+    }
+    m.layers = [flesh.Layer { id: flesh.SHARP, on: 2, width: 1, mixes: false, data: move hard }]
 }
 
 /// The same surface with nothing but triangles.
