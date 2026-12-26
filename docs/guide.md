@@ -149,7 +149,7 @@ Say it for every part, right after its colour. One word sets how it shines, and 
 | `.leather()` | pebbles and creases, shiny where hands rubbed it |
 | `.cloth()` | a weave, soft and without shine |
 | `.glaze()` | pottery, enamel, varnish, fruit, a wet mushroom: shiny, deeper in hollows |
-| `.skin()` | faces and whatever is alive: warm in the shade, never dirty |
+| `.skin()` | faces, fur and whatever is alive: soft, warm in the shade, never dirty. Keep shine for eyes and a wet nose: `.glaze()` |
 | none of them | plain: painted, plastic, bone, paper |
 
 A number says how rough it is: 0 is a mirror, 1 is chalk. `.metal(0.2)` is polished and `.metal(0.6)` cast iron; `.wood(0.35)` is
@@ -196,8 +196,8 @@ grain, scratches, stitches, hammered steel. A thousandth of the model's size is 
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. `here.material.name` says what is being painted, and
 `paint(model, f, 1024)` paints all the parts of a model in one picture. Join what belongs together first, colour its parts, and
 paint once: one picture for a whole prop is best. Keep it quiet: broad, soft changes read better in a game than speckles.
-What has an edge is a shape, not paint: the cuts in a loaf, a mouth, a stripe, a badge. Make it, and lay it on with `.onto()`. Painted, it
-turns soft, because the whole model shares one picture.
+Paint a marking with a hard switch, `y > 0.3 ? "#e8762c" : "#fff4e0"`: its edge is smoothed for you, and a blend of your own only blurs
+it. What stands out or cuts in is a shape, laid on with `.onto()`: the cuts in a loaf, a badge.
 
 `lathe` and `loft` take `colors`: one for each point or ring to blend between them, or one fewer, for each step, to get clean
 bands. A list in place of a colour repeats around it:
@@ -248,10 +248,16 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   surfaces in one plane flicker in a game. Let one stand out or sit back by about a 400th of the model's size, 5 mm on a chair.
 - **Three sizes of detail:** one or two big forms, some middle ones, a few small ones where the eye should land. Leave
   calm places between them.
-- **Show how it is made.** Rivets, hinge pins, a latch and the catch it falls into, a rim around every hole, a lip where a
-  lid sits, a strap and its buckle. These small parts are what make a thing believable.
-- **No surface is one colour and one shine.** Say what every part is made of, `finish` it, and paint what is special: a
-  pattern, moss, a scorched rim, a worn step.
+- **Show how it is made, once.** The few fittings that explain it: a hinge pin, a latch and its catch, a lip where a lid sits. Leave the
+  rest out. What competes with the main thing makes all of it look cheap.
+- **Nobody should count the balls and boxes it began as.** Where pieces describe one form, make them one: a foot is a single soft
+  shape with two lines for its toes, not a ball with three balls on it. A muzzle, a cheek and a brow are pushed out of the head
+  with `.move`, or grown together with `.remesh`.
+- **Quiet surfaces, chosen shine.** Say what each part is made of and `finish` it, then paint only what is special. Broad areas stay
+  calm, and one or two small things shine: eyes, a buckle, a wet stone.
+- **A character lives in its face and its pose.** Big eyes low on the head, with an iris and a bright glint, and lids that follow the
+  eye. A mouth is a thin line on the surface. Cheeks, tufts and ears make an outline no ball has. Arms leave air between
+  them and the body, one of them does something, and the head or a hat sits a little askew.
 - **Few colours, chosen:** three to five that belong together, one of them for the accent. Darker toward the ground.
   Not grey, unless it is meant to be.
 - **Spend triangles where they show.** 24 sides for what is round and near, 8 to 12 for what is small. Most props need

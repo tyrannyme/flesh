@@ -881,7 +881,7 @@ export class Shape {
   /** Glazed clay, enamel, varnish: it shines, and is deeper in hollows. */
   glaze = (rough = 0.25) => this.#is("glaze", rough);
   /** Skin and what is alive. It stays clean. */
-  skin = (rough = 0.55) => this.#is("skin", rough);
+  skin = (rough = 0.72) => this.#is("skin", rough);
   #is = (kind: Kind, rough: number) => this.#material({ kind, metal: 0, rough: need(kind, "rough", rough, 0) });
   /** Gives off light. Strength 1 shows the colour as it is. Past 2 it burns out to white, unless the game darkens the scene. A list of colours fades from the bottom to the top. */
   glow(color: Color | readonly Color[], strength = 1): Shape {

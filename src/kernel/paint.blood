@@ -182,25 +182,28 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         ink.rough = ink.rough + (g - 0.45) * 0.14
         ink.high = ink.high - g * long * 0.05
     } else if kind == LEATHER {
-        let long = greater(w.big * 0.011, w.fine * 3.5)
+        let long = greater(w.big * 0.005, w.fine * 3.0)
         let q = at.add(far).mul(1.0 / long)
         let pebble = clouds[5].at(q)
-        let crease = step(1.0 - (2.0 * clouds[4].at(q.mul(0.28)) - 1.0).abs(), 0.86, 1.0)
-        color = deeper(color, 0.2 * (1.0 - pebble) + 0.25 * crease + 0.22 * clouds[6].at(q.mul(0.09)))
-        ink.rough = ink.rough + (0.5 - pebble) * 0.12
-        ink.high = ink.high + long * (0.07 * pebble - 0.14 * crease)
+        // Only use creases it. As new it is smooth, whatever its size.
+        let crease = step(1.0 - (2.0 * clouds[4].at(q.mul(0.2)) - 1.0).abs(), 0.9, 1.0) * step(w.amount, 0.25, 0.8)
+        color = deeper(color, 0.1 * (1.0 - pebble) + 0.2 * crease + 0.24 * clouds[6].at(at.add(far).mul(1.0 / (w.big * 0.1))))
+        ink.rough = ink.rough + (0.5 - pebble) * 0.1
+        ink.high = ink.high + long * (0.04 * pebble - 0.08 * crease)
     } else if kind == CLOTH {
         // Threads over and under each other, seen from the side that the surface faces.
-        let long = greater(w.big * 0.004, w.fine * 2.6)
+        let long = greater(w.big * 0.002, w.fine * 2.6)
         let q = at.mul(1.0 / long)
         let n = v3(u.n.dot(own.side).abs(), u.n.dot(own.thin).abs(), u.n.dot(own.long).abs())
         let much = v3(n.x * n.x * n.x, n.y * n.y * n.y, n.z * n.z * n.z)
         let (a, b, c) = (wave(q.x), wave(q.y), wave(q.z))
-        let weave = 0.5 + 0.5 * (b * c * much.x + a * c * much.y + a * b * much.z) / greater(much.x + much.y + much.z, 1.0e-6)
-        let slack = clouds[5].at(q.add(far).mul(0.035))
-        color = deeper(color, 0.3 * (1.0 - weave) + 0.25 * slack)
+        // Where a picture is too coarse for threads as fine as cloth has, they would look like a net.
+        let fine = 1.0 - step(long, w.big * 0.001, w.big * 0.0024)
+        let weave = 0.5 + 0.5 * fine * (b * c * much.x + a * c * much.y + a * b * much.z) / greater(much.x + much.y + much.z, 1.0e-6)
+        let slack = clouds[5].at(at.add(far).mul(1.0 / (w.big * 0.11)))
+        color = deeper(color, 0.3 * (1.0 - weave) + 0.22 * slack)
         ink.rough = greater(ink.rough, 0.75)
-        ink.high = ink.high + long * (0.12 * weave - 1.2 * slack)
+        ink.high = ink.high + long * 0.12 * (weave - 0.5) - w.big * 0.004 * slack
     } else if kind == STONE {
         let long = greater(w.big * 0.012, w.fine * 3.0)
         let q = at.add(far).mul(1.0 / long)
@@ -219,8 +222,7 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         ink.high = ink.high + w.big * 0.0007 * broad
     } else if kind == SKIN {
         let broad = clouds[4].at(at.add(far).mul(1.0 / (w.big * 0.05)))
-        color = darker(color, v3(1.0, 0.72, 0.62), 0.22 * broad)
-        ink.rough = ink.rough + (broad - 0.5) * 0.06
+        color = darker(color, v3(1.0, 0.72, 0.62), 0.12 * broad)
     }
     ink.color = color
 }
@@ -267,7 +269,7 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         // Lighter, and still its own colour. Leather gets a shine there.
         let lift = 1.0 + 0.55 * rubbed
         color = v3(color.x * lift + 0.012 * rubbed, color.y * lift + 0.01 * rubbed, color.z * lift + 0.008 * rubbed)
-        rough = rough + (fine - 0.5) * 0.12 * w.strong * holds - (if m.kind == LEATHER { 0.15 * rubbed } else { 0.0 })
+        rough = rough + (fine - 0.5) * 0.12 * step(w.strong, 0.15, 0.6) * holds - (if m.kind == LEATHER { 0.15 * rubbed } else { 0.0 })
         if m.kind == SKIN { color = darker(color, v3(0.86, 0.56, 0.48), shade * 0.4) } else { color = deeper(color, shade * 0.3) }
         color = darker(deeper(color, lesser(grime * 1.1, 1.0)), v3(0.3, 0.25, 0.2), grime * grime * 0.45)
     }
