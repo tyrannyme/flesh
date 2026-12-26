@@ -198,6 +198,18 @@ export class Shape {
 
   // Its form
 
+  /** Rounds every edge that turns by more than 40 degrees. A thin place gets as much as fits. */
+  round(radius: number, steps = 2): Shape {
+    return this.#bevel("round", radius, steps, true);
+  }
+  /** Cuts the edges flat instead, with a visible facet. */
+  chamfer = (width: number) => this.#bevel("chamfer", width, 1, false);
+  #bevel(name: string, width: number, steps: number, soft: boolean): Shape {
+    need(name, "width", width, 0);
+    need(name, "steps", steps, 1);
+    return new Shape(call(op.bevel, [width, 40], [Math.min(Math.round(steps), 16), soft ? 1 : 0], [this.mesh]).mesh());
+  }
+
   /** Narrows toward the top, to `top` of its width there. */
   taper(top: number): Shape {
     const { low } = this.bounds;

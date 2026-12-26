@@ -1,0 +1,97 @@
+namespace modeler
+
+/// Makes a mesh out of another, and lets its layers follow.
+pub struct Builder {
+    mesh: Mesh
+    source: Mesh
+    owner: Vec<u64>
+    /// For each new vertex and face, the old one it comes from.
+    from_vert: Vec<u64>
+    from_face: Vec<u64>
+    /// For each new corner, the old one, or `NONE` for any of its face.
+    from_corner: Vec<u64>
+    soft: Vec<bool>
+}
+
+pub fn Builder.new(m: Mesh) -> Builder {
+    Builder { mesh: Mesh.empty(), source: m.clone(), owner: m.owners(), from_vert: [], from_face: [], from_corner: [], soft: [] }
+}
+
+pub fn Builder.vert(mut b: Builder, p: V3, from: u64) -> u64 {
+    b.from_vert.push(from)
+    b.mesh.vert(p)
+}
+
+pub fn Builder.source_at(b: Builder, v: u64) -> V3 { b.source.at(v) }
+
+/// Adds a face, without the points it lists twice in a row. `from` may be empty.
+pub fn Builder.face(mut b: Builder, loop_: [u64], from: [u64], f: u64, soft: bool) {
+    let start = b.mesh.corners.len()
+    let n = loop_.len()
+    for k in 0..n {
+        if loop_[k] == loop_[(k + n - 1) % n] { continue }
+        b.mesh.corners.push(loop_[k])
+        b.from_corner.push(if from.len() > 0 { from[k] } else { NONE })
+    }
+    if b.mesh.corners.len() - start < 3 {
+        b.mesh.corners.truncate(start)
+        b.from_corner.truncate(start)
+        return
+    }
+    b.mesh.starts.push(b.mesh.corners.len())
+    b.from_face.push(f)
+    b.soft.push(soft)
+}
+
+/// The mesh, with every layer carried over.
+pub fn Builder.done(move b: Builder) -> Mesh {
+    let marked = false
+    for s in b.soft { if s { marked = true } }
+    let layers = Vec.new<Layer>()
+    for l in b.source.layers {
+        if l.id == SOFT || l.id == NORMAL { continue }
+        let data = Vec.new<f64>()
+        if l.on == ON_VERTEX {
+            for v in b.from_vert { for k in 0..l.width { data.push(l.data[v * l.width + k]) } }
+        } else if l.on == ON_FACE {
+            for f in b.from_face { for k in 0..l.width { data.push(l.data[f * l.width + k]) } }
+        } else {
+            for f in 0..b.from_face.len() {
+                for c in b.mesh.starts[f]..b.mesh.starts[f + 1] {
+                    let old = b.from_corner[c]
+                    if old == NONE { old = b.source.starts[b.from_face[f]] }
+                    if !l.mixes {
+                        for k in 0..l.width { data.push(l.data[old * l.width + k]) }
+                        continue
+                    }
+                    // Along the two sides of the old corner, as far as the new one moved.
+                    let p = after(b.source, b.owner, old)
+                    let q = before(b.source, b.owner, old)
+                    let here = b.source.corner(old)
+                    let x = b.source.corner(p).sub(here)
+                    let y = b.source.corner(q).sub(here)
+                    let d = b.mesh.corner(c).sub(here)
+                    let xx = x.dot(x)
+                    let yy = y.dot(y)
+                    let xy = x.dot(y)
+                    let det = xx * yy - xy * xy
+                    let s = 0.0f64
+                    let t = 0.0f64
+                    if det > 1.0e-9 * xx * yy {
+                        s = std.f64.clamp((d.dot(x) * yy - d.dot(y) * xy) / det, 0.0, 1.0)
+                        t = std.f64.clamp((d.dot(y) * xx - d.dot(x) * xy) / det, 0.0, 1.0)
+                    }
+                    for k in 0..l.width {
+                        let v = l.data[old * l.width + k]
+                        data.push(v + (l.data[p * l.width + k] - v) * s + (l.data[q * l.width + k] - v) * t)
+                    }
+                }
+            }
+        }
+        layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: move data })
+    }
+    if marked { layers.push(Layer { id: SOFT, on: ON_FACE, width: 1, mixes: false, data: [if s { 1.0 } else { 0.0 } for s in b.soft] }) }
+    let out = move b.mesh
+    out.layers = move layers
+    out
+}

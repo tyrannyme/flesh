@@ -1,0 +1,64 @@
+namespace modeler
+
+priv fn sound(m: Mesh) -> bool {
+    for t in m.twins() { if t == NONE { return false } }
+    for f in 0..m.faces() { if m.area2(f).length() < 1.0e-14 { return false } }
+    true
+}
+
+test "a rounded box stays closed, a little smaller and round" {
+    for steps in 1..7u64 {
+        let m = bevel(box(1.0, 1.0, 1.0), 0.1, steps, 40.0, true)
+        assert sound(m)
+        // Round edges take (1 - pi/4) r^2 along each edge; a flat cut takes half of r^2.
+        let v = m.volume()
+        assert v < 1.0
+        assert v > 0.93
+        if steps == 2 { assert v > 0.965 }
+        if steps > 2 { assert v > 0.971 }
+    }
+}
+
+test "a rounded box keeps its flat sides flat" {
+    let m = bevel(box(1.0, 1.0, 1.0), 0.1, 2, 40.0, true)
+    let n = m.corner_normals()
+    for f in 0..6u64 {
+        let up = m.area2(f).unit()
+        for c in m.starts[f]..m.starts[f + 1] { assert n[c].dot(up) > 0.999999 }
+    }
+}
+
+test "more rounding than a thin plate has room for gives what fits" {
+    let m = bevel(box(1.0, 0.02, 1.0), 0.1, 2, 40.0, true)
+    assert sound(m)
+    assert m.volume() > 0.0
+    assert m.volume() < 0.02
+}
+
+test "rounds a cylinder's rims, a notch, a star and a pyramid" {
+    for steps in 1..5u64 {
+        assert sound(bevel(lathe([0.5, -0.5, 0.5, 0.5], 24, false), 0.05, steps, 40.0, true))
+        assert sound(bevel(prism([0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0], 0.5), 0.05, steps, 40.0, true))
+        assert sound(bevel(prism([0.0, 1.0, -0.2, 0.3, -1.0, 0.3, -0.4, -0.1, -0.6, -0.9, 0.0, -0.4, 0.6, -0.9, 0.4, -0.1, 1.0, 0.3, 0.2, 0.3], 0.3), 0.04, steps, 40.0, true))
+        assert sound(bevel(lathe([0.5, 0.0, 0.0, 0.7], 4, false), 0.05, steps, 40.0, true))
+        assert sound(bevel(ico(1.0, 0), 0.05, steps, 40.0, true))
+    }
+}
+
+test "any prism comes out closed" (seed: u64) {
+    let r = std.rand.seeded(seed + 100)
+    for _case in 0..40u64 {
+        let sides = 3 + r.below(9)
+        let outline = Vec.new<f64>()
+        for i in 0..sides {
+            let a = TURN * (i.to_f64() + 0.7 * r.unit()) / sides.to_f64()
+            let far = 0.3 + r.unit()
+            outline.push(far * std.f64.cos(a))
+            outline.push(far * std.f64.sin(a))
+        }
+        let m = prism(outline, 0.05 + r.unit())
+        let out = bevel(m, 0.3 * r.unit(), 1 + r.below(5), 20.0 + 40.0 * r.unit(), true)
+        for t in out.twins() { assert t != NONE }
+        assert out.volume() > 0.0
+    }
+}

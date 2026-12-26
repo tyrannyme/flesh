@@ -73,6 +73,7 @@ const SWEEP: i32 = 3
 const PRISM: i32 = 4
 const ICO: i32 = 5
 const LOFT: i32 = 6
+const BEVEL: i32 = 10
 const EXPORT: i32 = 20
 const MEASURE: i32 = 21
 const DRAW: i32 = 22
@@ -120,6 +121,14 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let high = r.int() != 0
             let points = r.nums(n * rows * 3)
             out.mesh(loft(points, n, looped, low, high))
+        }
+        BEVEL => {
+            let steps = r.count()
+            let soft = r.int() != 0
+            let width = r.num()
+            let over = r.num()
+            let m = r.mesh()
+            out.mesh(bevel(m, width, steps, over, soft))
         }
         EXPORT => {
             let m = r.mesh()

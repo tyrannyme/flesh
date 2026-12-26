@@ -3,7 +3,7 @@ namespace modeler
 // Pictures, drawn on the processor. The light is a sky: many directions, each with a map of what it can see of the model,
 // so the shade in every corner is real and is the same from every side. One of them is a brighter sun.
 
-const SKY: u64 = 40
+const SKY: u64 = 32
 const MAP: u64 = 192
 const SUN: u64 = 1024
 /// Where the four samples of a pixel sit: no two share a row or a column.
@@ -61,23 +61,23 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
 /// How much of a direction reaches a point: 1 in the open, 0 behind something, with a soft edge.
 @overflow(wrap) priv fn Shade.soft(s: Shade, p: V3, slack: f64) -> f64 {
     let q = s.of(p)
-    let edge = s.size.to_f64() - 3.0
-    if q.x < 3.0 || q.y < 3.0 || q.x > edge || q.y > edge { return 1.0 }
     let x = q.x - 0.5
     let y = q.y - 0.5
-    let fx = x - std.f64.floor(x)
-    let fy = y - std.f64.floor(y)
+    let fx = (x - std.f64.floor(x)).to_f32()
+    let fy = (y - std.f64.floor(y)).to_f32()
     let ix = x.to_u64()
     let iy = y.to_u64()
-    let sum = 0.0f64
+    // Sixteen depths, the outer ones by how much of them the point's square covers.
+    let across = std.simd.f32x4.from_array([1.0f32 - fx, 1.0f32, 1.0f32, fx])
+    let zero = std.simd.f32x4.splat(0.0f32)
+    let at = std.simd.f32x4.splat((q.z + slack).to_f32())
+    let sum = zero
     for j in 0..4u64 {
-        let wy = if j == 0 { 1.0 - fy } else if j == 3 { fy } else { 1.0 }
-        for i in 0..4u64 {
-            let wx = if i == 0 { 1.0 - fx } else if i == 3 { fx } else { 1.0 }
-            if s.depth[(iy + j - 1) * s.size + ix + i - 1].to_f64() <= q.z + slack { sum = sum + wx * wy }
-        }
+        let row = std.simd.f32x4.load_slice(s.depth, (iy + j - 1) * s.size + ix - 1)
+        let down = std.simd.f32x4.splat(if j == 0 { 1.0f32 - fy } else if j == 3 { fy } else { 1.0f32 })
+        sum = sum + std.simd.f32x4.select(row <= at, across * down, zero)
     }
-    sum / 9.0
+    std.simd.f32x4.reduce_add(sum).to_f64() / 9.0
 }
 
 @derive(Copy)
@@ -168,11 +168,9 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     l.sun.soft(p, slack)
 }
 
-/// Light arriving at a point that faces `n`.
-priv fn Light.on(l: Light, p: V3, n: V3) -> f64 {
-    let q = p.add(n.mul(l.reach * 0.012))
-    // The sky, and what the ground sends back up.
-    let light = l.sky.on(q, n, l.reach * 0.012) * SKY_SHARE + (0.5 - 0.5 * n.y) * 0.26
+/// Light arriving at a point that faces `n`: the sky's share, what the ground sends back up, and the sun.
+priv fn Light.on(l: Light, p: V3, n: V3, sky: f64) -> f64 {
+    let light = sky * SKY_SHARE + (0.5 - 0.5 * n.y) * 0.26
     let s = n.dot(l.sun.z)
     if s > 0.0 { light = light + s * SUN_SHARE * l.sunny(p.add(n.mul(l.reach * 0.004)), l.reach * 0.003) }
     light
@@ -184,8 +182,11 @@ priv fn sky_at(d: V3) -> f64 {
     0.18 + 0.95 * up + 1.6 * std.f64.smoothstep(0.86, 0.99, d.dot(v3(-0.42, 0.72, 0.55).unit()))
 }
 
-priv fn shade(t: Tri, look: Look, light: Light, eye: V3, dir: V3) -> V3 {
-    // Where the line of sight meets the triangle, kept inside it for samples at its rim.
+@derive(Copy)
+struct Hit { p: V3, n: V3, base: V3 }
+
+/// Where a line of sight meets a triangle, kept inside it for samples at its rim.
+@overflow(wrap) priv fn meet(t: Tri, eye: V3, dir: V3) -> Hit {
     let h = dir.cross(t.ac)
     let det = t.ab.dot(h)
     let u = 0.333f64
@@ -196,21 +197,49 @@ priv fn shade(t: Tri, look: Look, light: Light, eye: V3, dir: V3) -> V3 {
         v = std.f64.clamp(dir.dot(s.cross(t.ab)) / det, 0.0, 1.0 - u)
     }
     let w = 1.0 - u - v
-    let p = t.a.add(t.ab.mul(u)).add(t.ac.mul(v))
     let n = t.na.mul(w).add(t.nb.mul(u)).add(t.nc.mul(v)).unit()
-    // The back of a face that shows is lit as its own side.
-    if n.dot(dir) > 0.15 { n = n.mul(-1.0) }
-    let base = t.ca.mul(w).add(t.cb.mul(u)).add(t.cc.mul(v))
-    let got = light.on(p, n)
-    let bounce = dir.sub(n.mul(2.0 * n.dot(dir)))
-    let facing = std.f64.clamp(-n.dot(dir), 0.0, 1.0)
-    let rim = std.f64.pow(1.0 - facing, 5.0)
+    // The back of a face that shows is lit as its own side. A smooth normal that leans away at the rim is brought back to it.
+    if t.ab.cross(t.ac).dot(dir) > 0.0 { n = n.mul(-1.0) }
+    let away = n.dot(dir)
+    if away > 0.0 { n = n.sub(dir.mul(away)).unit() }
+    Hit { p: t.a.add(t.ab.mul(u)).add(t.ac.mul(v)), n: n, base: t.ca.mul(w).add(t.cb.mul(u)).add(t.cc.mul(v)) }
+}
+
+const STEP: u64 = 4
+
+/// The sky's light at every fourth pixel. It changes slowly, so the pixels between share it, except where the surface breaks.
+struct Lattice { wide: u64, has: Vec<bool>, at: Vec<Hit>, sky: Vec<f64> }
+
+/// The sky's light at a pixel, from the lattice points around it that lie on the same surface.
+@overflow(wrap) priv fn Lattice.read(l: Lattice, i: u64, j: u64, h: Hit, light: Light) -> f64 {
+    let fx = (i % STEP).to_f64() / STEP.to_f64()
+    let fy = (j % STEP).to_f64() / STEP.to_f64()
+    let near = light.reach * 0.01
+    let sum = 0.0f64
+    let all = 0.0f64
+    for q in 0..4u64 {
+        let k = (j / STEP + q / 2) * l.wide + i / STEP + (q & 1)
+        if !l.has[k] { continue }
+        let o = l.at[k]
+        if o.n.dot(h.n) < 0.97 || o.p.sub(h.p).dot(h.n).abs() > near { continue }
+        let w = (if q & 1 == 0 { 1.0 - fx } else { fx }) * (if q < 2 { 1.0 - fy } else { fy })
+        sum = sum + l.sky[k] * w
+        all = all + w
+    }
+    if all > 0.25 { sum / all } else { light.sky.on(h.p.add(h.n.mul(light.reach * 0.012)), h.n, light.reach * 0.012) }
+}
+
+priv fn shade(h: Hit, look: Look, light: Light, sky: f64, dir: V3) -> V3 {
+    let got = light.on(h.p, h.n, sky)
+    let bounce = dir.sub(h.n.mul(2.0 * h.n.dot(dir)))
+    let away = 1.0 - std.f64.clamp(-h.n.dot(dir), 0.0, 1.0)
+    let rim = away * away * away * away * away
     let gloss = 1.0 - look.rough
     let mirror = sky_at(bounce) * std.f64.min(got * 1.4, 1.0)
     let shine = (0.04 + (0.96 * rim) * gloss * gloss) * mirror * gloss
     let soft = got * (1.0 - look.metal)
     let hard = (mirror * (0.35 + 0.65 * gloss) + got * 0.35 * look.rough) * look.metal
-    base.mul(soft + hard).add(v3(shine, shine, shine)).add(look.glow)
+    h.base.mul(soft + hard).add(v3(shine, shine, shine)).add(look.glow)
 }
 
 /// Screen brightness for light from 0 to 4, by its square root, where the eye and the steps agree.
@@ -296,11 +325,19 @@ priv fn tones() -> Vec<f64> {
     let sky = Sky.new()
     for d in dirs { sky.push(d, (0.55 + 0.45 * d.z.y) / all) }
     let sun = Shade.new(v3(-0.42, 0.72, 0.55).unit(), mid, reach * 1.03, SUN, SUN * SUN)
+    // The far side of something closed can't shade what its near side doesn't.
+    let solid = true
+    for t in m.twins() { if t == NONE { solid = false } }
     let busy = Vec.filled<bool>((SUN / CELL) * (SUN / CELL), false)
     for t in tris {
         let b = t.a.add(t.ab)
         let c = t.a.add(t.ac)
-        for k in 0..SKY { cover(mut sky.depth, k * MAP * MAP, MAP, dirs[k].of(t.a), dirs[k].of(b), dirs[k].of(c)) }
+        let up = t.ab.cross(t.ac)
+        for k in 0..SKY {
+            if solid && up.dot(dirs[k].z) <= 0.0 { continue }
+            cover(mut sky.depth, k * MAP * MAP, MAP, dirs[k].of(t.a), dirs[k].of(b), dirs[k].of(c))
+        }
+        if solid && up.dot(sun.z) <= 0.0 { continue }
         let pa = sun.of(t.a)
         let pb = sun.of(b)
         let pc = sun.of(c)
@@ -340,8 +377,24 @@ priv fn tones() -> Vec<f64> {
         let x = z.cross(v3(0.0, 1.0, 0.0)).unit()
         if x.length() == 0.0 { x = v3(1.0, 0.0, 0.0) }
         let y = x.cross(z)
-        // The model's sphere fills 94% of the picture.
-        let zoom = size.to_f64() * half / 0.2588 * std.f64.sqrt(1.0 - 0.2437 * 0.2437) * 0.94
+        // The model fills 80% of the picture, whatever its shape.
+        let x0 = 1.0e30
+        let x1 = -1.0e30
+        let y0 = 1.0e30
+        let y1 = -1.0e30
+        for v in 0..m.verts() {
+            let p = m.at(v).sub(eye)
+            let w = 1.0 / p.dot(z)
+            let sx = p.dot(x) * w
+            let sy = p.dot(y) * w
+            x0 = std.f64.min(x0, sx)
+            x1 = std.f64.max(x1, sx)
+            y0 = std.f64.min(y0, sy)
+            y1 = std.f64.max(y1, sy)
+        }
+        let zoom = size.to_f64() * 0.8 / std.f64.max(std.f64.max(x1 - x0, y1 - y0), 1.0e-9)
+        let mx = (x0 + x1) / 2.0
+        let my = (y0 + y1) / 2.0
         let c0 = half * size.to_f64()
         let depth = Vec.filled<f32>(size * size * 4, 0.0f32)
         let seen = Vec.filled<u32>(size * size * 4, 0u32)
@@ -353,10 +406,26 @@ priv fn tones() -> Vec<f64> {
             let wa = 1.0 / pa.dot(z)
             let wb = 1.0 / pb.dot(z)
             let wc = 1.0 / pc.dot(z)
-            let a = v3(c0 + pa.dot(x) * wa * zoom, c0 - pa.dot(y) * wa * zoom, wa)
-            let b = v3(c0 + pb.dot(x) * wb * zoom, c0 - pb.dot(y) * wb * zoom, wb)
-            let c = v3(c0 + pc.dot(x) * wc * zoom, c0 - pc.dot(y) * wc * zoom, wc)
+            let a = v3(c0 + (pa.dot(x) * wa - mx) * zoom, c0 - (pa.dot(y) * wa - my) * zoom, wa)
+            let b = v3(c0 + (pb.dot(x) * wb - mx) * zoom, c0 - (pb.dot(y) * wb - my) * zoom, wb)
+            let c = v3(c0 + (pc.dot(x) * wc - mx) * zoom, c0 - (pc.dot(y) * wc - my) * zoom, wc)
             mark(mut depth, mut seen, size, a, b, c, (k + 1).to_u32())
+        }
+        let wide_ = size / STEP + 2
+        let lattice = Lattice { wide: wide_, has: Vec.filled<bool>(wide_ * wide_, false), at: Vec.filled<Hit>(wide_ * wide_, Hit { p: eye, n: eye, base: eye }), sky: Vec.filled<f64>(wide_ * wide_, 0.0) }
+        for j in 0..wide_ {
+            for i in 0..wide_ {
+                let px = std.num.min(i * STEP, size - 1)
+                let py = std.num.min(j * STEP, size - 1)
+                let id = seen[(py * size + px) * 4]
+                if id == 0 { continue }
+                let dir = x.mul((px.to_f64() + DX[0] - c0) / zoom + mx).add(y.mul((c0 - py.to_f64() - DY[0]) / zoom + my)).add(z).unit()
+                let h = meet(tris[(id - 1).to_u64()], eye, dir)
+                let k = j * wide_ + i
+                lattice.has[k] = true
+                lattice.at[k] = h
+                lattice.sky[k] = light.sky.on(h.p.add(h.n.mul(reach * 0.012)), h.n, reach * 0.012)
+            }
         }
         for j in 0..size {
             for i in 0..size {
@@ -387,7 +456,7 @@ priv fn tones() -> Vec<f64> {
                     }
                     let px = i.to_f64() + sx / n - c0
                     let py = c0 - j.to_f64() - sy / n
-                    let dir = x.mul(px / zoom).add(y.mul(py / zoom)).add(z).unit()
+                    let dir = x.mul(px / zoom + mx).add(y.mul(py / zoom + my)).add(z).unit()
                     let got = if id == 0 {
                         // The floor fades out before the edge of the picture, so no shadow is cut off.
                         let off = std.f64.sqrt(px * px + py * py) / c0
@@ -397,7 +466,8 @@ priv fn tones() -> Vec<f64> {
                         }
                     } else {
                         let t = tris[(id - 1).to_u64()]
-                        toned(table, shade(t, looks[t.look], light, eye, dir))
+                        let h = meet(t, eye, dir)
+                        toned(table, shade(h, looks[t.look], light, lattice.read(i, j, h, light), dir))
                     }
                     sum = sum.add(got.mul(n))
                 }

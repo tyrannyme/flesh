@@ -95,6 +95,8 @@ pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
         for f in 0..m.faces() { bend[f] = std.f64.cos(std.f64.min(m.layers[l].data[f], 180.0) * TURN / 360.0) - 1.0e-9 }
     }
     let hard = m.find(SHARP)
+    let soft = Vec.filled<bool>(m.faces(), false)
+    if m.find(SOFT) is .Some(l) { for f in 0..m.faces() { soft[f] = m.layers[l].data[f] != 0.0 } }
     let n = m.corners.len()
     // Whether the surface runs on over the edge that starts at a corner.
     let runs = Vec.with_capacity<bool>(n)
@@ -103,7 +105,7 @@ pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
         if t == NONE { runs.push(false) } else {
             let f = owner[c]
             let g = owner[t]
-            let ok = flat[f].dot(flat[g]) >= std.f64.max(bend[f], bend[g])
+            let ok = soft[f] || soft[g] || flat[f].dot(flat[g]) >= std.f64.max(bend[f], bend[g])
             if hard is .Some(l) { if m.layers[l].data[c] != 0.0 || m.layers[l].data[t] != 0.0 { ok = false } }
             runs.push(ok)
         }
@@ -134,17 +136,19 @@ pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
             begin = next
         }
         fan.clear()
+        // A bevel leans on the faces beside it: they alone set the normal where they touch it.
         let sum = v3(0.0, 0.0, 0.0)
+        let lean = v3(0.0, 0.0, 0.0)
         let k = begin
         while true {
             fan.push(k)
-            sum = sum.add(share[k])
+            if soft[owner[k]] { lean = lean.add(share[k]) } else { sum = sum.add(share[k]) }
             let edge = before(m, owner, k)
             if !runs[edge] { break }
             k = twin[edge]
             if k == begin { break }
         }
-        let normal = sum.unit()
+        let normal = if sum.dot(sum) > 0.0 { sum.unit() } else { lean.unit() }
         for i in 0..fan.len() {
             let j = fan[i]
             done[j] = true

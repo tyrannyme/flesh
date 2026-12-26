@@ -1,0 +1,437 @@
+namespace modeler
+
+// Rounds or cuts the sharp edges of a mesh.
+//
+// Around a vertex, the edges to cut divide its faces into fans. Each fan gets one point, where the lines at the asked distance
+// from its two cut edges meet. A face keeps its sides, moved in to those points. Each cut edge becomes a strip between
+// two faces, bent along a circle that touches both. Each vertex where three or more meet becomes a patch between the ends of
+// its strips. Every piece takes its border from its neighbours, so a closed mesh stays closed whatever the shape.
+//
+// Where there is no room for the full distance, only the vertices that lack it get less.
+
+/// On faces: made by a bevel. Its normals lean on the faces beside it, so those stay flat to the eye.
+pub const SOFT: i32 = 7
+
+/// One end of a cut edge: the points across it, from the face the corner is in to the face beyond.
+struct End { row: Vec<u64> }
+
+pub fn bevel(m: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mesh {
+    let twin = m.twins()
+    let owner = m.owners()
+    let flat = m.normals()
+    let n = m.corners.len()
+    let bend = std.f64.cos(over * TURN / 360.0)
+    let hard = m.find(SHARP)
+    let cut = Vec.filled<bool>(n, false)
+    let any = false
+    for c in 0..n {
+        let t = twin[c]
+        if t == NONE { continue }
+        let sharp = flat[owner[c]].dot(flat[owner[t]]) < bend
+        if hard is .Some(l) { if m.layers[l].data[c] != 0.0 { sharp = true } }
+        if sharp && m.corner(c).sub(m.corner(t)).length() > 0.0 {
+            cut[c] = true
+            any = true
+        }
+    }
+    if !any || width <= 0.0 { return m.clone() }
+
+    // The corners around every vertex, counter-clockwise from outside. A vertex where two surfaces touch has a ring for each.
+    let ring_of = Vec.filled<u64>(n, NONE)
+    let ring_start: Vec<u64> = [0]
+    let ring = Vec.with_capacity<u64>(n)
+    let open = Vec.new<bool>()
+    for c in 0..n {
+        if ring_of[c] != NONE { continue }
+        let begin = c
+        let whole = false
+        while true {
+            let t = twin[begin]
+            if t == NONE { break }
+            let back = after(m, owner, t)
+            if back == c {
+                whole = true
+                break
+            }
+            begin = back
+        }
+        if whole { begin = c }
+        let id = open.len()
+        let k = begin
+        while true {
+            ring.push(k)
+            ring_of[k] = id
+            let t = twin[before(m, owner, k)]
+            if t == NONE || t == begin { break }
+            k = t
+        }
+        ring_start.push(ring.len())
+        open.push(!whole)
+    }
+
+    // How far a corner's point moves for a distance of 1.
+    let shift = Vec.filled<V3>(n, v3(0.0, 0.0, 0.0))
+    for r in 0..open.len() { aim(m, owner, cut, ring[ring_start[r]..ring_start[r + 1]], open[r], mut shift) }
+
+    // Distances, less where a side would turn inside out.
+    let room = Vec.filled<f64>(open.len(), width)
+    for _pass in 0..24 {
+        let fits = true
+        for c in 0..n {
+            let d = after(m, owner, c)
+            let along = m.corner(d).sub(m.corner(c))
+            let long = along.length()
+            if long <= 0.0 { continue }
+            let dir = along.mul(1.0 / long)
+            let a = std.f64.max(shift[c].dot(dir), 0.0) * room[ring_of[c]]
+            let b = std.f64.max(-shift[d].dot(dir), 0.0) * room[ring_of[d]]
+            if a + b > long * 0.96 {
+                let less = long * 0.95 / (a + b)
+                room[ring_of[c]] = room[ring_of[c]] * less
+                room[ring_of[d]] = room[ring_of[d]] * less
+                fits = false
+            }
+        }
+        if fits { break }
+    }
+
+    let out = Builder.new(m)
+    // What each old corner becomes, as runs in one list.
+    let becomes_start = Vec.filled<u64>(n, 0u64)
+    let becomes_count = Vec.filled<u64>(n, 0u64)
+    let becomes = Vec.new<u64>()
+    let ends = Vec.new<End>()
+    let end_of = Vec.filled<u64>(n, NONE)
+    let patches = Vec.new<Vec<u64>>()
+    let patch_side = Vec.new<u64>()
+    let patch_from = Vec.new<u64>()
+
+    for r in 0..open.len() {
+        let list = ring[ring_start[r]..ring_start[r + 1]]
+        let v = m.corners[list[0]]
+        let here = m.at(v)
+        let count = list.len()
+        // `cuts[i]`: the edge between the corners i and i + 1 is cut.
+        let cuts = Vec.new<u64>()
+        for i in 0..count { if cut[before(m, owner, list[i])] { cuts.push(i) } }
+        if cuts.len() == 0 {
+            let same = out.vert(here, v)
+            for c in list {
+                becomes_start[c] = becomes.len()
+                becomes_count[c] = 1
+                becomes.push(same)
+            }
+            continue
+        }
+        let w = room[r]
+        if cuts.len() == 1 && !open[r] {
+            let i = cuts[0]
+            let last = list[i]
+            let first = list[(i + 1) % count]
+            if count == 2 {
+                // Nothing to end against: the strip closes to a point.
+                let same = out.vert(here, v)
+                for c in list {
+                    becomes_start[c] = becomes.len()
+                    becomes_count[c] = 1
+                    becomes.push(same)
+                }
+                end_of[first] = ends.len()
+                ends.push(End { row: Vec.filled<u64>(steps + 1, same) })
+                continue
+            }
+            let qa = out.vert(here.add(shift[last].mul(w)), v)
+            let qb = out.vert(here.add(shift[first].mul(w)), v)
+            let dir = m.corner(after(m, owner, first)).sub(here).unit()
+            let row = arc(mut out, qa, qb, here, dir, steps, v)
+            becomes_start[last] = becomes.len()
+            becomes_count[last] = 1
+            becomes.push(qa)
+            becomes_start[first] = becomes.len()
+            becomes_count[first] = 1
+            becomes.push(qb)
+            if count == 3 {
+                let mid = list[(i + 2) % count]
+                becomes_start[mid] = becomes.len()
+                becomes_count[mid] = row.len()
+                becomes.append_copy(row)
+            } else {
+                let same = out.vert(here, v)
+                for k in 2..count {
+                    let c = list[(i + k) % count]
+                    becomes_start[c] = becomes.len()
+                    if k == count - 1 { becomes.push(qa) }
+                    becomes.push(same)
+                    if k == 2 { becomes.push(qb) }
+                    becomes_count[c] = becomes.len() - becomes_start[c]
+                }
+                let patch: Vec<u64> = [qb, same]
+                for k in 0..(row.len() - 1) { patch.push(row[k]) }
+                patches.push(move patch)
+                patch_side.push(0)
+                patch_from.push(owner[first])
+            }
+            row.reverse()
+            end_of[first] = ends.len()
+            ends.push(End { row: move row })
+            continue
+        }
+
+        // One point for each fan. An open ring has a fan before its first cut and one after its last.
+        let fans = Vec.new<u64>()
+        let fan_of = Vec.filled<u64>(count, 0u64)
+        let total = if open[r] { cuts.len() + 1 } else { cuts.len() }
+        for f in 0..total {
+            let from = if open[r] { if f == 0 { 0u64 } else { cuts[f - 1] + 1 } } else { cuts[f] + 1 }
+            let q = out.vert(here.add(shift[list[from % count]].mul(w)), v)
+            fans.push(q)
+            let to = if open[r] { if f < cuts.len() { cuts[f] } else { count - 1 } } else { cuts[(f + 1) % cuts.len()] + (if f + 1 == cuts.len() { count } else { 0 }) }
+            for k in from..(to + 1) {
+                let c = list[k % count]
+                fan_of[k % count] = q
+                becomes_start[c] = becomes.len()
+                becomes_count[c] = 1
+                becomes.push(q)
+            }
+        }
+        let rows = Vec.new<Vec<u64>>()
+        for k in 0..cuts.len() {
+            let i = cuts[k]
+            let first = list[(i + 1) % count]
+            let qa = fan_of[i]
+            let qb = fan_of[(i + 1) % count]
+            let row = if k == 1 && cuts.len() == 2 && !open[r] {
+                // Two strips that meet share one row.
+                let same = rows[0].clone()
+                same.reverse()
+                same
+            } else {
+                let dir = m.corner(after(m, owner, first)).sub(here).unit()
+                if cuts.len() == 2 && !open[r] {
+                    let other = m.corner(after(m, owner, list[(cuts[1] + 1) % count])).sub(here).unit()
+                    dir = dir.sub(other).unit()
+                }
+                arc(mut out, qa, qb, here, dir, steps, v)
+            }
+            let turned = row.clone()
+            turned.reverse()
+            end_of[first] = ends.len()
+            ends.push(End { row: move turned })
+            rows.push(move row)
+        }
+        if cuts.len() > 2 || open[r] && cuts.len() == 2 {
+            let patch = Vec.new<u64>()
+            for row in rows { for k in 0..(row.len() - 1) { patch.push(row[k]) } }
+            if open[r] { patch.push(rows[rows.len() - 1][steps]) }
+            patches.push(move patch)
+            patch_side.push(if open[r] { 0 } else { cuts.len() })
+            patch_from.push(owner[list[0]])
+        }
+    }
+
+    // The old faces, drawn in.
+    let loop_ = Vec.new<u64>()
+    let from = Vec.new<u64>()
+    for f in 0..m.faces() {
+        loop_.clear()
+        from.clear()
+        for c in m.starts[f]..m.starts[f + 1] {
+            for k in 0..becomes_count[c] {
+                loop_.push(becomes[becomes_start[c] + k])
+                from.push(c)
+            }
+        }
+        out.face(loop_, from, f, false)
+    }
+    // A strip for each cut edge, half of it from either side.
+    for c in 0..n {
+        let t = twin[c]
+        if !cut[c] || c > t { continue }
+        let u = ends[end_of[t]].row
+        let v = ends[end_of[c]].row
+        for k in 0..steps {
+            let near = k * 2 < steps
+            let f = if near { owner[c] } else { owner[t] }
+            let at_v = if near { c } else { after(m, owner, t) }
+            let at_u = if near { after(m, owner, c) } else { t }
+            out.face([u[steps - k], v[k], v[k + 1], u[steps - k - 1]], [at_u, at_v, at_v, at_u], f, soft)
+        }
+    }
+    for k in 0..patches.len() { fill(mut out, patches[k], patch_side[k], steps, patch_from[k], soft) }
+    out.done()
+}
+
+/// Sets how far each corner of a ring moves for a distance of 1.
+priv fn aim(m: Mesh, owner: [u64], cut: [bool], list: [u64], open: bool, mut shift: Vec<V3>) {
+    let count = list.len()
+    let here = m.corner(list[0])
+    let cuts = Vec.new<u64>()
+    for i in 0..count { if cut[before(m, owner, list[i])] { cuts.push(i) } }
+    if cuts.len() == 0 { return }
+    // The direction of edge i (between corners i and i + 1), and the way into a face from a cut edge.
+    if cuts.len() == 1 && !open {
+        if count == 2 { return }
+        let i = cuts[0]
+        let first = list[(i + 1) % count]
+        let last = list[i]
+        shift[first] = slide(m, owner, first, true)
+        shift[last] = slide(m, owner, last, false)
+        return
+    }
+    let total = if open { cuts.len() + 1 } else { cuts.len() }
+    for f in 0..total {
+        let head = !open || f > 0
+        let tail = !open || f < cuts.len()
+        let from = if open { if f == 0 { 0u64 } else { cuts[f - 1] + 1 } } else { cuts[f] + 1 }
+        let to = if open { if f < cuts.len() { cuts[f] } else { count - 1 } } else { cuts[(f + 1) % cuts.len()] + (if f + 1 == cuts.len() { count } else { 0 }) }
+        let a = list[from % count]
+        let b = list[to % count]
+        let move_ = v3(0.0, 0.0, 0.0)
+        if head && tail {
+            let na = inward(m, owner, a, true)
+            let nb = inward(m, owner, b, false)
+            if to == from + 1 {
+                // One plain edge between: stay on it.
+                let along = m.corner(before(m, owner, a)).sub(here).unit()
+                let sa = along.dot(na)
+                let sb = along.dot(nb)
+                let reach = if sa > 0.05 && sb > 0.05 { (1.0 / sa + 1.0 / sb) / 2.0 } else if sa > 0.05 { 1.0 / sa } else if sb > 0.05 { 1.0 / sb } else { 1.0 }
+                move_ = along.mul(std.f64.min(reach, 4.0))
+            } else {
+                // Where the two lines meet: along both ways in, equally.
+                let both = na.add(nb)
+                let k = both.dot(na)
+                move_ = if k > 0.1 { both.mul(1.0 / k) } else { m.area2(owner[a]).unit().cross(na).mul(-1.0).add(na).mul(0.5) }
+            }
+        } else if head { move_ = slide_to(m, owner, a, b, false) } else { move_ = slide_to(m, owner, b, a, true) }
+        for k in from..(to + 1) { shift[list[k % count]] = move_ }
+    }
+}
+
+/// The way into a corner's face from its outgoing edge, or from its incoming one.
+priv fn inward(m: Mesh, owner: [u64], c: u64, out: bool) -> V3 {
+    let up = m.area2(owner[c]).unit()
+    let here = m.corner(c)
+    let along = if out { m.corner(after(m, owner, c)).sub(here) } else { here.sub(m.corner(before(m, owner, c))) }
+    up.cross(along.unit())
+}
+
+/// From a cut edge to a distance of 1, along the corner's other edge.
+priv fn slide(m: Mesh, owner: [u64], c: u64, cut_out: bool) -> V3 {
+    let here = m.corner(c)
+    let other = m.corner(if cut_out { before(m, owner, c) } else { after(m, owner, c) }).sub(here).unit()
+    let s = other.dot(inward(m, owner, c, cut_out))
+    other.mul(if s > 0.25 { 1.0 / s } else { 1.0 })
+}
+
+/// From the cut edge of corner `c` to the free edge of corner `b`, at the end of an open fan.
+priv fn slide_to(m: Mesh, owner: [u64], c: u64, b: u64, free_out: bool) -> V3 {
+    let here = m.corner(c)
+    let other = m.corner(if free_out { after(m, owner, b) } else { before(m, owner, b) }).sub(here).unit()
+    let s = other.dot(inward(m, owner, c, !free_out))
+    other.mul(if s > 0.25 { 1.0 / s } else { 1.0 })
+}
+
+/// Points from `qa` to `qb` on the circle that leaves both faces without a kink, both ends included. `here` and `dir` give the
+/// edge that was there.
+priv fn arc(mut out: Builder, qa: u64, qb: u64, here: V3, dir: V3, steps: u64, v: u64) -> Vec<u64> {
+    let row = Vec.with_capacity<u64>(steps + 1)
+    row.push(qa)
+    if steps > 1 {
+        let a = out.mesh.at(qa)
+        let b = out.mesh.at(qb)
+        let mid = a.add(b).mul(0.5)
+        let top = here.add(dir.mul(mid.sub(here).dot(dir)))
+        let x = a.sub(top)
+        let y = b.sub(top)
+        // Half the angle the strip turns through, from the angle between the two faces.
+        let open = std.f64.clamp(x.unit().dot(y.unit()), -1.0, 1.0)
+        let half = (TURN / 2.0 - std.f64.acos(open)) / 2.0
+        let weight = std.f64.cos(half)
+        for k in 1..steps {
+            let s = k.to_f64() / steps.to_f64()
+            let p = std.f64.sin((1.0 - s) * half)
+            let q = std.f64.sin(s * half)
+            let t = if p + q > 1.0e-12 { q / (p + q) } else { s }
+            let wa = (1.0 - t) * (1.0 - t)
+            let wc = 2.0 * t * (1.0 - t) * weight
+            let wb = t * t
+            row.push(out.vert(a.mul(wa).add(top.mul(wc)).add(b.mul(wb)).mul(1.0 / (wa + wb + wc)), v))
+        }
+    }
+    row.push(qb)
+    row
+}
+
+/// Covers a patch with `sides` strips around it. One step needs one face; more bulge like the strips do.
+priv fn fill(mut out: Builder, border: [u64], sides: u64, steps: u64, f: u64, soft: bool) {
+    let n = border.len()
+    let v = out.from_vert[border[0]]
+    if sides < 3 || steps == 1 {
+        out.face(border, [], f, soft)
+        return
+    }
+    // The middle, as far out as a ball that touches every side would be.
+    let sum = v3(0.0, 0.0, 0.0)
+    for k in 0..sides { sum = sum.add(out.mesh.at(border[k * steps])) }
+    let mean = sum.mul(1.0 / sides.to_f64())
+    let tip = out.source_at(v)
+    let far = v3(0.0, 0.0, 0.0)
+    for k in 0..n { far = far.add(out.mesh.at(border[k])) }
+    far = far.mul(1.0 / n.to_f64())
+    let top = mean.add(tip.sub(mean).mul(0.366))
+    if steps == 2 {
+        let c = out.vert(top, v)
+        for k in 0..sides {
+            let at = k * 2
+            out.face([c, border[(at + n - 1) % n], border[at], border[at + 1]], [], f, soft)
+        }
+        return
+    }
+    // Rings that shrink toward the middle, each `sides` shorter by two than the last.
+    let ring: Vec<u64> = border.to_vec()
+    let len = steps
+    let total = steps.to_f64() / 2.0
+    let level = 0.0f64
+    while len > 2 {
+        level = level + 1.0
+        let t = level / total
+        let inner = Vec.new<u64>()
+        let small = len - 2
+        for k in 0..sides {
+            for j in 0..small {
+                // Each new point lies between its place on the border and the middle, lifted onto the bulge.
+                let side = k * steps
+                let s = (j.to_f64() + (if small == 0 { 0.0 } else { 0.0 })) / small.to_f64()
+                let a = out.mesh.at(border[side])
+                let b = out.mesh.at(border[(side + steps) % n])
+                let place = s * steps.to_f64()
+                let lo = place.to_u64()
+                let hi = std.num.min(lo + 1, steps)
+                let edge = out.mesh.at(border[(side + lo) % n]).add(out.mesh.at(border[(side + hi) % n]).sub(out.mesh.at(border[(side + lo) % n])).mul(place - lo.to_f64()))
+                let chord = a.add(b.sub(a).mul(s))
+                let flat = chord.add(mean.sub(chord).mul(t))
+                let bulge = edge.sub(chord).mul(1.0 - t).add(top.sub(mean).mul(1.0 - (1.0 - t) * (1.0 - t)))
+                inner.push(out.vert(flat.add(bulge), v))
+            }
+        }
+        let m_ = inner.len()
+        let r = ring.len()
+        for k in 0..sides {
+            let o = k * len
+            let i = k * small
+            out.face([inner[i], ring[(o + r - 1) % r], ring[o], ring[o + 1]], [], f, soft)
+            for j in 0..small { out.face([inner[(i + j) % m_], ring[o + j + 1], ring[(o + j + 2) % r], inner[(i + j + 1) % m_]], [], f, soft) }
+        }
+        ring = move inner
+        len = small
+    }
+    if len == 1 { out.face(ring, [], f, soft) } else {
+        let c = out.vert(top, v)
+        let r = ring.len()
+        for k in 0..sides {
+            let at = k * 2
+            out.face([c, ring[(at + r - 1) % r], ring[at], ring[at + 1]], [], f, soft)
+        }
+    }
+}
