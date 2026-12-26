@@ -224,24 +224,20 @@ fn flaw(m: modeler.Mesh, size: f64) -> str {
             long = std.f64.max(long, m.corner(c).sub(m.corner(if c + 1 == to { from } else { c + 1 })).length())
         }
         let a = m.area2(f).length()
-        if a <= long * here * 1.0e-9 {
-            let at = ""
-            for c in from..to {
-                let p = m.corner(c)
-                at.push(" (${p.x} ${p.y} ${p.z})")
-            }
-            return "face $f has no area:$at"
-        }
-        if area[f] > a * 1.0001 + long * here * 4.0e-7 {
-            let at = ""
-            for c in from..to {
-                let p = m.corner(c)
-                at.push(" (${p.x} ${p.y} ${p.z})")
-            }
-            return "face $f crosses itself:$at"
-        }
+        if a <= long * here * 1.0e-9 { return "face $f has no area:${corners_of(m, f)}" }
+        if area[f] > a * 1.0001 + long * here * 4.0e-7 { return "face $f crosses itself:${corners_of(m, f)}" }
     }
     ""
+}
+
+/// The corners of a face, to read.
+fn corners_of(m: modeler.Mesh, f: u64) -> str {
+    let at = ""
+    for c in m.starts[f]..m.starts[f + 1] {
+        let p = m.corner(c)
+        at.push(" (${p.x} ${p.y} ${p.z})")
+    }
+    at
 }
 
 fn same(a: modeler.Mesh, b: modeler.Mesh) -> bool {
@@ -279,10 +275,10 @@ fn strayed(c: modeler.Carved, shapes: [modeler.Mesh], how: i32, size: f64) -> st
         for k in m.starts[f]..m.starts[f + 1] {
             let p = m.corner(k)
             let d = modeler.v3(m.layers[0].data[k * 3], m.layers[0].data[k * 3 + 1], m.layers[0].data[k * 3 + 2]).sub(p)
-            if d.length() > slack { return "face $f has data ${d.length()} from its corner" }
+            if d.length() > slack { return "face $f has data ${d.length()} from its corner:${corners_of(m, f)}, was${corners_of(shapes[s], c.face[f])}" }
         }
         // A face that was itself bent or tiny has no clear way.
-        if m.area2(f).length() > 1.0e-4 * size * size && old.dot(n[f]) * way < 0.9 { return "face $f turned by ${old.dot(n[f])}" }
+        if m.area2(f).length() > 1.0e-4 * size * size && old.dot(n[f]) * way < 0.9 { return "face $f turned by ${old.dot(n[f])}:${corners_of(m, f)}, was${corners_of(shapes[s], c.face[f])}" }
     }
     ""
 }
@@ -387,6 +383,46 @@ pub fn judge(seed: u64) -> Verdict {
             for i in 0..n { near = std.f64.min(near, nearest(shapes[i], flat[i], p)) }
             if near < 1.0e-6 * size { continue }
             return Verdict { why: "point ${p.x} ${p.y} ${p.z} should be $want but goes around $w", how: how.to_i32() }
+        }
+    }
+    Verdict { why: "", how: 0 }
+}
+
+/// The same shapes with something wrong: faces missing or turned over, sheets, points that are not numbers.
+pub fn broken_of(seed: u64) -> Vec<modeler.Mesh> {
+    let shapes = shapes_of(seed)
+    let d = Dice { state: seed ^ 0xABCDEF }
+    for i in 0..shapes.len() {
+        let what = d.pick(6)
+        if what == 0 || shapes[i].verts() == 0 { continue }
+        let m = modeler.Mesh { co: shapes[i].co.clone(), starts: [0], corners: [], layers: [] }
+        let odds = 1 + d.pick(8)
+        for f in 0..shapes[i].faces() {
+            let l = shapes[i].corners.slice(shapes[i].starts[f], shapes[i].starts[f + 1])
+            let hit = d.pick(odds) == 0
+            if hit && (what == 1 || what == 4) { continue }
+            if hit && (what == 2 || what == 4) { l.reverse() }
+            if hit && what == 3 { l[0] = d.pick(m.verts()) }
+            m.face(l)
+        }
+        if what == 5 && d.pick(4) == 0 { m.co[d.pick(m.co.len())] = if d.pick(2) == 0 { std.f64.NAN } else { 1.0e300 * 1.0e300 } }
+        shapes[i] = move m
+    }
+    shapes
+}
+
+/// Whatever goes in, something closed comes out.
+pub fn judge_broken(seed: u64) -> Verdict {
+    let shapes = broken_of(seed)
+    for how in 0..3i32 {
+        let c = modeler.boolean(shapes, how)
+        if c.trouble > 0 || c.again > 0 { return Verdict { why: "trouble ${c.trouble}, again ${c.again}", how: how } }
+        for t in c.mesh.twins() { if t == modeler.NONE { return Verdict { why: "open edge", how: how } } }
+        for x in c.mesh.co { if !std.f64.is_finite(x) { return Verdict { why: "not a place", how: how } } }
+        for i in 0..shapes.len() {
+            let open = false
+            for t in shapes[i].twins() { if t == modeler.NONE { open = true } }
+            if c.wrong[i] == modeler.OPEN && !open { return Verdict { why: "a closed shape was called open", how: how } }
         }
     }
     Verdict { why: "", how: 0 }

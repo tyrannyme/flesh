@@ -71,7 +71,8 @@ pub fn attempt(shapes: [Mesh], how: i32, care: u64) -> Carved {
     let s = j.wind(how, shapes.len())
     let k = Skin.new(mut j, s, how)
     k.tidy()
-    k.straighten(j)
+    // A part can be thin once its straight edges are.
+    if k.straighten(j) { k.tidy() }
     k.faces(j)
     k.sew()
     k.unpin()
@@ -284,23 +285,10 @@ struct Knot { lo: u64, hi: u64, p: u64, far: f64 }
     k.settle()
     let up = Vec.with_capacity<u64>(k.at.len())
     for i in 0..k.at.len() { up.push(i) }
-    for _round in 0..6u64 {
+    for _round in 0..8u64 {
         let changed = false
-        for r in k.ropes {
-            let a = root(mut up, r.a)
-            let b = root(mut up, r.b)
-            if a == b || (k.old[a] && k.old[b]) { continue }
-            if k.at[a].sub(k.at[b]).length() > 2.0 * k.hair[a] { continue }
-            if k.old[a] || (!k.old[b] && a < b) { up[b] = a } else { up[a] = b }
-            changed = true
-        }
-        if changed {
-            for i in 0..k.ropes.len() {
-                let r = k.ropes[i]
-                k.ropes[i] = Rope { a: root(mut up, r.a), b: root(mut up, r.b), part: r.part }
-            }
-            k.settle()
-        }
+        for r in k.ropes { if k.fuse(mut up, r.a, r.b, false) { changed = true } }
+        if changed { k.rename(mut up) }
         let knots = Vec.new<Knot>()
         let i = 0u64
         while i < k.ropes.len() {
@@ -309,6 +297,14 @@ struct Knot { lo: u64, hi: u64, p: u64, far: f64 }
             k.knots_of(i, e, mut knots)
             i = e
         }
+        if knots.len() == 0 { break }
+        changed = false
+        for x in knots { if x.far < 0.0 && k.fuse(mut up, x.lo, x.hi, true) { changed = true } }
+        if changed {
+            k.rename(mut up)
+            continue
+        }
+        knots.retain { x => x.far >= 0.0 }
         if knots.len() == 0 { break }
         knots.sort_by { (x: Knot, y: Knot) -> std.Ordering =>
             if x.lo != y.lo { x.lo.cmp(y.lo) } else if x.hi != y.hi { x.hi.cmp(y.hi) } else { first_by(x.far, y.far, x.p, y.p) }
@@ -333,6 +329,26 @@ struct Knot { lo: u64, hi: u64, p: u64, far: f64 }
         }
         k.settle()
     }
+}
+
+/// Makes two points one if they are a hair apart. Two that came with the shapes stay two, unless one is in the way
+/// of an edge of the other: left alone, each would split the edges of the other again and again.
+/// `sure` says that they were found so.
+priv fn Skin.fuse(mut k: Skin, mut up: Vec<u64>, x: u64, y: u64, sure: bool) -> bool {
+    let a = root(mut up, x)
+    let b = root(mut up, y)
+    if a == b { return false }
+    if !sure && ((k.old[a] && k.old[b]) || k.at[a].sub(k.at[b]).length() > 2.0 * std.f64.max(k.hair[a], k.hair[b])) { return false }
+    if (k.old[a] && !k.old[b]) || (k.old[a] == k.old[b] && a < b) { up[b] = a } else { up[a] = b }
+    true
+}
+
+priv fn Skin.rename(mut k: Skin, mut up: Vec<u64>) {
+    for i in 0..k.ropes.len() {
+        let r = k.ropes[i]
+        k.ropes[i] = Rope { a: root(mut up, r.a), b: root(mut up, r.b), part: r.part }
+    }
+    k.settle()
 }
 
 /// Points of a part within a hair of its own edges, but not at their ends.
@@ -377,6 +393,15 @@ struct Knot { lo: u64, hi: u64, p: u64, far: f64 }
             if p == lo || p == hi { continue }
             let w = k.at[p].sub(a)
             let t = w.dot(line)
+            // Beside an end: `far` below zero says that these two are one point.
+            if w.length() <= e {
+                knots.push(Knot { lo: std.num.min(p, lo), hi: std.num.max(p, lo), p: p, far: -1.0 })
+                continue
+            }
+            if k.at[p].sub(b).length() <= e {
+                knots.push(Knot { lo: std.num.min(p, hi), hi: std.num.max(p, hi), p: p, far: -1.0 })
+                continue
+            }
             if t <= 0.0 || t >= ll { continue }
             if w.sub(line.mul(t / ll)).length() > e { continue }
             knots.push(Knot { lo: lo, hi: hi, p: p, far: t / ll })
@@ -385,7 +410,7 @@ struct Knot { lo: u64, hi: u64, p: u64, far: f64 }
 }
 
 /// Drops points on straight edges that no other face needs. The corners a face came with stay.
-@overflow(wrap) priv fn Skin.straighten(mut k: Skin, j: Job) {
+@overflow(wrap) priv fn Skin.straighten(mut k: Skin, j: Job) -> bool {
     let n = k.at.len()
     let one = Vec.filled<u64>(n, NONE)
     let two = Vec.filled<u64>(n, NONE)
@@ -444,7 +469,7 @@ struct Knot { lo: u64, hi: u64, p: u64, far: f64 }
             }
         }
     }
-    if !any { return }
+    if !any { return false }
     let out = Vec.with_capacity<Rope>(k.ropes.len())
     for r in k.ropes {
         if drop[r.a] { continue }
@@ -459,6 +484,7 @@ struct Knot { lo: u64, hi: u64, p: u64, far: f64 }
     }
     k.ropes = move out
     k.settle()
+    true
 }
 
 @derive(Copy)
@@ -486,7 +512,7 @@ priv fn swing_of(a: Dot, b: Dot) -> f64 {
         while e < k.ropes.len() && k.ropes[e].part == part { e += 1 }
         let f = k.face[part]
         // Flat, with the part's front toward the eye.
-        let n = k.normal[part]
+        let n = k.facing_of(i, e)
         let axis = if n.x.abs() >= n.y.abs() && n.x.abs() >= n.z.abs() { 0u64 } else if n.y.abs() >= n.z.abs() { 1u64 } else { 2u64 }
         let ua = (axis + 1) % 3
         let va = (axis + 2) % 3
@@ -556,6 +582,20 @@ priv fn swing_of(a: Dot, b: Dot) -> f64 {
     }
 }
 
+/// Where a part faces, by its own edges: the triangle it came from may be next to a line, and say anything.
+@overflow(wrap) priv fn Skin.facing_of(k: Skin, from: u64, to: u64) -> V3 {
+    let o = k.at[k.ropes[from].a]
+    let sum = v3(0.0, 0.0, 0.0)
+    let long = 0.0f64
+    for i in from..to {
+        let a = k.at[k.ropes[i].a].sub(o)
+        sum = sum.add(a.cross(k.at[k.ropes[i].b].sub(o)))
+        long = std.f64.max(long, a.dot(a))
+    }
+    let n = k.normal[k.ropes[from].part]
+    if sum.length() > long * 1.0e-9 { sum.unit() } else { n }
+}
+
 priv fn loop_area(l: [u64], dots: [Dot]) -> f64 {
     let sum = 0.0f64
     for k in 1..(l.len() - 1) { sum = sum + area3(dots[l[0]], dots[l[k]], dots[l[k + 1]]) }
@@ -591,15 +631,23 @@ priv fn Skin.shape_part(mut k: Skin, j: Job, part: u64, loops: [Vec<u64>], dots:
     let of_ = Vec.with_capacity<u64>(holes.len())
     for h in holes {
         let best = NONE
+        let large = 0.0f64
         for o in outer {
-            if outer.len() > 1 {
-                let in_ = 0u64
-                for v in loops[h] { if in_loop(loops[o], dots, dots[v]) { in_ += 1 } }
-                if in_ * 2 <= loops[h].len() { continue }
-            }
+            large = std.f64.max(large, area[o])
+            let in_ = 0u64
+            for v in loops[h] { if in_loop(loops[o], dots, dots[v]) { in_ += 1 } }
+            if in_ * 2 <= loops[h].len() { continue }
             if best == NONE || area[o] < area[best] { best = o }
         }
-        if best == NONE { for o in outer { if best == NONE || area[o] > area[best] { best = o } } }
+        if best == NONE {
+            // A sliver that rounding turned over, beside its part. A bridge to it would cross the part.
+            if -area[h] < large * 1.0e-6 {
+                k.emit(j, part, loops[h], was)
+                of_.push(NONE)
+                continue
+            }
+            for o in outer { if best == NONE || area[o] > area[best] { best = o } }
+        }
         of_.push(best)
     }
     for o in outer {
@@ -696,21 +744,23 @@ priv fn patches(outer: [u64], move holes: Vec<Vec<u64>>, dots: [Dot]) -> Vec<Vec
     // Corners inside the triangle between p, the hit and that corner block the view. The one nearest the ray does not.
     let c = dots[ring[best]]
     let hit = Dot { x: x, y: p.y }
-    let slope = if c.x > p.x { (c.y - p.y).abs() / (c.x - p.x) } else { std.f64.INFINITY }
-    let far = c.x
+    let end = c
+    let across = (x - p.x).abs() + (c.x - p.x).abs() + (c.y - p.y).abs()
+    let thin = across * across * 1.0e-12
     for i in 0..n {
         let d = dots[ring[i]]
         if ring[i] == ring[best] || d.x < p.x { continue }
-        let in_ = if c.y > p.y { area3(p, hit, d) >= 0.0 && area3(hit, c, d) >= 0.0 && area3(c, p, d) >= 0.0 } else { area3(p, hit, d) <= 0.0 && area3(hit, c, d) <= 0.0 && area3(c, p, d) <= 0.0 }
-        if !in_ { continue }
-        let s = if d.x > p.x { (d.y - p.y).abs() / (d.x - p.x) } else { std.f64.INFINITY }
-        if s < slope || (s == slope && d.x < far) {
+        let up = if c.y > p.y { 1.0 } else { -1.0 }
+        if area3(p, hit, d) * up < 0.0 || area3(hit, c, d) * up < -thin || area3(c, p, d) * up < -thin { continue }
+        // Nearly in line with the best so far, the nearer one hides the other.
+        let turn = area3(p, d, end) * up
+        let nearer = (d.x - p.x).abs() + (d.y - p.y).abs() < (end.x - p.x).abs() + (end.y - p.y).abs()
+        if turn > thin || (turn >= -thin && nearer) {
             // Of the ring's visits to this point, one that opens toward p.
             let q = dots[ring[(i + n - 1) % n]]
             let r = dots[ring[(i + 1) % n]]
             if !opens(q, d, r, p) { continue }
-            slope = s
-            far = d.x
+            end = d
             best = i
         }
     }
@@ -755,8 +805,18 @@ priv fn opens(q: Dot, d: Dot, r: Dot, p: Dot) -> bool {
         let a = ring[(i + n - 1) % n]
         let b = ring[i]
         let c = ring[(i + 1) % n]
+        if a == c {
+            // There and back again: nothing between.
+            let _b = ring.remove(i) ?? 0
+            let _c = ring.remove(if i == n - 1 { 0 } else { i }) ?? 0
+            left[b] = left[b] - 1
+            left[c] = left[c] - 1
+            idle = 0
+            care = 0
+            continue
+        }
         let fine = false
-        if care >= 3 { fine = true } else if a != c {
+        if care >= 3 { fine = true } else {
             let big = area3(dots[a], dots[b], dots[c])
             if big > thin || (care == 2 && big >= 0.0) {
                 fine = true
@@ -795,7 +855,7 @@ priv fn opens(q: Dot, d: Dot, r: Dot, p: Dot) -> bool {
         // Skip one, so that ears don't all fan out from one corner.
         i += 1
     }
-    out.push([ring[0], ring[1], ring[2]])
+    if ring.len() == 3 { out.push([ring[0], ring[1], ring[2]]) }
     out
 }
 
@@ -1206,7 +1266,7 @@ priv fn Mix.of_layer(x: Mix, m: Mesh, l: u64, f: u64, y: u64) -> f64 {
 /// Where a point is on an old face: in the triangle that holds it best.
 priv fn Skin.mix(k: Skin, j: Job, m: Mesh, f: u64, source: u64, p: V3, first: [u64]) -> Mix {
     let best = Mix { c: [m.starts[source], 0, 0], w: [1.0, 0.0, 0.0] }
-    let inside = NEG
+    let near = std.f64.INFINITY
     let from = m.starts[source]
     let closed_hole = j.corner[j.starts[f]] == NONE
     let count = if closed_hole { m.starts[source + 1] - from - 2 } else { 0 }
@@ -1230,15 +1290,31 @@ priv fn Skin.mix(k: Skin, j: Job, m: Mesh, f: u64, source: u64, p: V3, first: [u
         let d = p.sub(a)
         let y = d.cross(v).dot(n) / nn
         let z = u.cross(d).dot(n) / nn
-        let x = 1.0 - y - z
-        let least = std.f64.min(x, std.f64.min(y, z))
-        if least > inside {
-            inside = least
-            let q = [std.f64.max(x, 0.0), std.f64.max(y, 0.0), std.f64.max(z, 0.0)]
-            let s = 1.0 / (q[0] + q[1] + q[2])
-            best = Mix { c: c, w: [q[0] * s, q[1] * s, q[2] * s] }
+        if y >= 0.0 && z >= 0.0 && y + z <= 1.0 {
+            // A flat triangle has no plane to speak of, and may claim points far from it.
+            let away = d.sub(u.mul(y)).sub(v.mul(z)).length()
+            if away < near {
+                near = away
+                best = Mix { c: c, w: [1.0 - y - z, y, z] }
+            }
+            if away * away <= (u.dot(u) + v.dot(v)) * 1.0e-12 { break }
         }
-        if least >= 0.0 { break }
+        // Outside by a hair, or in the next triangle: the nearest point on this one's edges.
+        let at = [v3(0.0, 0.0, 0.0), u, v]
+        for e in 0..3u64 {
+            let o = (e + 1) % 3
+            let line = at[o].sub(at[e])
+            let ll = line.dot(line)
+            let s = if ll > 0.0 { std.f64.clamp(d.sub(at[e]).dot(line) / ll, 0.0, 1.0) } else { 0.0 }
+            let away = d.sub(at[e]).sub(line.mul(s)).length()
+            if away < near {
+                near = away
+                let w = [0.0f64, 0.0, 0.0]
+                w[e] = 1.0 - s
+                w[o] = s
+                best = Mix { c: c, w: w }
+            }
+        }
     }
     best
 }

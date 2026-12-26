@@ -83,3 +83,163 @@ test "faces back to back hold nothing and disturb nothing" {
     assert same.mesh.faces() == 6
     assert boolean([flat.clone(), box(1.0, 1.0, 1.0)], DIFFERENCE).mesh.faces() == 0
 }
+
+/// Adds where every corner is, as data that mixes.
+priv fn placed_data(m: Mesh) -> Mesh {
+    let out = m.clone()
+    let data = Vec.with_capacity<f64>(m.corners.len() * 3)
+    for c in 0..m.corners.len() {
+        let p = m.corner(c)
+        data.push(p.x)
+        data.push(p.y)
+        data.push(p.z)
+    }
+    out.layers.push(Layer { id: UV, on: ON_CORNER, width: 3, mixes: true, data: move data })
+    out
+}
+
+/// Whether that data is still where its corners are.
+priv fn follows(m: Mesh) -> bool {
+    for l in m.layers {
+        if l.id != UV { continue }
+        for c in 0..m.corners.len() {
+            if v3(l.data[c * 3], l.data[c * 3 + 1], l.data[c * 3 + 2]).sub(m.corner(c)).length() > 1.0e-9 { return false }
+        }
+    }
+    true
+}
+
+/// An outline as x and z, `thick` high.
+priv fn slab(outline: [f64], thick: f64) -> Mesh {
+    let flat = Vec.with_capacity<f64>(outline.len())
+    for i in 0..outline.len() { flat.push(if i % 2 == 0 { outline[i] } else { -outline[i] }) }
+    let m = prism(flat, thick)
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        m.co[v * 3 + 1] = p.z
+        m.co[v * 3 + 2] = -p.y
+    }
+    m
+}
+
+priv fn leaned(m: Mesh, angle: f64) -> Mesh {
+    let out = m.clone()
+    for v in 0..m.verts() {
+        let p = m.at(v).turned(v3(0.36, 0.48, 0.8), std.f64.cos(angle), std.f64.sin(angle))
+        out.co[v * 3] = p.x
+        out.co[v * 3 + 1] = p.y
+        out.co[v * 3 + 2] = p.z
+    }
+    out
+}
+
+test "a hole whose corner is in line with an edge of the next hole" {
+    // Seen from 7, corner 5 hides 4, by less than rounding can tell.
+    let dots: Vec<Dot> = []
+    for p in [[-2500.0f64, -1000.0], [1000.0, -1000.0], [1000.0, 2100.0], [-2500.0, 2100.0], [-491.196551708, 849.055874668], [-942.961446425, 926.427968657], [-876.176157164,
+        468.376866225], [-959.782918678, 929.30891967299], [-1428.369285647, 1009.561964678], [-1471.029957594, 967.377853972], [-1401.757917141, 492.271212254]] { dots.push(Dot { x: p[0], y: p[1] }) }
+    for k in 0..40u64 {
+        dots[7] = Dot { x: dots[7].x, y: 929.3089196 + k.to_f64() * 2.0e-9 }
+        let area = 0.0f64
+        for l in patches([0, 1, 2, 3], [[5, 4, 6], [8, 7, 10, 9]], dots) {
+            let a = loop_area(l, dots)
+            assert a > 0.0
+            area = area + a
+        }
+        let want = loop_area([0, 1, 2, 3], dots) + loop_area([5, 4, 6], dots) + loop_area([8, 7, 10, 9], dots)
+        assert (area - want).abs() < 1.0e-3
+    }
+}
+
+test "a ring that goes somewhere and straight back" {
+    let dots: Vec<Dot> = []
+    for p in [[0.0f64, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.5, 0.5]] { dots.push(Dot { x: p[0], y: p[1] }) }
+    let area = 0.0f64
+    for t in ears([0, 4, 0, 1, 2, 3], dots) {
+        assert t[0] != t[1] && t[1] != t[2] && t[2] != t[0]
+        area = area + area3(dots[t[0]], dots[t[1]], dots[t[2]])
+    }
+    assert area == 2.0
+}
+
+test "a leaned face whose first three corners are in line" {
+    for turn in 0..40u64 {
+        let by = 0.1 + turn.to_f64() * 0.15
+        let a = leaned(slab([0.0, 0.0, 0.7, 0.0, 2.0, 0.0, 2.0, 1.3, 2.0, 2.0, 0.0, 2.0], 1.0), by)
+        assert holds_up(boolean([a.clone(), leaned(moved(box(0.5, 2.0, 0.5), 1.0, 0.0, 1.0), by)], DIFFERENCE), 3.75)
+        assert holds_up(boolean([a, leaned(moved(box(0.5, 2.0, 0.5), 2.0, 0.0, 1.0), by)], UNION), 4.375)
+    }
+}
+
+test "corners closer than a float can tell apart, beside a cut" {
+    let e = 1.0e-9
+    let a = slab([0.0, 0.0, 1.0, 0.0, 1.0 + e, e, 1.0, e * 2.0, 1.0, 1.0, 0.0, 1.0], 1.0)
+    let cut = boolean([a.clone(), moved(box(1.0, 2.0, 1.0), 1.0, 0.0, 0.0)], DIFFERENCE)
+    assert holds_up(cut, 0.75)
+    assert holds_up(boolean([a.clone(), moved(box(1.0, 1.0, 1.0), 1.5, 0.0, 0.5)], UNION), 2.0)
+}
+
+test "a skin too thin to see goes, and what is left is closed" {
+    let a = box(1.0, 1.0, 1.0)
+    let none = boolean([a.clone(), moved(a, 1.0e-11, 0.0, 0.0)], DIFFERENCE)
+    assert none.trouble == 0
+    assert none.mesh.faces() == 0
+    let thin = boolean([a.clone(), moved(a, 1.0e-3, 0.0, 0.0)], DIFFERENCE)
+    assert holds_up(thin, 1.0e-3)
+    assert thin.mesh.faces() == 6
+}
+
+test "data follows a cut, also on a leaned face with three corners in line" {
+    for turn in 0..40u64 {
+        let by = 0.1 + turn.to_f64() * 0.15
+        for outline in [[0.0f64, 1.0, 0.0, 0.0, 1.0, 0.0, 1.1, 0.0], [0.0, 0.0, 1.0, 0.0, 1.1, 0.0, 0.0, 1.0]] {
+            let a = placed_data(leaned(slab(outline, 1.0), by))
+            let cut = boolean([a, placed_data(leaned(moved(box(0.5, 2.0, 0.5), 0.6, 0.0, 0.0), by))], DIFFERENCE)
+            assert cut.trouble == 0
+            assert follows(cut.mesh)
+        }
+    }
+}
+
+test "a shape without a color gets white, one without data gets zero" {
+    let a = placed_data(box(1.0, 1.0, 1.0))
+    let b = moved(box(1.0, 1.0, 1.0), 0.5, 0.5, 0.5)
+    b.layers.push(Layer { id: COLOR, on: ON_FACE, width: 4, mixes: false, data: Vec.filled<f64>(24, 0.25) })
+    let all = boolean([move a, move b], UNION)
+    assert holds_up(all, 1.875)
+    assert all.mesh.layers.len() == 2
+    let uv = all.mesh.layers[all.mesh.find(UV) ?? 9]
+    let color = all.mesh.layers[all.mesh.find(COLOR) ?? 9]
+    for f in 0..all.mesh.faces() {
+        assert color.data[f * 4] == (if all.shape[f] == 0 { missing(COLOR, 0) } else { 0.25 })
+        if all.shape[f] == 1 { assert uv.data[all.mesh.starts[f] * 3] == 0.0 }
+    }
+}
+
+test "leaned boxes that share a wall join without a seam" {
+    let a = box(1.0, 1.0, 1.0)
+    let all = boolean([leaned(a, 0.7), leaned(moved(a, 1.0, 0.0, 0.0), 0.7), leaned(moved(a, 0.25, 1.0, 0.0), 0.7)], UNION)
+    assert holds_up(all, 3.0)
+    let cut = boolean([leaned(a, 0.7), leaned(moved(box(0.5, 1.0, 0.5), 0.0, 0.0, 0.25), 0.7)], DIFFERENCE)
+    assert holds_up(cut, 0.75)
+}
+
+test "an open box is named, and still cuts" {
+    let whole = box(1.0, 1.0, 1.0)
+    let open = Mesh { co: whole.co.clone(), starts: [0], corners: [], layers: [] }
+    for f in 0..5u64 { open.face(whole.corners.slice(whole.starts[f], whole.starts[f + 1])) }
+    let cut = boolean([box(2.0, 2.0, 2.0), move open], DIFFERENCE)
+    assert cut.wrong[0] == 0
+    assert cut.wrong[1] == OPEN
+    assert holds_up(cut, 7.0)
+}
+
+test "one box less two hundred, all at once" {
+    let shapes: Vec<Mesh> = [box(20.0, 1.0, 20.0)]
+    for x in 0..20u64 { for y in 0..10u64 { shapes.push(moved(box(0.5, 2.0, 1.0), x.to_f64() - 9.5, 0.0, y.to_f64() * 2.0 - 9.0)) } }
+    let cut = boolean(shapes, DIFFERENCE)
+    assert holds_up(cut, 300.0)
+    let inside = 0u64
+    for s in cut.shape { if s > 0 { inside += 1 } }
+    assert inside == 800
+}

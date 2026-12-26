@@ -1,15 +1,17 @@
 namespace fuzz
 
-/// Tries random booleans: `fuzz COUNT FIRST_SEED`. Prints every seed that failed and why.
+/// Tries random booleans: `fuzz COUNT FIRST_SEED`, and `fuzz COUNT FIRST_SEED broken` for shapes with
+/// faces missing or turned over. Prints every seed that failed and why.
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
     provide { std.sys.Host } {
         let a = std.os.args()
         let count = if a.len() > 0 { std.num.parse_u64(a[0])? } else { 10000 }
         let first = if a.len() > 1 { std.num.parse_u64(a[1])? } else { 0 }
+        let broken = a.len() > 2 && a[2] == "broken"
         let bad = 0u64
         let from = std.perf.now_ns()
         for seed in first..(first + count) {
-            let v = judge(seed)
+            let v = if broken { judge_broken(seed) } else { judge(seed) }
             if v.why.len() == 0 { continue }
             bad += 1
             if bad <= 40 { std.sys.Stdio.write_out("seed $seed, way ${v.how}: ${v.why}\n")? }
