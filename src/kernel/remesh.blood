@@ -31,7 +31,7 @@ priv struct Net {
 }
 
 @overflow(wrap) pub fn remesh(m: Mesh, step: f64) -> Remade {
-    let tri = m.triangles()
+    let tri = facing_out(m, m.triangles())
     let n = tri.len() / 3
     if n == 0 { return Remade { trouble: 3, mesh: Mesh.empty() } }
     let least = m.corner(tri[0])
@@ -49,6 +49,53 @@ priv struct Net {
     if trouble != 0 { return Remade { trouble: trouble, mesh: Mesh.empty() } }
     if net.place.len() == 0 { return Remade { trouble: 3, mesh: Mesh.empty() } }
     Remade { trouble: 0, mesh: knit(m, tri, step, low, net) }
+}
+
+/// The triangles, those of a part that was made inside out turned over: where it meets another part, the two would count as nothing.
+/// A piece that looks inward within the bounds of another is a hollow in it, and stays.
+@overflow(wrap) priv fn facing_out(m: Mesh, move tri: Vec<u64>) -> Vec<u64> {
+    let piece = m.pieces()
+    let owner = m.owners()
+    let first = Vec.filled<u64>(m.verts(), NONE)
+    let low = Vec.filled<V3>(m.verts(), v3(FAR, FAR, FAR))
+    let high = Vec.filled<V3>(m.verts(), v3(-FAR, -FAR, -FAR))
+    let holds = Vec.filled<f64>(m.verts(), 0.0)
+    let all = Vec.new<u64>()
+    for t in 0..(tri.len() / 3) {
+        let p = piece[owner[tri[t * 3]]]
+        let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+        if first[p] == NONE {
+            first[p] = tri[t * 3]
+            all.push(p)
+        }
+        let o = m.corner(first[p])
+        holds[p] = holds[p] + a.sub(o).dot(b.sub(o).cross(c.sub(o)))
+        low[p] = low[p].least(a).least(b).least(c)
+        high[p] = high[p].most(a).most(b).most(c)
+    }
+    let turn = Vec.filled<bool>(m.verts(), false)
+    let any = false
+    for p in all {
+        if holds[p] >= 0.0 { continue }
+        let within_ = false
+        for q in all {
+            if holds[q] <= 0.0 { continue }
+            let (l, h) = (low[p].sub(low[q]), high[q].sub(high[p]))
+            if l.x >= 0.0 && l.y >= 0.0 && l.z >= 0.0 && h.x >= 0.0 && h.y >= 0.0 && h.z >= 0.0 { within_ = true }
+        }
+        if !within_ {
+            turn[p] = true
+            any = true
+        }
+    }
+    if !any { return tri }
+    for t in 0..(tri.len() / 3) {
+        if !turn[piece[owner[tri[t * 3]]]] { continue }
+        let b = tri[t * 3 + 1]
+        tri[t * 3 + 1] = tri[t * 3 + 2]
+        tri[t * 3 + 2] = b
+    }
+    tri
 }
 
 /// Goes through the grid one slice of z after another, and keeps the cells that the skin passes.

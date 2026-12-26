@@ -84,3 +84,24 @@ test "whatever is thrown together comes out whole" {
         assert whole(simplify(made.mesh, made.mesh.faces() / 2))
     }
 }
+
+test "a part made inside out still counts, and a hollow stays one" {
+    let ball = ico(1.0, 8)
+    let turned = ico(1.0, 8)
+    for f in 0..turned.faces() {
+        let c = turned.starts[f]
+        let b = turned.corners[c + 1]
+        turned.corners[c + 1] = turned.corners[c + 2]
+        turned.corners[c + 2] = b
+    }
+    let (right, wrong) = (Mesh.empty(), Mesh.empty())
+    heap(mut right, ball, v3(0.0, 0.0, 0.0))
+    heap(mut wrong, ball, v3(0.0, 0.0, 0.0))
+    heap(mut right, ball, v3(1.0, 0.0, 0.0))
+    heap(mut wrong, turned, v3(1.0, 0.0, 0.0))
+    assert (remesh(right, 0.1).mesh.volume() - remesh(wrong, 0.1).mesh.volume()).abs() < 1.0e-9
+    let shell = Mesh.empty()
+    heap(mut shell, box(3.0, 3.0, 3.0), v3(0.0, 0.0, 0.0))
+    heap(mut shell, turned, v3(0.0, 0.0, 0.0))
+    assert (remesh(shell, 0.1).mesh.volume() - shell.volume()).abs() < 0.3
+}
