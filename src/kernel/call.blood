@@ -1,11 +1,5 @@
 namespace modeler
 
-/// What the kernel asks of whoever loaded it: take a result, or the reason there is none.
-extern service Host {
-    fn reply(f: [f64], i: [i32], b: [u8]) = "host_reply";
-    fn refuse(why: [u8]) = "host_refuse";
-}
-
 /// Numbers and meshes, in or out. Integers say how many and which; floats and bytes are what they count.
 pub struct Block { f: Vec<f64>, i: Vec<i32>, b: std.bytes.Bytes }
 
@@ -83,7 +77,8 @@ const EXPORT: i32 = 20
 const MEASURE: i32 = 21
 const DRAW: i32 = 22
 
-priv fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
+/// Runs one operation. False when there is none with that number.
+pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
     match op {
         BOX => {
             let p = r.point()
@@ -139,26 +134,3 @@ priv fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
     }
     true
 }
-
-@export("modeler_call") pub fn modeler_call(op: i32, f: [f64], i: [i32]) -> i32 needs { Host } {
-    let r = Reader { f: f, i: i, fat: 0, iat: 0 }
-    let out = Block.new()
-    if answer(op, mut r, mut out) {
-        Host.reply(out.f, out.i, out.b.view_of())
-        0
-    } else {
-        Host.refuse(b"the engine has no operation $op")
-        1
-    }
-}
-
-// The script's own maths, so that it gives the same numbers wherever it runs.
-@export("modeler_sin") pub fn modeler_sin(x: f64) -> f64 { std.f64.sin(x) }
-@export("modeler_cos") pub fn modeler_cos(x: f64) -> f64 { std.f64.cos(x) }
-@export("modeler_tan") pub fn modeler_tan(x: f64) -> f64 { std.f64.tan(x) }
-@export("modeler_asin") pub fn modeler_asin(x: f64) -> f64 { std.f64.asin(x) }
-@export("modeler_acos") pub fn modeler_acos(x: f64) -> f64 { std.f64.acos(x) }
-@export("modeler_atan2") pub fn modeler_atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
-@export("modeler_exp") pub fn modeler_exp(x: f64) -> f64 { std.f64.exp(x) }
-@export("modeler_ln") pub fn modeler_ln(x: f64) -> f64 { std.f64.ln(x) }
-@export("modeler_pow") pub fn modeler_pow(x: f64, y: f64) -> f64 { std.f64.pow(x, y) }

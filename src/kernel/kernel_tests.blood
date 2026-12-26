@@ -1,0 +1,42 @@
+namespace modeler
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 1.0e-9 }
+
+priv fn closed(m: Mesh) -> bool {
+    for t in m.twins() { if t == NONE { return false } }
+    true
+}
+
+test "a box holds its volume and has no open edge" {
+    let m = box(2.0, 3.0, 4.0)
+    assert near(m.volume(), 24.0)
+    assert closed(m)
+    assert m.triangles().len() == 36
+}
+
+test "turned, swept, flat and even shapes face outward" {
+    let cup: Vec<f64> = [0.2, 0.0, 0.2, 1.0, 0.15, 1.0, 0.15, 0.1, 0.0, 0.1]
+    let turned = lathe(cup, 24, false)
+    assert closed(turned)
+    assert turned.volume() > 0.0
+    let tube = sweep([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0], [0.1, 0.1, 0.1, 0.1, 0.1, 0.1], [1.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, -1.0], v3(0.0, 1.0, 0.0), false)
+    assert closed(tube)
+    assert near(tube.volume(), 0.02 * 2.0)
+    let plate = prism([0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0], 0.5)
+    assert near(plate.volume(), 0.5)
+    let wrong_way = prism([0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0], 0.5)
+    assert near(wrong_way.volume(), 0.5)
+    let even = ico(1.0, 2)
+    assert closed(even)
+    assert even.volume() > 3.9
+    assert even.faces() == 320
+}
+
+test "a round shape is smooth on its side and sharp at its rim" {
+    let m = lathe([1.0, -1.0, 1.0, 1.0], 24, false)
+    let n = m.corner_normals()
+    // The first side: its four corners lean along the surface, none along Y.
+    for c in m.starts[0]..m.starts[1] { assert n[c].y.abs() < 1.0e-9 }
+    let cap = m.faces() - 1
+    for c in m.starts[cap]..m.starts[cap + 1] { assert n[c].y > 0.999 }
+}

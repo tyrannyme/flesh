@@ -1,0 +1,10 @@
+// The kernel as one WebAssembly file. Apart from the kernel, so that the kernel's tests run natively.
+Package {
+    name: "door"
+    version: "0.1.0"
+    deps: [Dep { name: "modeler" }]
+    ffi: Ffi {
+        symbols: ["host_*", "modeler_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}
