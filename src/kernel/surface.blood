@@ -35,10 +35,14 @@ pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
         for c in 0..m.corners.len() { set.push(v3(m.layers[l].data[c * 3], m.layers[l].data[c * 3 + 1], m.layers[l].data[c * 3 + 2])) }
         return set
     }
+    m.normals_over(m.smooth_edges())
+}
+
+/// The same from the shape alone, when it is known over which edges the surface runs on.
+pub fn Mesh.normals_over(m: Mesh, runs: [bool]) -> Vec<V3> {
     let flat = m.normals()
     let twin = m.twins()
     let owner = m.owners()
-    let runs = m.smooth_edges()
     let soft = Vec.filled<bool>(m.faces(), false)
     if m.find(SOFT) is .Some(l) { for f in 0..m.faces() { soft[f] = m.layers[l].data[f] != 0.0 } }
     let n = m.corners.len()

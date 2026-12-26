@@ -25,6 +25,10 @@ pub const MATERIAL: i32 = 4
 pub const SHARP: i32 = 5
 /// On corners: a normal set by hand.
 pub const NORMAL: i32 = 6
+/// On vertices: how much each bone moves it, one number for every bone.
+pub const WEIGHT: i32 = 8
+/// On vertices: how far each morph moves it, three numbers for every morph.
+pub const MORPH: i32 = 9
 
 /// Faces of any number of sides. The corners of face `f` are `starts[f]..starts[f + 1]`.
 pub struct Mesh {

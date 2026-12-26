@@ -1,0 +1,64 @@
+namespace modeler
+
+// What lets a shape bend: bones and morphs, for a GLB. `from` has a corner for every vertex of the GLB.
+
+/// The four bones that move each vertex most, and how much, adding up to 1. Says how many bones there are, or 0, and how
+/// many of the mesh's own vertices no bone moves.
+pub fn pack_bones(m: Mesh, from: [u64], mut out: Block) {
+    let found = m.find(WEIGHT)
+    let bones = if found is .Some(l) { m.layers[l].width } else { 0 }
+    out.i.push(bones.to_i32())
+    let held = Vec.filled<bool>(m.verts(), true)
+    let best = Vec.with_capacity<u64>(from.len() * 4)
+    let share = Vec.with_capacity<f64>(from.len() * 4)
+    if found is .Some(l) {
+        for c in from {
+            let v = m.corners[c]
+            let at = v * bones
+            let sum = 0.0f64
+            let start = best.len()
+            for place in 0..4u64 {
+                let k = NONE
+                for b in 0..bones {
+                    let taken = false
+                    for q in start..best.len() { if best[q] == b { taken = true } }
+                    if !taken && m.layers[l].data[at + b] > (if k == NONE { 0.0 } else { m.layers[l].data[at + k] }) { k = b }
+                }
+                // No bone is NONE, which leaves this place empty.
+                best.push(k)
+                share.push(if k == NONE { 0.0 } else { m.layers[l].data[at + k] })
+                sum += share[start + place]
+            }
+            if sum <= 0.0 { held[v] = false } else { for place in 0..4u64 { share[start + place] = share[start + place] / sum } }
+        }
+    }
+    let loose: i32 = 0
+    for h in held { if !h { loose += 1 } }
+    out.i.push(loose)
+    for b in best { out.b.push_u16_le(if b == NONE { 0 } else { b.to_u16() }) }
+    for w in share { out.b.push_u32_le(w.to_f32().to_bits()) }
+}
+
+/// How far each morph moves every vertex and turns its normal. Says how many morphs there are. Normals set by hand stay.
+pub fn pack_morphs(m: Mesh, from: [u64], normals: [V3], mut out: Block) {
+    let found = m.find(MORPH)
+    let count = if found is .Some(l) { m.layers[l].width / 3 } else { 0 }
+    out.i.push(count.to_i32())
+    let runs = if count > 0 { m.smooth_edges() } else { [] }
+    if found is .Some(l) {
+        for k in 0..count {
+            let moved = m.clone()
+            for v in 0..m.verts() {
+                for x in 0..3u64 { moved.co[v * 3 + x] = moved.co[v * 3 + x] + m.layers[l].data[(v * count + k) * 3 + x] }
+            }
+            for c in from {
+                for x in 0..3u64 { out.b.push_u32_le(m.layers[l].data[(m.corners[c] * count + k) * 3 + x].to_f32().to_bits()) }
+            }
+            let turned = if m.find(NORMAL).is_some() { normals.to_vec() } else { moved.normals_over(runs) }
+            for c in from {
+                let d = turned[c].sub(normals[c])
+                for x in [d.x, d.y, d.z] { out.b.push_u32_le(x.to_f32().to_bits()) }
+            }
+        }
+    }
+}

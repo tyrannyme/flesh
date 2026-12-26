@@ -23,6 +23,10 @@ export const CREASE = 3;
 export const MATERIAL = 4;
 export const SHARP = 5;
 export const NORMAL = 6;
+/** On vertices: one number for each bone of the skeleton. */
+export const WEIGHT = 8;
+/** On vertices: x, y and z of how far each morph moves it. */
+export const MORPH = 9;
 
 export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22, unwrap: 23 } as const;
 

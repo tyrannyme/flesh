@@ -1,7 +1,7 @@
 namespace modeler
 
 /// A mesh as triangles ready for a GLB: one run of vertices, and one run of indices for each material. Corners that
-/// agree on everything share a vertex.
+/// agree on everything share a vertex. Then the bones and morphs that move those vertices.
 pub fn pack(m: Mesh, mut out: Block) {
     let normals = m.corner_normals()
     let tris = m.triangles()
@@ -83,6 +83,8 @@ pub fn pack(m: Mesh, mut out: Block) {
         }
         out.i.push(count)
     }
+    pack_bones(m, from, mut out)
+    pack_morphs(m, from, normals, mut out)
 }
 
 /// Where a corner's value sits in a layer, whatever the layer is on.
