@@ -26,7 +26,7 @@ test "turned, swept, flat and even shapes face outward" {
     assert near(plate.volume(), 0.5)
     let wrong_way = prism([0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0], 0.5)
     assert near(wrong_way.volume(), 0.5)
-    let even = ico(1.0, 2)
+    let even = ico(1.0, 4)
     assert closed(even)
     assert even.volume() > 3.9
     assert even.faces() == 320

@@ -30,12 +30,15 @@ export function glb(name: string, parts: Part[]): { bytes: Uint8Array; triangles
     const at = nodes.push({}) - 1;
     const made: Record<string, unknown> = { name: part.name };
     if (part.shape && part.shape.mesh.corners.length) {
-      const r = call(op.export, [], [], [part.shape.mesh]);
+      const [ox, oy, oz] = part.shape.origin;
+      if (ox || oy || oz) made["translation"] = [ox, oy, oz].map(round);
+      const shape = part.shape.at(-ox, -oy, -oz);
+      const r = call(op.export, [], [], [shape.mesh]);
       const [verts, runs, colors, uvs] = [r.int(), r.int(), r.int(), r.int()] as const;
       let from = 0;
       const take = (n: number) => r.bytes.subarray(from, (from += n));
       const accessor = (bytes: Uint8Array, more: object, target = 34962) => accessors.push({ bufferView: store(bytes, target), ...more }) - 1;
-      const { low, high } = part.shape.bounds;
+      const { low, high } = shape.bounds;
       const attributes: Record<string, number> = {
         POSITION: accessor(take(verts * 12), { componentType: 5126, count: verts, type: "VEC3", min: low.map(round), max: high.map(round) }),
         NORMAL: accessor(take(verts * 12), { componentType: 5126, count: verts, type: "VEC3" }),

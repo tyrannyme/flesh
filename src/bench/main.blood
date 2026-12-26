@@ -2,7 +2,7 @@ namespace bench
 
 /// Draws a rounded box and a ball from four sides, for `blood profile bench.main --lines`.
 pub fn main() fails { std.sys.IoError } {
-    let ball = modeler.ico(0.5, 3)
+    let ball = modeler.ico(0.5, 8)
     let block = modeler.bevel(modeler.box(1.0, 0.6, 1.0), 0.08, 3, 40.0, true)
     let base = block.verts()
     for v in 0..ball.verts() { block.vert(ball.at(v).add(modeler.v3(0.0, 0.7, 0.0))) }

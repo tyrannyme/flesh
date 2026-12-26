@@ -109,9 +109,9 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             out.mesh(prism(outline, depth))
         }
         ICO => {
-            let steps = r.count()
+            let split = r.count()
             let radius = r.num()
-            out.mesh(ico(radius, steps))
+            out.mesh(ico(radius, split))
         }
         LOFT => {
             let n = r.count()

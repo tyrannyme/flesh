@@ -157,8 +157,9 @@ pub fn prism(outline: [f64], depth: f64) -> Mesh {
     skin(rows, n, true, false, true, true)
 }
 
-/// A ball of near-equal triangles.
-pub fn ico(radius: f64, steps: u64) -> Mesh {
+/// A ball of even triangles: an icosahedron with every edge cut in `split`. Halves are taken last, on the ball itself,
+/// which keeps the triangles closest in size.
+@overflow(wrap) pub fn ico(radius: f64, split: u64) -> Mesh {
     let t = (1.0 + std.f64.sqrt(5.0)) / 2.0
     let m = Mesh.empty()
     for p in [
@@ -170,24 +171,56 @@ pub fn ico(radius: f64, steps: u64) -> Mesh {
         0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
         3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1
     ]
-    for _s in 0..steps {
-        let half = Map.new<u64, u64>()
-        let next = Vec.with_capacity<u64>(tris.len() * 4)
-        for i in 0..(tris.len() / 3) {
-            let mid: [u64; 3] = [0, 0, 0]
-            for k in 0..3u64 {
-                let a = tris[i * 3 + k]
-                let b = tris[i * 3 + (k + 1) % 3]
-                let key = std.num.min(a, b) * 4294967296 + std.num.max(a, b)
-                if half.lookup(key) is .Some(v) { mid[k] = v } else {
-                    mid[k] = m.vert(m.at(a).add(m.at(b)).unit().mul(radius))
-                    half.insert(key, mid[k])
-                }
-            }
-            for v in [tris[i * 3], mid[0], mid[2], mid[0], tris[i * 3 + 1], mid[1], mid[2], mid[1], tris[i * 3 + 2], mid[0], mid[1], mid[2]] { next.push(v) }
-        }
-        tris = move next
+    let left = std.num.max(split, 1)
+    let halves = 0u64
+    while left % 2 == 0 {
+        left = left / 2
+        halves += 1
     }
+    if left > 1 { tris = divide(mut m, tris, left, radius) }
+    for _s in 0..halves { tris = divide(mut m, tris, 2, radius) }
     for i in 0..(tris.len() / 3) { m.face([tris[i * 3], tris[i * 3 + 1], tris[i * 3 + 2]]) }
     m
+}
+
+/// Cuts every triangle into n × n, with new vertices on the ball. Neighbours share the ones on their edge.
+@overflow(wrap) priv fn divide(mut m: Mesh, tris: [u64], n: u64, radius: f64) -> Vec<u64> {
+    let known = Map.new<u64, u64>()
+    let next = Vec.with_capacity<u64>(tris.len() * n * n)
+    let grid = Vec.filled<u64>((n + 1) * (n + 1), 0u64)
+    for i in 0..(tris.len() / 3) {
+        let a = tris[i * 3]
+        let b = tris[i * 3 + 1]
+        let c = tris[i * 3 + 2]
+        // Row r lies r steps from a toward c, and column q lies q steps toward b.
+        for r in 0..(n + 1) {
+            for q in 0..(n + 1 - r) {
+                let p = n - r - q
+                let v = if p == n { a } else if q == n { b } else if r == n { c }
+                else if r == 0 { between(mut m, mut known, a, b, q, n, radius) }
+                else if q == 0 { between(mut m, mut known, a, c, r, n, radius) }
+                else if p == 0 { between(mut m, mut known, b, c, r, n, radius) }
+                else { m.vert(m.at(a).mul(p.to_f64()).add(m.at(b).mul(q.to_f64())).add(m.at(c).mul(r.to_f64())).unit().mul(radius)) }
+                grid[r * (n + 1) + q] = v
+            }
+        }
+        for r in 0..n {
+            for q in 0..(n - r) {
+                let k = r * (n + 1) + q
+                for v in [grid[k], grid[k + 1], grid[k + n + 1]] { next.push(v) }
+                if q + r + 1 < n { for v in [grid[k + 1], grid[k + n + 2], grid[k + n + 1]] { next.push(v) } }
+            }
+        }
+    }
+    next
+}
+
+/// The vertex k steps of n from a to b, made once for both triangles at that edge.
+@overflow(wrap) priv fn between(mut m: Mesh, mut known: Map<u64, u64>, a: u64, b: u64, k: u64, n: u64, radius: f64) -> u64 {
+    if a > b { return between(mut m, mut known, b, a, n - k, n, radius) }
+    let key = (a * 16777216 + b) * 64 + k
+    if known.lookup(key) is .Some(v) { return v }
+    let v = m.vert(m.at(a).mul((n - k).to_f64()).add(m.at(b).mul(k.to_f64())).unit().mul(radius))
+    known.insert(key, v)
+    v
 }
