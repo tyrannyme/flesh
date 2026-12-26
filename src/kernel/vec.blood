@@ -1,0 +1,34 @@
+namespace modeler
+
+@derive(Copy)
+pub struct V3 { x: f64, y: f64, z: f64 }
+
+@inline(always) pub fn v3(x: f64, y: f64, z: f64) -> V3 { V3 { x: x, y: y, z: z } }
+@inline(always) pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+@inline(always) pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+@inline(always) pub fn V3.mul(a: V3, s: f64) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+@inline(always) pub fn V3.dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline(always) pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+@inline(always) pub fn V3.length(a: V3) -> f64 { std.f64.sqrt(a.dot(a)) }
+
+/// The direction of `a`, or zero when it has none.
+@inline(always) pub fn V3.unit(a: V3) -> V3 {
+    let l = a.length()
+    if l > 0.0 { a.mul(1.0 / l) } else { v3(0.0, 0.0, 0.0) }
+}
+
+/// Any direction square to `a`, always the same one.
+pub fn V3.square(a: V3) -> V3 {
+    let ax = a.x.abs()
+    let ay = a.y.abs()
+    let az = a.z.abs()
+    let other = if ax <= ay && ax <= az { v3(1.0, 0.0, 0.0) } else if ay <= az { v3(0.0, 1.0, 0.0) } else { v3(0.0, 0.0, 1.0) }
+    a.cross(other).unit()
+}
+
+/// `a` turned around the unit direction `axis`, by an angle given as its cosine and sine.
+pub fn V3.turned(a: V3, axis: V3, c: f64, s: f64) -> V3 {
+    a.mul(c).add(axis.cross(a).mul(s)).add(axis.mul(axis.dot(a) * (1.0 - c)))
+}

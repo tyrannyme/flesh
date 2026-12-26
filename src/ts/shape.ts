@@ -1,0 +1,469 @@
+import { call, COLOR, CREASE, MATERIAL, maths, op, UV, type Layer, type Mesh } from "./kernel.ts";
+
+export type Point = readonly [x: number, y: number, z: number];
+export type Flat = readonly [x: number, y: number];
+/** `"#rrggbb"` or `"#rgb"`, as on a screen. */
+export type Color = string;
+
+const sin = maths("sin");
+const cos = maths("cos");
+const pow = maths("pow");
+const RAD = Math.PI / 180;
+
+/** What a surface is made of, besides its colour. */
+export interface Material {
+  rough: number;
+  metal: number;
+  /** The colour it gives off, and how strongly. */
+  glow: readonly [r: number, g: number, b: number];
+  glass: number;
+}
+export const materials: Material[] = [];
+const known = new Map<string, number>();
+function material(m: Material): number {
+  const key = JSON.stringify(m);
+  let at = known.get(key);
+  if (at === undefined) known.set(key, (at = materials.push(m) - 1));
+  return at;
+}
+const PLAIN: Material = { rough: 0.8, metal: 0, glow: [0, 0, 0], glass: 0 };
+material(PLAIN);
+
+const GREY = [0.6, 0.6, 0.6, 1] as const;
+const light = new Map<string, readonly [number, number, number, number]>();
+export function linear(color: Color): readonly [number, number, number, number] {
+  let found = light.get(color);
+  if (found) return found;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1];
+  if (!hex) throw new Error(`${JSON.stringify(color)} is not a colour. Write it as "#rrggbb".`);
+  const at = (k: number) => {
+    const v = parseInt(hex.length === 3 ? hex[k]! + hex[k]! : hex.slice(k * 2, k * 2 + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+  };
+  light.set(color, (found = [at(0), at(1), at(2), 1]));
+  return found;
+}
+
+function need(call: string, name: string, x: number, least = -Infinity): number {
+  if (typeof x !== "number" || !Number.isFinite(x)) throw new Error(`${call}: ${name} is ${x}. It must be a number.`);
+  if (x < least) throw new Error(`${call}: ${name} is ${x}. It must be ${least === 0 ? "0 or more" : `at least ${least}`}.`);
+  return x;
+}
+
+/** A solid or a surface. Every method gives a new shape and leaves this one as it was. Metres, Y up, front to +Z. */
+export class Shape {
+  #bounds: { low: Point; high: Point } | undefined;
+  readonly mesh: Mesh;
+  constructor(mesh: Mesh) {
+    this.mesh = mesh;
+  }
+
+  // Where it is
+
+  get bounds(): { low: Point; high: Point } {
+    if (this.#bounds) return this.#bounds;
+    const low: [number, number, number] = [Infinity, Infinity, Infinity];
+    const high: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    const { co } = this.mesh;
+    for (let i = 0; i < co.length; i++) {
+      const a = i % 3;
+      if (co[i]! < low[a]!) low[a] = co[i]!;
+      if (co[i]! > high[a]!) high[a] = co[i]!;
+    }
+    return (this.#bounds = { low, high });
+  }
+  get size(): Point {
+    const { low, high } = this.bounds;
+    return [high[0] - low[0], high[1] - low[1], high[2] - low[2]];
+  }
+  get middle(): Point {
+    const { low, high } = this.bounds;
+    return [(high[0] + low[0]) / 2, (high[1] + low[1]) / 2, (high[2] + low[2]) / 2];
+  }
+
+  /** Every point through `f`. The shape keeps its faces. */
+  move(f: (p: Point) => Point): Shape {
+    const { co } = this.mesh;
+    const next = new Float64Array(co.length);
+    for (let i = 0; i < co.length; i += 3) {
+      const p = f([co[i]!, co[i + 1]!, co[i + 2]!]);
+      next[i] = need("move", "x", p[0]);
+      next[i + 1] = need("move", "y", p[1]);
+      next[i + 2] = need("move", "z", p[2]);
+    }
+    return new Shape({ ...this.mesh, co: next });
+  }
+
+  at(x: number, y: number, z: number): Shape {
+    need("at", "x", x), need("at", "y", y), need("at", "z", z);
+    const co = this.mesh.co.slice();
+    for (let i = 0; i < co.length; i += 3) (co[i]! += x), (co[i + 1]! += y), (co[i + 2]! += z);
+    return new Shape({ ...this.mesh, co });
+  }
+  up = (m: number) => this.at(0, m, 0);
+  down = (m: number) => this.at(0, -m, 0);
+  right = (m: number) => this.at(m, 0, 0);
+  left = (m: number) => this.at(-m, 0, 0);
+  front = (m: number) => this.at(0, 0, m);
+  back = (m: number) => this.at(0, 0, -m);
+
+  /** Stands it on the ground. */
+  stand = () => this.up(-this.bounds.low[1]);
+
+  #beside(axis: 0 | 1 | 2, high: boolean, other: Shape, sink: number): Shape {
+    const to: [number, number, number] = [0, 1, 2].map((a) => other.middle[a]! - this.middle[a]!) as never;
+    to[axis] = high ? other.bounds.high[axis] - this.bounds.low[axis] - sink : other.bounds.low[axis] - this.bounds.high[axis] + sink;
+    return this.at(...to);
+  }
+  /** Rests it on top of another shape, over its middle. `sink` pushes it in, so no gap shows. */
+  on = (other: Shape, sink = 0) => this.#beside(1, true, other, sink);
+  under = (other: Shape, sink = 0) => this.#beside(1, false, other, sink);
+  rightOf = (other: Shape, sink = 0) => this.#beside(0, true, other, sink);
+  leftOf = (other: Shape, sink = 0) => this.#beside(0, false, other, sink);
+  inFrontOf = (other: Shape, sink = 0) => this.#beside(2, true, other, sink);
+  behind = (other: Shape, sink = 0) => this.#beside(2, false, other, sink);
+
+  // Which way it faces
+
+  /** Turns it by degrees around an axis through the origin, right-handed. */
+  turn(axis: "x" | "y" | "z" | Point, degrees: number): Shape {
+    need("turn", "degrees", degrees);
+    const [x, y, z] = typeof axis === "string" ? ([+(axis === "x"), +(axis === "y"), +(axis === "z")] as const) : unit(axis);
+    const c = cos(degrees * RAD);
+    const s = sin(degrees * RAD);
+    const t = 1 - c;
+    return this.matrix([
+      t * x * x + c, t * x * y - s * z, t * x * z + s * y, 0,
+      t * x * y + s * z, t * y * y + c, t * y * z - s * x, 0,
+      t * x * z - s * y, t * y * z + s * x, t * z * z + c, 0,
+    ]);
+  }
+  /** Tips the top toward the front. */
+  tilt = (degrees: number) => this.turn("x", degrees);
+  /** Turns it on the spot, counter-clockwise from above. */
+  spin = (degrees: number) => this.turn("y", degrees);
+  /** Leans the top to the right. */
+  lean = (degrees: number) => this.turn("z", -degrees);
+
+  scale(x: number, y = x, z = x): Shape {
+    if (!x || !y || !z) throw new Error(`scale(${x}, ${y}, ${z}) would flatten the shape. Every number must be other than 0.`);
+    return this.matrix([x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0]);
+  }
+
+  /** Three rows of a matrix. One that mirrors also turns the faces, so they still look out. */
+  matrix(m: readonly number[]): Shape {
+    const { co } = this.mesh;
+    const next = new Float64Array(co.length);
+    for (let i = 0; i < co.length; i += 3) {
+      const x = co[i]!;
+      const y = co[i + 1]!;
+      const z = co[i + 2]!;
+      for (let r = 0; r < 3; r++) next[i + r] = m[r * 4]! * x + m[r * 4 + 1]! * y + m[r * 4 + 2]! * z + m[r * 4 + 3]!;
+    }
+    const det =
+      m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!);
+    const mesh = { ...this.mesh, co: next };
+    return new Shape(det < 0 ? reversed(mesh) : mesh);
+  }
+
+  /** The other half of something built on one side: itself, and its mirror image across an axis. */
+  mirror(axis: "x" | "y" | "z" = "x"): Shape {
+    return join(this, this.flip(axis));
+  }
+  flip(axis: "x" | "y" | "z" = "x"): Shape {
+    return this.scale(axis === "x" ? -1 : 1, axis === "y" ? -1 : 1, axis === "z" ? -1 : 1);
+  }
+
+  // Many of it
+
+  /** `count` of it in a ring around the Y axis, the first where it is. */
+  around(count: number): Shape {
+    need("around", "count", count, 1);
+    return join(...Array.from({ length: count }, (_, i) => this.spin((360 * i) / count)));
+  }
+  /** `count` of it in a row centred where it is, `step` apart. */
+  row(count: number, step: Point): Shape {
+    need("row", "count", count, 1);
+    return join(
+      ...Array.from({ length: count }, (_, i) => {
+        const k = i - (count - 1) / 2;
+        return this.at(step[0] * k, step[1] * k, step[2] * k);
+      }),
+    );
+  }
+  /** Four of it, at the corners of a rectangle this wide and deep. Each is a mirror image, so a lean goes outward. */
+  corners(width: number, depth: number): Shape {
+    return this.at(width / 2, 0, depth / 2).mirror("x").mirror("z");
+  }
+
+  // Its form
+
+  /** Narrows toward the top, to `top` of its width there. */
+  taper(top: number): Shape {
+    const { low } = this.bounds;
+    const tall = this.size[1] || 1;
+    const [mx, , mz] = this.middle;
+    return this.move(([x, y, z]) => {
+      const k = 1 + ((top - 1) * (y - low[1])) / tall;
+      return [mx + (x - mx) * k, y, mz + (z - mz) * k];
+    });
+  }
+  /** Turns the top this many degrees against the bottom. Needs rings along its height to bend at. */
+  twist(degrees: number): Shape {
+    const { low } = this.bounds;
+    const tall = this.size[1] || 1;
+    return this.move(([x, y, z]) => {
+      const a = ((degrees * (y - low[1])) / tall) * RAD;
+      return [x * cos(a) + z * sin(a), y, z * cos(a) - x * sin(a)];
+    });
+  }
+
+  // Its surface
+
+  #paint(f: (p: Point, had: readonly [number, number, number]) => readonly number[]): Shape {
+    const { co, corners } = this.mesh;
+    const old = this.mesh.layers.find((l) => l.id === COLOR);
+    const data = new Float64Array(corners.length * 4);
+    for (let c = 0; c < corners.length; c++) {
+      const v = corners[c]! * 3;
+      const had = old ? ([old.data[c * 4]!, old.data[c * 4 + 1]!, old.data[c * 4 + 2]!] as const) : ([GREY[0], GREY[1], GREY[2]] as const);
+      const to = f([co[v]!, co[v + 1]!, co[v + 2]!], had);
+      for (let k = 0; k < 4; k++) data[c * 4 + k] = to[k] ?? 1;
+    }
+    return this.#layer({ id: COLOR, on: 2, width: 4, mixes: true, data });
+  }
+  #layer(layer: Layer): Shape {
+    return new Shape({ ...this.mesh, layers: [...this.mesh.layers.filter((l) => l.id !== layer.id), layer] });
+  }
+  /** One colour, or a fade from the bottom to the top through several. */
+  color(...colors: [Color, ...Color[]]): Shape {
+    const stops = colors.map(linear);
+    if (stops.length === 1) return this.#paint(() => stops[0]!);
+    const { low } = this.bounds;
+    const tall = this.size[1] || 1;
+    return this.#paint(([, y]) => {
+      const t = Math.min(Math.max((y - low[1]) / tall, 0), 1) * (stops.length - 1);
+      const k = Math.min(Math.floor(t), stops.length - 2);
+      return [0, 1, 2].map((c) => stops[k]![c]! + (stops[k + 1]![c]! - stops[k]![c]!) * (t - k));
+    });
+  }
+  /** A colour chosen for each point. Return nothing to leave the colour there. */
+  paint(f: (p: Point) => Color | undefined | void): Shape {
+    return this.#paint((p, had) => {
+      const c = f(p);
+      return c ? linear(c) : had;
+    });
+  }
+
+  #material(change: Partial<Material>): Shape {
+    const n = this.mesh.starts.length - 1;
+    const old = this.mesh.layers.find((l) => l.id === MATERIAL);
+    const data = new Float64Array(n);
+    const to = new Map<number, number>();
+    for (let f = 0; f < n; f++) {
+      const was = old ? old.data[f]! : 0;
+      if (!to.has(was)) to.set(was, material({ ...materials[was]!, ...change }));
+      data[f] = to.get(was)!;
+    }
+    return this.#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data });
+  }
+  /** 0 is a mirror and 1 is chalk. Shapes start at 0.8. */
+  rough = (amount: number) => this.#material({ rough: need("rough", "amount", amount, 0) });
+  metal = (rough = 0.35) => this.#material({ metal: 1, rough });
+  /** Gives off light. Strength 1 is a lit sign, 5 is a lamp. */
+  glow(color: Color, strength = 1): Shape {
+    const [r, g, b] = linear(color);
+    return this.#material({ glow: [r * strength, g * strength, b * strength] });
+  }
+  /** Lets this much light through, 0 to 1. */
+  glass = (clear = 0.7) => this.#material({ glass: clear, rough: 0.1 });
+
+  /** Shades edges as smooth when they turn by less than `degrees`. Shapes start at 40; 180 rounds everything. */
+  smooth(degrees = 180): Shape {
+    return this.#layer({ id: CREASE, on: 1, width: 1, mixes: false, data: new Float64Array(this.mesh.starts.length - 1).fill(degrees) });
+  }
+  /** Shows every face as its own flat facet. */
+  flat = () => this.smooth(0);
+}
+
+const DEFAULTS: Record<number, readonly number[]> = { [COLOR]: GREY, [CREASE]: [40], [MATERIAL]: [0], [UV]: [0, 0] };
+
+/** Puts shapes together as one, each as it is. Where they overlap, both stay: use `union` to cut the inside away. */
+export function join(...shapes: Shape[]): Shape {
+  if (shapes.length === 0) throw new Error("join: give it at least one shape.");
+  if (shapes.length === 1) return shapes[0]!;
+  const all = shapes.map((s, i) => {
+    if (!(s instanceof Shape)) throw new Error(`join: argument ${i + 1} is not a shape.`);
+    return s.mesh;
+  });
+  const sum = (f: (m: Mesh) => number) => all.reduce((n, m) => n + f(m), 0);
+  const co = new Float64Array(sum((m) => m.co.length));
+  const starts = new Int32Array(sum((m) => m.starts.length - 1) + 1);
+  const corners = new Int32Array(sum((m) => m.corners.length));
+  const kinds = new Map<number, Layer>();
+  for (const m of all) for (const l of m.layers) if (!kinds.has(l.id)) kinds.set(l.id, l);
+  const layers = [...kinds.values()].map((l) => ({
+    ...l,
+    data: new Float64Array([co.length / 3, starts.length - 1, corners.length][l.on]! * l.width),
+  }));
+  let v = 0;
+  let f = 0;
+  let c = 0;
+  for (const m of all) {
+    co.set(m.co, v * 3);
+    for (let k = 1; k < m.starts.length; k++) starts[f + k] = m.starts[k]! + c;
+    for (let k = 0; k < m.corners.length; k++) corners[c + k] = m.corners[k]! + v;
+    for (const to of layers) {
+      const at = [v, f, c][to.on]! * to.width;
+      const from = m.layers.find((l) => l.id === to.id);
+      const n = [m.co.length / 3, m.starts.length - 1, m.corners.length][to.on]! * to.width;
+      if (from) to.data.set(from.data, at);
+      else for (let k = 0; k < n; k++) to.data[at + k] = DEFAULTS[to.id]?.[k % to.width] ?? 0;
+    }
+    v += m.co.length / 3;
+    f += m.starts.length - 1;
+    c += m.corners.length;
+  }
+  return new Shape({ co, starts, corners, layers });
+}
+
+function reversed(m: Mesh): Mesh {
+  const order = new Int32Array(m.corners.length);
+  for (let f = 0; f + 1 < m.starts.length; f++)
+    for (let a = m.starts[f]!, b = m.starts[f + 1]! - 1; b >= m.starts[f]!; a++, b--) order[a] = b;
+  return {
+    ...m,
+    corners: order.map((c) => m.corners[c]!),
+    layers: m.layers.map((l) => {
+      if (l.on !== 2) return l;
+      const data = new Float64Array(l.data.length);
+      for (let c = 0; c < order.length; c++) for (let k = 0; k < l.width; k++) data[c * l.width + k] = l.data[order[c]! * l.width + k]!;
+      return { ...l, data };
+    }),
+  };
+}
+
+export function unit(p: Point): Point {
+  const l = Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+  if (!l) throw new Error("A direction of [0, 0, 0] points nowhere.");
+  return [p[0] / l, p[1] / l, p[2] / l];
+}
+
+const made = (what: number, floats: ArrayLike<number>, ints: ArrayLike<number> = []) => new Shape(call(what, floats, ints).mesh());
+
+/** A box, centred. */
+export function box(width: number, height: number, depth: number): Shape {
+  return made(op.box, [need("box", "width", width, 0), need("box", "height", height, 0), need("box", "depth", depth, 0)]);
+}
+
+/** A profile turned around the Y axis. Each point is [radius, height], from the bottom up the outside. A profile that comes
+ * back down makes an inside: `[[0.2, 0], [0.2, 1], [0.15, 1], [0.15, 0.1], [0, 0.1]]` is a cup. */
+export function lathe(profile: readonly Flat[], sides = 24): Shape {
+  if (profile.length < 2) throw new Error("lathe: the profile needs at least 2 points.");
+  need("lathe", "sides", sides, 3);
+  profile.forEach((p, i) => need("lathe", `the radius of point ${i + 1}`, p[0], 0));
+  return made(op.lathe, profile.flat(), [sides, 0, profile.length]);
+}
+
+/** An upright cylinder, centred. */
+export const drum = (radius: number, height: number, sides = 24) => lathe([[radius, -height / 2], [radius, height / 2]], sides);
+export const cone = (radius: number, height: number, top = 0, sides = 24) => lathe([[radius, -height / 2], [top, height / 2]], sides);
+
+/** A ball, centred, from `sides` around and half as many up. */
+export function ball(radius: number, sides = 24): Shape {
+  need("ball", "radius", radius, 0);
+  const n = Math.max(2, Math.round(sides / 2));
+  const profile = Array.from({ length: n + 1 }, (_, i): Flat => {
+    if (i === 0 || i === n) return [0, i ? radius : -radius];
+    const a = (Math.PI * i) / n;
+    return [radius * sin(a), -radius * cos(a)];
+  });
+  return lathe(profile, sides).smooth();
+}
+
+/** A ring lying flat: `radius` to the middle of the tube, `thick` across it. */
+export function ring(radius: number, thick: number, sides = 32, around = 12): Shape {
+  const profile = Array.from({ length: around }, (_, i): Flat => {
+    const a = (2 * Math.PI * i) / around;
+    return [radius + (thick / 2) * cos(a), (thick / 2) * sin(a)];
+  });
+  return made(op.lathe, profile.flat(), [sides, 1, profile.length]).smooth();
+}
+
+export type Size = number | Flat;
+const circle = (n: number) => Array.from({ length: n }, (_, i): Flat => [cos((2 * Math.PI * i) / n), sin((2 * Math.PI * i) / n)]);
+
+/** A round tube along points. `radius` is one number, one for each point, or [across, up] pairs for a flatter one. */
+export function tube(path: readonly Point[], radius: Size | readonly Size[], sides = 12, options: { closed?: boolean; up?: Point; outline?: readonly Flat[] } = {}): Shape {
+  if (path.length < 2) throw new Error("tube: the path needs at least 2 points.");
+  const flatPair = Array.isArray(radius) && radius.length === 2 && typeof radius[0] === "number" && path.length !== 2;
+  const sizes = Array.isArray(radius) && !flatPair ? (radius as Size[]) : path.map(() => radius as Size);
+  if (sizes.length !== path.length) throw new Error(`tube: ${path.length} points but ${sizes.length} radii. Give one number, or one for each point.`);
+  const outline = options.outline ?? circle(sides);
+  return made(
+    op.sweep,
+    [...(options.up ?? [0, 1, 0]), ...path.flat(), ...sizes.flatMap((s) => (typeof s === "number" ? [s, s] : s)), ...outline.flat()],
+    [path.length, outline.length, options.closed ? 1 : 0],
+  );
+}
+
+/** A straight round bar: between two points, or upright and centred when given a length. */
+export function rod(length: number, radius: number, sides?: number): Shape;
+export function rod(from: Point, to: Point, radius: number, sides?: number): Shape;
+export function rod(a: number | Point, b: number | Point, c?: number, d?: number): Shape {
+  if (typeof a === "number") return drum(b as number, a, c ?? 12);
+  return tube([a, b as Point], c!, d ?? 12);
+}
+
+/** A flat outline seen from the front, given depth, centred on Z. */
+export function plate(outline: readonly Flat[], depth: number): Shape {
+  if (outline.length < 3) throw new Error("plate: the outline needs at least 3 points.");
+  return made(op.prism, [need("plate", "depth", depth, 0), ...outline.flat()], [outline.length]);
+}
+
+/** A star seen from the front. */
+export function star(points: number, radius: number, inner: number, depth: number): Shape {
+  return plate(
+    Array.from({ length: points * 2 }, (_, i): Flat => {
+      const a = (Math.PI * i) / points;
+      const r = i % 2 ? inner : radius;
+      return [r * sin(a), r * cos(a)];
+    }),
+    depth,
+  );
+}
+
+/** A skin over rings of points, each ring the same length, counter-clockwise from above when they go up. */
+export function loft(rings: readonly (readonly Point[])[], options: { closed?: boolean; open?: boolean } = {}): Shape {
+  const n = rings[0]?.length ?? 0;
+  if (rings.length < 2 || n < 3) throw new Error("loft: give it at least 2 rings of 3 points.");
+  const odd = rings.findIndex((r) => r.length !== n);
+  if (odd >= 0) throw new Error(`loft: ring ${odd + 1} has ${rings[odd]!.length} points and the first has ${n}. They must match.`);
+  const cap = options.open ? 0 : 1;
+  return made(op.loft, rings.flat(2), [n, rings.length, options.closed ? 1 : 0, cap, cap]);
+}
+
+/** A ball of even triangles, for rocks and gems. Each step makes four times as many. */
+export const rock = (radius: number, steps = 2) => made(op.ico, [need("rock", "radius", radius, 0)], [Math.min(steps, 6)]);
+
+/** Points and faces of your own. Faces list their points counter-clockwise from outside. */
+export function mesh(points: readonly Point[], faces: readonly (readonly number[])[]): Shape {
+  const starts = new Int32Array(faces.length + 1);
+  faces.forEach((f, i) => {
+    if (f.length < 3) throw new Error(`mesh: face ${i} has ${f.length} points. It needs at least 3.`);
+    for (const v of f) if (!(v >= 0 && v < points.length)) throw new Error(`mesh: face ${i} uses point ${v}, but there are ${points.length}, counted from 0.`);
+    starts[i + 1] = starts[i]! + f.length;
+  });
+  return new Shape({ co: Float64Array.from(points.flat()), starts, corners: Int32Array.from(faces.flat()), layers: [] });
+}
+
+/** Repeatable chance: the same seed gives the same numbers. Call the result for the next one, 0 to 1. */
+export function random(seed: number): () => number {
+  let s = seed | 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}

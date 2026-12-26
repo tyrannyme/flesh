@@ -1,0 +1,149 @@
+namespace modeler
+
+/// Named data on a mesh. Operations carry it without knowing what it means.
+pub struct Layer {
+    id: i32
+    /// 0 on vertices, 1 on faces, 2 on face corners.
+    on: i32
+    width: u64
+    /// Mixed between neighbours, or taken whole from the nearest.
+    mixes: bool
+    data: Vec<f64>
+}
+
+pub const ON_VERTEX: i32 = 0
+pub const ON_FACE: i32 = 1
+pub const ON_CORNER: i32 = 2
+
+// The layers the kernel itself reads.
+pub const COLOR: i32 = 1
+pub const UV: i32 = 2
+/// On faces: an edge is smooth when it turns by fewer degrees than both its faces allow.
+pub const CREASE: i32 = 3
+pub const MATERIAL: i32 = 4
+/// On corners: the edge that starts here is sharp, whatever its angle.
+pub const SHARP: i32 = 5
+/// On corners: a normal set by hand.
+pub const NORMAL: i32 = 6
+
+/// Faces of any number of sides. The corners of face `f` are `starts[f]..starts[f + 1]`.
+pub struct Mesh {
+    co: Vec<f64>
+    starts: Vec<u64>
+    corners: Vec<u64>
+    layers: Vec<Layer>
+}
+
+pub fn Mesh.empty() -> Mesh { Mesh { co: [], starts: [0], corners: [], layers: [] } }
+@inline pub fn Mesh.verts(m: Mesh) -> u64 { m.co.len() / 3 }
+@inline pub fn Mesh.faces(m: Mesh) -> u64 { m.starts.len() - 1 }
+@inline pub fn Mesh.at(m: Mesh, v: u64) -> V3 { v3(m.co[v * 3], m.co[v * 3 + 1], m.co[v * 3 + 2]) }
+@inline pub fn Mesh.corner(m: Mesh, c: u64) -> V3 { m.at(m.corners[c]) }
+
+pub fn Mesh.vert(mut m: Mesh, p: V3) -> u64 {
+    m.co.push(p.x)
+    m.co.push(p.y)
+    m.co.push(p.z)
+    m.co.len() / 3 - 1
+}
+
+pub fn Mesh.face(mut m: Mesh, loop_: [u64]) {
+    for v in loop_ { m.corners.push(v) }
+    m.starts.push(m.corners.len())
+}
+
+/// Where layer `id` is in the list.
+pub fn Mesh.find(m: Mesh, id: i32) -> Option<u64> {
+    for i in 0..m.layers.len() {
+        if m.layers[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// Twice the area of a face, along its normal (Newell).
+pub fn Mesh.area2(m: Mesh, f: u64) -> V3 {
+    let from = m.starts[f]
+    let to = m.starts[f + 1]
+    if to - from < 3 { return v3(0.0, 0.0, 0.0) }
+    let o = m.corner(from)
+    let sum = v3(0.0, 0.0, 0.0)
+    let last = m.corner(from + 1).sub(o)
+    for c in (from + 2)..to {
+        let next = m.corner(c).sub(o)
+        sum = sum.add(last.cross(next))
+        last = next
+    }
+    sum
+}
+
+pub fn Mesh.normals(m: Mesh) -> Vec<V3> {
+    let out = Vec.with_capacity<V3>(m.faces())
+    for f in 0..m.faces() { out.push(m.area2(f).unit()) }
+    out
+}
+
+/// For each corner, the corner on the other side of the edge that starts at it. `NONE` when the edge is open or
+/// has more than two faces, or two faces that disagree about which side is out.
+pub const NONE: u64 = 18446744073709551615
+
+pub fn Mesh.twins(m: Mesh) -> Vec<u64> {
+    let n = m.corners.len()
+    let twin = Vec.filled<u64>(n, NONE)
+    // Half edges by their lower vertex, as linked lists: no hashing, and the same order on every run.
+    let head = Vec.filled<u64>(m.verts(), NONE)
+    let next = Vec.filled<u64>(n, NONE)
+    let tip = Vec.filled<u64>(n, 0u64)
+    let count = Vec.filled<u64>(n, 0u64)
+    for f in 0..m.faces() {
+        let from = m.starts[f]
+        let to = m.starts[f + 1]
+        for c in from..to {
+            let a = m.corners[c]
+            let b = m.corners[if c + 1 == to { from } else { c + 1 }]
+            tip[c] = b
+            let low = std.num.min(a, b)
+            let high = std.num.max(a, b)
+            // The first corner of an edge holds how many corners share it.
+            let k = head[low]
+            while k != NONE {
+                if std.num.max(m.corners[k], tip[k]) == high { break }
+                k = next[k]
+            }
+            if k == NONE {
+                next[c] = head[low]
+                head[low] = c
+                count[c] = 1
+            } else {
+                count[k] = count[k] + 1
+                if count[k] == 2 && m.corners[k] == b {
+                    twin[k] = c
+                    twin[c] = k
+                } else if twin[k] != NONE {
+                    let t = twin[k]
+                    twin[t] = NONE
+                    twin[k] = NONE
+                }
+            }
+        }
+    }
+    twin
+}
+
+/// The face each corner belongs to.
+pub fn Mesh.owners(m: Mesh) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(m.corners.len())
+    for f in 0..m.faces() {
+        for _c in m.starts[f]..m.starts[f + 1] { out.push(f) }
+    }
+    out
+}
+
+pub fn Mesh.volume(m: Mesh) -> f64 {
+    let sum = 0.0f64
+    for f in 0..m.faces() {
+        let from = m.starts[f]
+        if m.starts[f + 1] - from < 3 { continue }
+        sum = sum + m.corner(from).dot(m.area2(f))
+    }
+    sum / 6.0
+}

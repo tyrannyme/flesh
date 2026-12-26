@@ -1,0 +1,470 @@
+namespace modeler
+
+// Pictures, drawn on the processor. The light is a sky: many directions, each with a map of what it can see of the model,
+// so the shade in every corner is real and is the same from every side. One of them is a brighter sun.
+
+const SKY: u64 = 40
+const MAP: u64 = 192
+const SUN: u64 = 1024
+/// Where the four samples of a pixel sit: no two share a row or a column.
+const DX: [f64; 4] = [0.375, 0.875, 0.125, 0.625]
+const DY: [f64; 4] = [0.125, 0.375, 0.625, 0.875]
+
+/// A square picture of depths, looking along `z` from far away.
+pub struct Shade { x: V3, y: V3, z: V3, size: u64, scale: f64, mid: V3, depth: Vec<f32> }
+
+priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shade {
+    let x = toward.square()
+    Shade { x: x, y: toward.cross(x), z: toward, size: size, scale: size.to_f64() / (2.0 * reach), mid: mid, depth: Vec.filled<f32>(room, -1.0e30f32) }
+}
+
+@inline(always) priv fn Shade.of(s: Shade, p: V3) -> V3 {
+    let q = p.sub(s.mid)
+    let half = s.size.to_f64() / 2.0
+    v3(q.dot(s.x) * s.scale + half, q.dot(s.y) * s.scale + half, q.dot(s.z))
+}
+
+/// Keeps the nearest depth of a triangle at the middle of each square it covers.
+@overflow(wrap) priv fn cover(mut depth: [f32], from: u64, size: u64, a: V3, b: V3, c: V3) {
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if area.abs() < 1.0e-12 { return }
+    let edge = size.to_f64()
+    let x0 = std.f64.clamp(std.f64.ceil(std.f64.min(a.x, std.f64.min(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.x, std.f64.max(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
+    let y0 = std.f64.clamp(std.f64.ceil(std.f64.min(a.y, std.f64.min(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
+    let y1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.y, std.f64.max(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
+    let k = 1.0 / area
+    let ux = (c.y - a.y) * k
+    let uy = (a.x - c.x) * k
+    let vx = (a.y - b.y) * k
+    let vy = (b.x - a.x) * k
+    let gx = ux * (b.z - a.z) + vx * (c.z - a.z)
+    for y in y0..y1 {
+        let py = y.to_f64() + 0.5 - a.y
+        let px = x0.to_f64() + 0.5 - a.x
+        let u = px * ux + py * uy
+        let v = px * vx + py * vy
+        let z = a.z + u * (b.z - a.z) + v * (c.z - a.z)
+        let row = from + y * size
+        for x in x0..x1 {
+            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                let zz = z.to_f32()
+                if zz > depth[row + x] { depth[row + x] = zz }
+            }
+            u = u + ux
+            v = v + vx
+            z = z + gx
+        }
+    }
+}
+
+/// How much of a direction reaches a point: 1 in the open, 0 behind something, with a soft edge.
+@overflow(wrap) priv fn Shade.soft(s: Shade, p: V3, slack: f64) -> f64 {
+    let q = s.of(p)
+    let edge = s.size.to_f64() - 3.0
+    if q.x < 3.0 || q.y < 3.0 || q.x > edge || q.y > edge { return 1.0 }
+    let x = q.x - 0.5
+    let y = q.y - 0.5
+    let fx = x - std.f64.floor(x)
+    let fy = y - std.f64.floor(y)
+    let ix = x.to_u64()
+    let iy = y.to_u64()
+    let sum = 0.0f64
+    for j in 0..4u64 {
+        let wy = if j == 0 { 1.0 - fy } else if j == 3 { fy } else { 1.0 }
+        for i in 0..4u64 {
+            let wx = if i == 0 { 1.0 - fx } else if i == 3 { fx } else { 1.0 }
+            if s.depth[(iy + j - 1) * s.size + ix + i - 1].to_f64() <= q.z + slack { sum = sum + wx * wy }
+        }
+    }
+    sum / 9.0
+}
+
+@derive(Copy)
+struct Look { rough: f64, metal: f64, glow: V3 }
+
+struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: V3, look: u64 }
+
+/// The sky's directions side by side, four to a step, and their maps end to end.
+struct Sky {
+    n: u64
+    dx: Vec<f32>, dy: Vec<f32>, dz: Vec<f32>, weight: Vec<f32>
+    ux: Vec<f32>, uy: Vec<f32>, uz: Vec<f32>, u0: Vec<f32>
+    vx: Vec<f32>, vy: Vec<f32>, vz: Vec<f32>, v0: Vec<f32>
+    z0: Vec<f32>
+    depth: Vec<f32>
+}
+
+/// `busy` marks the squares of the sun's map, 16 to a side, where anything stands: the rest is in full light.
+struct Light { sky: Sky, sun: Shade, busy: Vec<bool>, reach: f64 }
+
+const SUN_SHARE: f64 = 0.95
+const SKY_SHARE: f64 = 0.82
+const CELL: u64 = 16
+
+priv fn Sky.new() -> Sky {
+    Sky { n: SKY, dx: [], dy: [], dz: [], weight: [], ux: [], uy: [], uz: [], u0: [], vx: [], vy: [], vz: [], v0: [], z0: [], depth: Vec.filled<f32>(SKY * MAP * MAP, -1.0e30f32) }
+}
+
+priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
+    let half = m.size.to_f64() / 2.0
+    s.dx.push(m.z.x.to_f32())
+    s.dy.push(m.z.y.to_f32())
+    s.dz.push(m.z.z.to_f32())
+    s.weight.push(weight.to_f32())
+    s.ux.push((m.x.x * m.scale).to_f32())
+    s.uy.push((m.x.y * m.scale).to_f32())
+    s.uz.push((m.x.z * m.scale).to_f32())
+    s.u0.push((half - m.mid.dot(m.x) * m.scale).to_f32())
+    s.vx.push((m.y.x * m.scale).to_f32())
+    s.vy.push((m.y.y * m.scale).to_f32())
+    s.vz.push((m.y.z * m.scale).to_f32())
+    s.v0.push((half - m.mid.dot(m.y) * m.scale).to_f32())
+    s.z0.push((0.0 - m.mid.dot(m.z)).to_f32())
+}
+
+/// What arrives from the sky at a point that faces `n`: 1 for open ground.
+@overflow(wrap) priv fn Sky.on(s: Sky, p: V3, n: V3, slack: f64) -> f64 {
+    let px = std.simd.f32x4.splat(p.x.to_f32())
+    let py = std.simd.f32x4.splat(p.y.to_f32())
+    let pz = std.simd.f32x4.splat(p.z.to_f32())
+    let nx = std.simd.f32x4.splat(n.x.to_f32())
+    let ny = std.simd.f32x4.splat(n.y.to_f32())
+    let nz = std.simd.f32x4.splat(n.z.to_f32())
+    let zero = std.simd.f32x4.splat(0.0f32)
+    let top = std.simd.f32x4.splat((MAP - 1).to_f64().to_f32())
+    let off = slack.to_f32()
+    let sum = 0.0f32
+    let k = 0u64
+    while k < s.n {
+        let dx = std.simd.f32x4.load_slice(s.dx, k)
+        let dy = std.simd.f32x4.load_slice(s.dy, k)
+        let dz = std.simd.f32x4.load_slice(s.dz, k)
+        let c = std.simd.f32x4.max(dx * nx + dy * ny + dz * nz, zero) * std.simd.f32x4.load_slice(s.weight, k)
+        let u = std.simd.f32x4.load_slice(s.ux, k) * px + std.simd.f32x4.load_slice(s.uy, k) * py + std.simd.f32x4.load_slice(s.uz, k) * pz + std.simd.f32x4.load_slice(s.u0, k)
+        let v = std.simd.f32x4.load_slice(s.vx, k) * px + std.simd.f32x4.load_slice(s.vy, k) * py + std.simd.f32x4.load_slice(s.vz, k) * pz + std.simd.f32x4.load_slice(s.v0, k)
+        let z = dx * px + dy * py + dz * pz + std.simd.f32x4.load_slice(s.z0, k)
+        // A point off the edge of a map reads its rim, which is always empty.
+        let uu = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max(u, zero), top))
+        let vv = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max(v, zero), top))
+        let cc = std.simd.f32x4.to_array(c)
+        let zz = std.simd.f32x4.to_array(z)
+        for i in 0..4u64 {
+            if cc[i] > 0.0f32 {
+                let at = (k + i) * MAP * MAP + vv[i].to_u64() * MAP + uu[i].to_u64()
+                if s.depth[at] <= zz[i] + off { sum = sum + cc[i] }
+            }
+        }
+        k += 4
+    }
+    sum.to_f64()
+}
+
+@overflow(wrap) priv fn Light.sunny(l: Light, p: V3, slack: f64) -> f64 {
+    let q = l.sun.of(p)
+    let edge = l.sun.size.to_f64() - 3.0
+    if q.x < 3.0 || q.y < 3.0 || q.x > edge || q.y > edge { return 1.0 }
+    if !l.busy[q.y.to_u64() / CELL * (SUN / CELL) + q.x.to_u64() / CELL] { return 1.0 }
+    l.sun.soft(p, slack)
+}
+
+/// Light arriving at a point that faces `n`.
+priv fn Light.on(l: Light, p: V3, n: V3) -> f64 {
+    let q = p.add(n.mul(l.reach * 0.012))
+    // The sky, and what the ground sends back up.
+    let light = l.sky.on(q, n, l.reach * 0.012) * SKY_SHARE + (0.5 - 0.5 * n.y) * 0.26
+    let s = n.dot(l.sun.z)
+    if s > 0.0 { light = light + s * SUN_SHARE * l.sunny(p.add(n.mul(l.reach * 0.004)), l.reach * 0.003) }
+    light
+}
+
+/// The sky a mirror would see.
+priv fn sky_at(d: V3) -> f64 {
+    let up = std.f64.smoothstep(-0.25, 0.55, d.y)
+    0.18 + 0.95 * up + 1.6 * std.f64.smoothstep(0.86, 0.99, d.dot(v3(-0.42, 0.72, 0.55).unit()))
+}
+
+priv fn shade(t: Tri, look: Look, light: Light, eye: V3, dir: V3) -> V3 {
+    // Where the line of sight meets the triangle, kept inside it for samples at its rim.
+    let h = dir.cross(t.ac)
+    let det = t.ab.dot(h)
+    let u = 0.333f64
+    let v = 0.333f64
+    if det.abs() > 1.0e-14 {
+        let s = eye.sub(t.a)
+        u = std.f64.clamp(s.dot(h) / det, 0.0, 1.0)
+        v = std.f64.clamp(dir.dot(s.cross(t.ab)) / det, 0.0, 1.0 - u)
+    }
+    let w = 1.0 - u - v
+    let p = t.a.add(t.ab.mul(u)).add(t.ac.mul(v))
+    let n = t.na.mul(w).add(t.nb.mul(u)).add(t.nc.mul(v)).unit()
+    // The back of a face that shows is lit as its own side.
+    if n.dot(dir) > 0.15 { n = n.mul(-1.0) }
+    let base = t.ca.mul(w).add(t.cb.mul(u)).add(t.cc.mul(v))
+    let got = light.on(p, n)
+    let bounce = dir.sub(n.mul(2.0 * n.dot(dir)))
+    let facing = std.f64.clamp(-n.dot(dir), 0.0, 1.0)
+    let rim = std.f64.pow(1.0 - facing, 5.0)
+    let gloss = 1.0 - look.rough
+    let mirror = sky_at(bounce) * std.f64.min(got * 1.4, 1.0)
+    let shine = (0.04 + (0.96 * rim) * gloss * gloss) * mirror * gloss
+    let soft = got * (1.0 - look.metal)
+    let hard = (mirror * (0.35 + 0.65 * gloss) + got * 0.35 * look.rough) * look.metal
+    base.mul(soft + hard).add(v3(shine, shine, shine)).add(look.glow)
+}
+
+/// Screen brightness for light from 0 to 4, by its square root, where the eye and the steps agree.
+priv fn tones() -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(1025)
+    for k in 0..1025u64 {
+        let x = k.to_f64() / 512.0
+        let light = x * x
+        // Straight up to 0.8, then bending over, so colours stay themselves and lights don't clip.
+        let y = if light < 0.8 { light } else { 0.8 + 0.2 * (1.0 - std.f64.exp((0.8 - light) / 0.2)) }
+        out.push(if y <= 0.0031308 { y * 12.92 } else { 1.055 * std.f64.pow(y, 1.0 / 2.4) - 0.055 })
+    }
+    out
+}
+
+@inline(always) priv fn tone(table: [f64], x: f64) -> f64 {
+    let at = std.f64.sqrt(std.f64.clamp(x, 0.0, 3.99)) * 512.0
+    let k = at.to_u64()
+    table[k] + (table[k + 1] - table[k]) * (at - k.to_f64())
+}
+
+@inline(always) priv fn toned(table: [f64], c: V3) -> V3 { v3(tone(table, c.x), tone(table, c.y), tone(table, c.z)) }
+
+@overflow(wrap) pub fn draw(mut r: Reader, mut out: Block) {
+    let size = r.count()
+    let views = r.count()
+    let looks = Vec.new<Look>()
+    let count = r.count()
+    for _i in 0..count {
+        let rough = r.num()
+        let metal = r.num()
+        looks.push(Look { rough: rough, metal: metal, glow: r.point() })
+    }
+    let back = r.point()
+    let eyes = Vec.new<V3>()
+    for _i in 0..views { eyes.push(r.point().unit()) }
+    let m = r.mesh()
+
+    let normals = m.corner_normals()
+    let owner = m.owners()
+    let corners = m.triangles()
+    let color = m.find(COLOR)
+    let mat = m.find(MATERIAL)
+    let tris = Vec.with_capacity<Tri>(corners.len() / 3)
+    let low = v3(1.0e30, 1.0e30, 1.0e30)
+    let high = v3(-1.0e30, -1.0e30, -1.0e30)
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        low = v3(std.f64.min(low.x, p.x), std.f64.min(low.y, p.y), std.f64.min(low.z, p.z))
+        high = v3(std.f64.max(high.x, p.x), std.f64.max(high.y, p.y), std.f64.max(high.z, p.z))
+    }
+    let paint = Vec.with_capacity<V3>(m.corners.len())
+    for c in 0..m.corners.len() {
+        if color is .Some(l) {
+            let at = spot(m, l, c, owner)
+            paint.push(v3(m.layers[l].data[at], m.layers[l].data[at + 1], m.layers[l].data[at + 2]))
+        } else { paint.push(v3(0.6, 0.6, 0.6)) }
+    }
+    for k in 0..(corners.len() / 3) {
+        let a = corners[k * 3]
+        let b = corners[k * 3 + 1]
+        let c = corners[k * 3 + 2]
+        let look = 0u64
+        if mat is .Some(l) { look = m.layers[l].data[owner[a]].to_u64() }
+        let p = m.corner(a)
+        tris.push(Tri { a: p, ab: m.corner(b).sub(p), ac: m.corner(c).sub(p), na: normals[a], nb: normals[b], nc: normals[c], ca: paint[a], cb: paint[b], cc: paint[c], look: std.num.min(look, count - 1) })
+    }
+
+    let mid = low.add(high).mul(0.5)
+    let reach = std.f64.max(high.sub(low).length() / 2.0, 1.0e-6)
+    let floor = low.y
+
+    // The sky, as evenly spread directions over the upper half, a little brighter overhead.
+    let dirs = Vec.with_capacity<Shade>(SKY)
+    let all = 0.0f64
+    for k in 0..SKY {
+        let y = (k.to_f64() + 0.5) / SKY.to_f64()
+        let (s, c) = std.f64.sin_cos(k.to_f64() * 2.399963229728653)
+        let flat = std.f64.sqrt(1.0 - y * y)
+        all = all + (0.55 + 0.45 * y) * y
+        dirs.push(Shade.new(v3(flat * c, y, flat * s), mid, reach * 1.03, MAP, 0))
+    }
+    let sky = Sky.new()
+    for d in dirs { sky.push(d, (0.55 + 0.45 * d.z.y) / all) }
+    let sun = Shade.new(v3(-0.42, 0.72, 0.55).unit(), mid, reach * 1.03, SUN, SUN * SUN)
+    let busy = Vec.filled<bool>((SUN / CELL) * (SUN / CELL), false)
+    for t in tris {
+        let b = t.a.add(t.ab)
+        let c = t.a.add(t.ac)
+        for k in 0..SKY { cover(mut sky.depth, k * MAP * MAP, MAP, dirs[k].of(t.a), dirs[k].of(b), dirs[k].of(c)) }
+        let pa = sun.of(t.a)
+        let pb = sun.of(b)
+        let pc = sun.of(c)
+        cover(mut sun.depth, 0, SUN, pa, pb, pc)
+        let cell = CELL.to_f64()
+        let x0 = std.f64.max(std.f64.min(pa.x, std.f64.min(pb.x, pc.x)) - 3.0, 0.0) / cell
+        let x1 = (std.f64.max(pa.x, std.f64.max(pb.x, pc.x)) + 3.0) / cell
+        let y0 = std.f64.max(std.f64.min(pa.y, std.f64.min(pb.y, pc.y)) - 3.0, 0.0) / cell
+        let y1 = (std.f64.max(pa.y, std.f64.max(pb.y, pc.y)) + 3.0) / cell
+        for j in y0.to_u64()..std.num.min(y1.to_u64() + 1, SUN / CELL) {
+            for i in x0.to_u64()..std.num.min(x1.to_u64() + 1, SUN / CELL) { busy[j * (SUN / CELL) + i] = true }
+        }
+    }
+    let light = Light { sky: move sky, sun: move sun, busy: move busy, reach: reach }
+
+    // Light on the floor, once for all views.
+    let wide = 96u64
+    let span = reach * 3.2
+    let pool = Vec.with_capacity<f64>(wide * wide)
+    for j in 0..wide {
+        for i in 0..wide {
+            let p = v3(mid.x + ((i.to_f64() + 0.5) / wide.to_f64() * 2.0 - 1.0) * span, floor, mid.z + ((j.to_f64() + 0.5) / wide.to_f64() * 2.0 - 1.0) * span)
+            pool.push(light.sky.on(p, v3(0.0, 1.0, 0.0), reach * 0.012))
+        }
+    }
+
+    let table = tones()
+    let empty = toned(table, back)
+    let blank: [u8; 3] = [(empty.x * 255.0 + 0.5).to_u8(), (empty.y * 255.0 + 0.5).to_u8(), (empty.z * 255.0 + 0.5).to_u8()]
+    let image = Vec.filled<u8>(views * size * size * 3, 0u8)
+    let to = 0u64
+    let half = 0.5
+    let far = reach / 0.2437
+    for eye_dir in eyes {
+        let eye = mid.add(eye_dir.mul(far))
+        let z = eye_dir.mul(-1.0)
+        let x = z.cross(v3(0.0, 1.0, 0.0)).unit()
+        if x.length() == 0.0 { x = v3(1.0, 0.0, 0.0) }
+        let y = x.cross(z)
+        // The model's sphere fills 94% of the picture.
+        let zoom = size.to_f64() * half / 0.2588 * std.f64.sqrt(1.0 - 0.2437 * 0.2437) * 0.94
+        let c0 = half * size.to_f64()
+        let depth = Vec.filled<f32>(size * size * 4, 0.0f32)
+        let seen = Vec.filled<u32>(size * size * 4, 0u32)
+        for k in 0..tris.len() {
+            let t = tris[k]
+            let pa = t.a.sub(eye)
+            let pb = pa.add(t.ab)
+            let pc = pa.add(t.ac)
+            let wa = 1.0 / pa.dot(z)
+            let wb = 1.0 / pb.dot(z)
+            let wc = 1.0 / pc.dot(z)
+            let a = v3(c0 + pa.dot(x) * wa * zoom, c0 - pa.dot(y) * wa * zoom, wa)
+            let b = v3(c0 + pb.dot(x) * wb * zoom, c0 - pb.dot(y) * wb * zoom, wb)
+            let c = v3(c0 + pc.dot(x) * wc * zoom, c0 - pc.dot(y) * wc * zoom, wc)
+            mark(mut depth, mut seen, size, a, b, c, (k + 1).to_u32())
+        }
+        for j in 0..size {
+            for i in 0..size {
+                let at = (j * size + i) * 4
+                if (seen[at] | seen[at + 1] | seen[at + 2] | seen[at + 3]) == 0u32 {
+                    let px = i.to_f64() + 0.5 - c0
+                    let py = c0 - j.to_f64() - 0.5
+                    if px * px + py * py >= c0 * c0 {
+                        for q in 0..3u64 { image[to + q] = blank[q] }
+                        to += 3
+                        continue
+                    }
+                }
+                let sum = v3(0.0, 0.0, 0.0)
+                let s = 0u64
+                while s < 4 {
+                    // Samples of one triangle share a colour, taken in the middle of the ones it covers.
+                    let id = seen[at + s]
+                    let sx = 0.0f64
+                    let sy = 0.0f64
+                    let n = 0.0f64
+                    while s < 4 {
+                        if seen[at + s] != id { break }
+                        sx = sx + DX[s]
+                        sy = sy + DY[s]
+                        n = n + 1.0
+                        s += 1
+                    }
+                    let px = i.to_f64() + sx / n - c0
+                    let py = c0 - j.to_f64() - sy / n
+                    let dir = x.mul(px / zoom).add(y.mul(py / zoom)).add(z).unit()
+                    let got = if id == 0 {
+                        // The floor fades out before the edge of the picture, so no shadow is cut off.
+                        let off = std.f64.sqrt(px * px + py * py) / c0
+                        if off >= 1.0 || dir.y > -0.02 { empty } else {
+                            let k = ground(pool, wide, span, mid, floor, light, eye, dir)
+                            if k > 0.999 { empty } else { toned(table, back.mul(1.0 + (k - 1.0) * (1.0 - std.f64.smoothstep(0.62, 1.0, off)))) }
+                        }
+                    } else {
+                        let t = tris[(id - 1).to_u64()]
+                        toned(table, shade(t, looks[t.look], light, eye, dir))
+                    }
+                    sum = sum.add(got.mul(n))
+                }
+                image[to] = (sum.x * 63.75 + 0.5).to_u8()
+                image[to + 1] = (sum.y * 63.75 + 0.5).to_u8()
+                image[to + 2] = (sum.z * 63.75 + 0.5).to_u8()
+                to += 3
+            }
+        }
+    }
+    out.b.push_bytes(image)
+}
+
+/// How much light the floor still gets where a line of sight meets it.
+@overflow(wrap) priv fn ground(pool: [f64], wide: u64, span: f64, mid: V3, floor: f64, light: Light, eye: V3, dir: V3) -> f64 {
+    let far = (floor - eye.y) / dir.y
+    if far <= 0.0 { return 1.0 }
+    let p = eye.add(dir.mul(far))
+    let u = ((p.x - mid.x) / span * 0.5 + 0.5) * wide.to_f64() - 0.5
+    let v = ((p.z - mid.z) / span * 0.5 + 0.5) * wide.to_f64() - 0.5
+    let edge = wide.to_f64() - 1.001
+    if u < 0.0 || v < 0.0 || u > edge || v > edge { return 1.0 }
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let fu = u - i.to_f64()
+    let fv = v - j.to_f64()
+    let a = pool[j * wide + i] * (1.0 - fu) + pool[j * wide + i + 1] * fu
+    let b = pool[(j + 1) * wide + i] * (1.0 - fu) + pool[(j + 1) * wide + i + 1] * fu
+    let sky = std.f64.min(a * (1.0 - fv) + b * fv, 1.0)
+    let sun = light.sunny(p, light.reach * 0.003)
+    0.55 * sky + 0.45 * sun
+}
+
+@overflow(wrap) priv fn mark(mut depth: [f32], mut seen: [u32], size: u64, a: V3, b: V3, c: V3, id: u32) {
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if area.abs() < 1.0e-12 { return }
+    let edge = size.to_f64()
+    let x0 = std.f64.clamp(std.f64.floor(std.f64.min(a.x, std.f64.min(b.x, c.x))), 0.0, edge).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.x, std.f64.max(b.x, c.x))), 0.0, edge).to_u64()
+    let y0 = std.f64.clamp(std.f64.floor(std.f64.min(a.y, std.f64.min(b.y, c.y))), 0.0, edge).to_u64()
+    let y1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.y, std.f64.max(b.y, c.y))), 0.0, edge).to_u64()
+    let k = 1.0 / area
+    let ux = (c.y - a.y) * k
+    let uy = (a.x - c.x) * k
+    let vx = (a.y - b.y) * k
+    let vy = (b.x - a.x) * k
+    let gx = ux * (b.z - a.z) + vx * (c.z - a.z)
+    let gy = uy * (b.z - a.z) + vy * (c.z - a.z)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let px = x.to_f64() - a.x
+            let py = y.to_f64() - a.y
+            let u = px * ux + py * uy
+            let v = px * vx + py * vy
+            let z = a.z + px * gx + py * gy
+            for s in 0..4u64 {
+                let su = u + DX[s] * ux + DY[s] * uy
+                let sv = v + DX[s] * vx + DY[s] * vy
+                if su >= 0.0 && sv >= 0.0 && su + sv <= 1.0 {
+                    let zz = (z + DX[s] * gx + DY[s] * gy).to_f32()
+                    let at = (y * size + x) * 4 + s
+                    if zz > depth[at] {
+                        depth[at] = zz
+                        seen[at] = id
+                    }
+                }
+            }
+        }
+    }
+}

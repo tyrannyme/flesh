@@ -1,0 +1,121 @@
+namespace modeler
+
+/// A mesh as triangles ready for a GLB: one run of vertices, and one run of indices for each material. Corners that
+/// agree on everything share a vertex.
+pub fn pack(m: Mesh, mut out: Block) {
+    let normals = m.corner_normals()
+    let tris = m.triangles()
+    let owner = m.owners()
+    let color = m.find(COLOR)
+    let uv = m.find(UV)
+    let n = m.corners.len()
+    let place = Vec.filled<u64>(n, NONE)
+    let head = Vec.filled<u64>(m.verts(), NONE)
+    let next = Vec.new<u64>()
+    let from = Vec.new<u64>()
+    for c in 0..n {
+        let v = m.corners[c]
+        let k = head[v]
+        while k != NONE {
+            let d = from[k]
+            let same = normals[c].dot(normals[d]) > 0.999999
+            if same { if color is .Some(l) { same = alike(m, l, c, d, owner) } }
+            if same { if uv is .Some(l) { same = alike(m, l, c, d, owner) } }
+            if same { break }
+            k = next[k]
+        }
+        if k == NONE {
+            k = from.len()
+            from.push(c)
+            next.push(head[v])
+            head[v] = k
+        }
+        place[c] = k
+    }
+    let most = 0u64
+    let mat = m.find(MATERIAL)
+    let of = Vec.filled<u64>(m.faces(), 0u64)
+    if mat is .Some(l) {
+        for f in 0..m.faces() {
+            of[f] = m.layers[l].data[f].to_u64()
+            most = std.num.max(most, of[f])
+        }
+    }
+    out.i.push(from.len().to_i32())
+    out.i.push((most + 1).to_i32())
+    out.i.push(if color.is_some() { 1 } else { 0 })
+    out.i.push(if uv.is_some() { 1 } else { 0 })
+    for c in from {
+        let p = m.corner(c)
+        for x in [p.x, p.y, p.z] { out.b.push_u32_le(x.to_f32().to_bits()) }
+    }
+    for c in from {
+        let p = normals[c]
+        for x in [p.x, p.y, p.z] { out.b.push_u32_le(x.to_f32().to_bits()) }
+    }
+    if color is .Some(l) {
+        for c in from {
+            let at = spot(m, l, c, owner)
+            for k in 0..4u64 {
+                let x = if k < m.layers[l].width { m.layers[l].data[at + k] } else { 1.0 }
+                out.b.push_u16_le((std.f64.clamp(x, 0.0, 1.0) * 65535.0 + 0.5).to_u16())
+            }
+        }
+    }
+    if uv is .Some(l) {
+        for c in from {
+            let at = spot(m, l, c, owner)
+            out.b.push_u32_le(m.layers[l].data[at].to_f32().to_bits())
+            // GLB counts V down from the top.
+            out.b.push_u32_le((1.0 - m.layers[l].data[at + 1]).to_f32().to_bits())
+        }
+    }
+    for k in 0..(most + 1) {
+        let count: i32 = 0
+        for t in 0..(tris.len() / 3) {
+            if of[owner[tris[t * 3]]] != k { continue }
+            let a = place[tris[t * 3]]
+            let b = place[tris[t * 3 + 1]]
+            let c = place[tris[t * 3 + 2]]
+            if a == b || b == c || a == c { continue }
+            for v in [a, b, c] { out.b.push_u32_le(v.to_u32()) }
+            count += 3
+        }
+        out.i.push(count)
+    }
+}
+
+/// Where a corner's value sits in a layer, whatever the layer is on.
+pub fn spot(m: Mesh, l: u64, c: u64, owner: [u64]) -> u64 {
+    let on = m.layers[l].on
+    (if on == ON_VERTEX { m.corners[c] } else if on == ON_FACE { owner[c] } else { c }) * m.layers[l].width
+}
+
+priv fn alike(m: Mesh, l: u64, c: u64, d: u64, owner: [u64]) -> bool {
+    let a = spot(m, l, c, owner)
+    let b = spot(m, l, d, owner)
+    for k in 0..m.layers[l].width {
+        if (m.layers[l].data[a + k] - m.layers[l].data[b + k]).abs() > 1.0e-6 { return false }
+    }
+    true
+}
+
+/// Bounds, volume, area, open edges, triangles.
+pub fn measure(m: Mesh, mut out: Block) {
+    let low = v3(std.f64.MAX, std.f64.MAX, std.f64.MAX)
+    let high = low.mul(-1.0)
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        low = v3(std.f64.min(low.x, p.x), std.f64.min(low.y, p.y), std.f64.min(low.z, p.z))
+        high = v3(std.f64.max(high.x, p.x), std.f64.max(high.y, p.y), std.f64.max(high.z, p.z))
+    }
+    let area = 0.0f64
+    for f in 0..m.faces() { area = area + m.area2(f).length() / 2.0 }
+    let open: i32 = 0
+    for t in m.twins() { if t == NONE { open += 1 } }
+    let sides = 0u64
+    for f in 0..m.faces() { sides += std.num.max(m.starts[f + 1] - m.starts[f], 2) - 2 }
+    for x in [low.x, low.y, low.z, high.x, high.y, high.z, m.volume(), area] { out.f.push(x) }
+    out.i.push(open)
+    out.i.push(sides.to_i32())
+}

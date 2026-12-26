@@ -7,3 +7,6 @@ __pycache__/
 *.o
 /out/
 /sample/
+*.wasm
+/examples/*.glb
+/examples/*.png

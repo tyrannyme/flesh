@@ -1,0 +1,164 @@
+namespace modeler
+
+/// What the kernel asks of whoever loaded it: take a result, or the reason there is none.
+extern service Host {
+    fn reply(f: [f64], i: [i32], b: [u8]) = "host_reply";
+    fn refuse(why: [u8]) = "host_refuse";
+}
+
+/// Numbers and meshes, in or out. Integers say how many and which; floats and bytes are what they count.
+pub struct Block { f: Vec<f64>, i: Vec<i32>, b: std.bytes.Bytes }
+
+pub fn Block.new() -> Block { Block { f: [], i: [], b: std.bytes.Bytes.new() } }
+
+/// Reads a block from the front.
+pub struct Reader { f: view [f64], i: view [i32], fat: u64, iat: u64 }
+
+pub fn Reader.int(mut r: Reader) -> i32 {
+    r.iat += 1
+    r.i[r.iat - 1]
+}
+pub fn Reader.count(mut r: Reader) -> u64 { r.int().to_u64() }
+pub fn Reader.num(mut r: Reader) -> f64 {
+    r.fat += 1
+    r.f[r.fat - 1]
+}
+pub fn Reader.nums(mut r: Reader, n: u64) -> Vec<f64> {
+    r.fat += n
+    r.f[(r.fat - n)..r.fat].to_vec()
+}
+pub fn Reader.point(mut r: Reader) -> V3 {
+    let x = r.num()
+    let y = r.num()
+    let z = r.num()
+    v3(x, y, z)
+}
+
+pub fn Reader.mesh(mut r: Reader) -> Mesh {
+    let nv = r.count()
+    let nf = r.count()
+    let nc = r.count()
+    let nl = r.count()
+    let m = Mesh { co: r.nums(nv * 3), starts: Vec.with_capacity<u64>(nf + 1), corners: Vec.with_capacity<u64>(nc), layers: [] }
+    for _i in 0..(nf + 1) { m.starts.push(r.count()) }
+    for _i in 0..nc {
+        let v = r.count()
+        m.corners.push(v)
+    }
+    for _i in 0..nl {
+        let id = r.int()
+        let on = r.int()
+        let width = r.count()
+        let mixes = r.int() != 0
+        let n = (if on == ON_VERTEX { nv } else if on == ON_FACE { nf } else { nc }) * width
+        m.layers.push(Layer { id: id, on: on, width: width, mixes: mixes, data: r.nums(n) })
+    }
+    m
+}
+
+pub fn Block.mesh(mut b: Block, m: Mesh) {
+    b.i.push(m.verts().to_i32())
+    b.i.push(m.faces().to_i32())
+    b.i.push(m.corners.len().to_i32())
+    b.i.push(m.layers.len().to_i32())
+    b.f.append_copy(m.co)
+    for s in m.starts { b.i.push(s.to_i32()) }
+    for c in m.corners { b.i.push(c.to_i32()) }
+    for l in m.layers {
+        b.i.push(l.id)
+        b.i.push(l.on)
+        b.i.push(l.width.to_i32())
+        b.i.push(if l.mixes { 1 } else { 0 })
+        b.f.append_copy(l.data)
+    }
+}
+
+const BOX: i32 = 1
+const LATHE: i32 = 2
+const SWEEP: i32 = 3
+const PRISM: i32 = 4
+const ICO: i32 = 5
+const LOFT: i32 = 6
+const EXPORT: i32 = 20
+const MEASURE: i32 = 21
+const DRAW: i32 = 22
+
+priv fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
+    match op {
+        BOX => {
+            let p = r.point()
+            out.mesh(box(p.x, p.y, p.z))
+        }
+        LATHE => {
+            let sides = r.count()
+            let looped = r.int() != 0
+            let n = r.count()
+            let profile = r.nums(n * 2)
+            out.mesh(lathe(profile, sides, looped))
+        }
+        SWEEP => {
+            let n = r.count()
+            let sides = r.count()
+            let looped = r.int() != 0
+            let up = r.point()
+            let path = r.nums(n * 3)
+            let scale = r.nums(n * 2)
+            let outline = r.nums(sides * 2)
+            out.mesh(sweep(path, scale, outline, up, looped))
+        }
+        PRISM => {
+            let n = r.count()
+            let depth = r.num()
+            let outline = r.nums(n * 2)
+            out.mesh(prism(outline, depth))
+        }
+        ICO => {
+            let steps = r.count()
+            let radius = r.num()
+            out.mesh(ico(radius, steps))
+        }
+        LOFT => {
+            let n = r.count()
+            let rows = r.count()
+            let looped = r.int() != 0
+            let low = r.int() != 0
+            let high = r.int() != 0
+            let points = r.nums(n * rows * 3)
+            out.mesh(loft(points, n, looped, low, high))
+        }
+        EXPORT => {
+            let m = r.mesh()
+            pack(m, mut out)
+        }
+        MEASURE => {
+            let m = r.mesh()
+            measure(m, mut out)
+        }
+        DRAW => draw(mut r, mut out)
+        _ => { return false }
+    }
+    true
+}
+
+@export("modeler_call") pub fn modeler_call(op: i32, f: [f64], i: [i32]) -> i32 needs { Host } {
+    let r = Reader { f: f, i: i, fat: 0, iat: 0 }
+    let out = Block.new()
+    if answer(op, mut r, mut out) {
+        Host.reply(out.f, out.i, out.b.view_of())
+        0
+    } else {
+        Host.refuse(b"the engine has no operation $op")
+        1
+    }
+}
+
+// The script's own maths, so that it gives the same numbers wherever it runs.
+@export("modeler_sin") pub fn modeler_sin(x: f64) -> f64 { std.f64.sin(x) }
+@export("modeler_cos") pub fn modeler_cos(x: f64) -> f64 { std.f64.cos(x) }
+@export("modeler_tan") pub fn modeler_tan(x: f64) -> f64 { std.f64.tan(x) }
+@export("modeler_asin") pub fn modeler_asin(x: f64) -> f64 { std.f64.asin(x) }
+@export("modeler_acos") pub fn modeler_acos(x: f64) -> f64 { std.f64.acos(x) }
+@export("modeler_atan2") pub fn modeler_atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+@export("modeler_exp") pub fn modeler_exp(x: f64) -> f64 { std.f64.exp(x) }
+@export("modeler_ln") pub fn modeler_ln(x: f64) -> f64 { std.f64.ln(x) }
+@export("modeler_pow") pub fn modeler_pow(x: f64, y: f64) -> f64 { std.f64.pow(x, y) }
