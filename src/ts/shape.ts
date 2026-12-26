@@ -566,7 +566,12 @@ export class Shape {
     const clear = [...new Set(ready.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [])].filter((k) => materials[k]!.glass > 0);
     // A function that can only see the place gets no more than that, and what it can't ask for isn't worked out.
     const alone = onlyPlace(f);
-    const r = call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, hard ? 1 : 0, alone ? 0 : 1, clear.length, ...clear], [ready.mesh]);
+    const kept = [...old.values()];
+    let [rougher, glowing, bumpy] = [kept.some((o) => o.finish), kept.some((o) => o.shine), kept.some((o) => o.bumps)];
+    // How open each place is goes into the picture of the finish. Without one, only `here` could ask for it.
+    const soon = !alone || rougher || /rough|metal/.test(String(f));
+    const laid = (less: 0 | 1 | 2) => call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, (hard ? 1 : 0) + less * 2, clear.length, ...clear], [ready.mesh]);
+    const r = laid(!alone ? 0 : soon ? 1 : 2);
     const mesh = r.mesh();
     const { f: under, i: places } = r.rest();
     // The numbers of each pixel: where it is, the way it faces, its colour, its edge and hollow, its place in the old picture, how open.
@@ -579,8 +584,6 @@ export class Shape {
     for (const k of new Set(before?.data ?? [0])) base.set(k, materials[k]!.name ? ([...materials[k]!.base] as [number, number, number]) : [1, 1, 1]);
     const finishes = new Uint8Array(size * size * 3).fill(255);
     const glows = new Uint8Array(size * size * 3);
-    const kept = [...old.values()];
-    let [rougher, glowing, bumpy] = [kept.some((o) => o.finish), kept.some((o) => o.shine), kept.some((o) => o.bumps)];
     const high = new Float32Array(size * size);
     const bright = Math.max(1, ...new Set(before?.data ?? [0]).values().flatMap((m) => materials[m]!.glow));
     const amount = (x: number) => Math.round(Math.min(Math.max(x, 0), 1) * 255);
@@ -637,7 +640,7 @@ export class Shape {
       made[7] = metal;
       made[8] = raised;
     };
-    const keep = (to: number, of: number, open: number, made: Float64Array) => {
+    const keep = (to: number, of: number, made: Float64Array) => {
       const full = base.get(of)!;
       for (let q = 0; q < 3; q++) {
         const c = Math.min(Math.max(made[q]!, 0), 1);
@@ -648,7 +651,6 @@ export class Shape {
         glows[to * 3 + q] = glow ? stored(glow / bright) : 0;
       }
       // In steps of a fiftieth, which nobody sees and which pack to half the size.
-      finishes[to * 3] = amount(Math.round(open * 50) / 50);
       finishes[to * 3 + 1] = amount(Math.round(made[6]! * 50) / 50);
       finishes[to * 3 + 2] = amount(Math.round(made[7]! * 50) / 50);
     };
@@ -662,11 +664,25 @@ export class Shape {
       ink(under, k * EACH, of);
       high[to] = made[8]!;
       spot[to] = k;
-      keep(to, of, under[k * EACH + OPEN]!, made);
+      keep(to, of, made);
     }
     // Where a pixel is far from the one beside it, an edge runs through it: four places inside it are asked, so that the edge is
     // smooth and not made of steps.
+    let opened = false;
+    const open = () => {
+      if (opened || (alone && !rougher)) return;
+      opened = true;
+      let from = under;
+      if (!soon) {
+        const again = laid(1);
+        again.mesh();
+        from = again.rest().f;
+      }
+      for (let k = 0; k < n; k++) finishes[places[k * 2]! * 3] = amount(Math.round(from[k * EACH + OPEN]! * 50) / 50);
+    };
+    open();
     if (!hard) smoothed();
+    open();
     const marks = new Int32Array(3 + n * 4);
     marks.set([size, (rougher ? 1 : 0) + (glowing ? 2 : 0) + (bumpy ? 4 : 0), n]);
     const spots = new Float64Array(bumpy ? n * 4 : 0);
@@ -716,7 +732,7 @@ export class Shape {
           ink(inside, 0, of);
           for (let q = 0; q < 8; q++) sum[q]! += (q < 3 ? Math.min(Math.max(made[q]!, 0), 1) : made[q]!) / 4;
         }
-        keep(to, of, under[k * EACH + OPEN]!, sum);
+        keep(to, of, sum);
       }
     }
   }

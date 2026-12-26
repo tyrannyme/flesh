@@ -156,11 +156,11 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let size = r.count()
             let reach = r.num()
             let clear = Vec.new<u64>()
-            let even = r.int() != 0
-            let bends = r.int() != 0
+            // 1 for even, and 2 or 4 more for what to leave out.
+            let kind = r.count()
             let count = r.count()
             for _k in 0..count { clear.push(r.count()) }
-            unwrap(r.mesh(), size, reach, even, bends, clear, mut out)
+            unwrap(r.mesh(), size, reach, kind % 2 == 1, kind / 2, clear, mut out)
         }
         WORN => worn(mut r, mut out)
         FINISH => finish(mut r, mut out)
