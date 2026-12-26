@@ -20,7 +20,8 @@ A `!` is a fault that shows in a game: a piece that hangs in the air, two surfac
 Each says where. The model is finished when none is left, or when it is meant.
 
 For a closer look, `flesh chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
-does the same for a place: x, y, z and how many metres across. `--only legs,seat` draws those parts alone, to see what the
+does the same for a place: x, y, z and how many metres across. Say `--close` once for each place you want to see, and one run
+shows them all. `--only legs,seat` draws those parts alone, to see what the
 others hide.
 
 ## How it thinks

@@ -7,7 +7,9 @@ import type { Point } from "./shape.ts";
 const began = performance.now();
 const args = process.argv.slice(2);
 const values: Record<string, string> = {};
-for (const flag of ["--close", "--only", "--at"]) {
+const closes: string[] = [];
+for (let at = 0; (at = args.indexOf("--close")) >= 0; ) closes.push(args.splice(at, 2)[1] ?? "");
+for (const flag of ["--only", "--at"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
@@ -19,6 +21,7 @@ if (!file || args.includes("--help")) {
   flesh guide        every word a script can use
 
   --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
+                       say it again for each place you want to see: one run shows them all
   --only door,frame    also a picture of these parts alone, to see what the others hide
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
 `);
@@ -77,7 +80,7 @@ try {
   if (strip) {
     fs.writeFileSync(`${to}-at.png`, png(moments(strip)));
     drawn.push(`${to}-at.png`);
-  } else if (Object.keys(values).length) {
+  } else if (closes.length || Object.keys(values).length) {
     const all = flat(parts);
     const named = (text: string) =>
       text.split(",").flatMap((n) => {
@@ -86,19 +89,24 @@ try {
         return found;
       });
     const only = values["--only"] ? named(values["--only"]).map((p) => ({ name: p.name, shape: p.shape, parts: [] })) : parts;
-    const place = values["--close"]?.split(",").map(Number);
-    let frame;
-    if (place?.length === 4 && place.every(Number.isFinite)) {
-      const [x, y, z, wide] = place as [number, number, number, number];
-      frame = { low: [x - wide / 2, y - wide / 2, z - wide / 2] as Point, high: [x + wide / 2, y + wide / 2, z + wide / 2] as Point };
-    } else if (values["--close"]) {
-      const near = named(values["--close"]).map((p) => p.shape.bounds);
+    const framed = (close: string) => {
+      const place = close.split(",").map(Number);
+      if (place.length === 4 && place.every(Number.isFinite)) {
+        const [x, y, z, wide] = place as [number, number, number, number];
+        return { low: [x - wide / 2, y - wide / 2, z - wide / 2] as Point, high: [x + wide / 2, y + wide / 2, z + wide / 2] as Point };
+      }
+      const near = named(close).map((p) => p.shape.bounds);
       const far = (end: "low" | "high", pick: (...x: number[]) => number): Point => [pick(...near.map((b) => b[end][0])), pick(...near.map((b) => b[end][1])), pick(...near.map((b) => b[end][2]))];
-      frame = { low: far("low", Math.min), high: far("high", Math.max) };
-    }
-    const extra = `${to}-${values["--close"] || values["--only"] ? "close" : "at"}.png`;
-    fs.writeFileSync(extra, png(picture(only, frame ? { frame } : {})));
-    drawn.push(extra);
+      return { low: far("low", Math.min), high: far("high", Math.max) };
+    };
+    // One row for each close-up.
+    const rows = closes.length ? closes.map((c) => picture(only, { frame: framed(c) })) : [picture(only)];
+    const { width } = rows[0]!;
+    const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
+    rows.reduce((at, r) => (rgb.set(r.rgb, at), rgb.fill(255, at, at && at + width * 4 * 3), at + r.rgb.length), 0);
+    const extra = `${to}-${closes.length || values["--only"] ? "close" : "at"}.png`;
+    fs.writeFileSync(extra, png({ width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
+    drawn.push(rows.length > 1 ? `${extra}  rows from the top: ${closes.join("; ")}` : extra);
   }
   for (const note of [...notes, ...(motion?.notes ?? [])]) console.log(`! ${note}`);
   for (const idea of ideas) console.log(`? ${idea}`);
