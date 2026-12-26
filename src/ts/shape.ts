@@ -1,9 +1,24 @@
+import { png, unpng } from "./png.ts";
 import { call, COLOR, CREASE, MATERIAL, maths, op, UV, type Layer, type Mesh } from "./kernel.ts";
 
 export type Point = readonly [x: number, y: number, z: number];
 export type Flat = readonly [x: number, y: number];
-/** `"#rrggbb"` or `"#rgb"`, as on a screen. */
-export type Color = string;
+/** `"#rrggbb"` or `"#rgb"`, as on a screen, or what `mix` makes. */
+export type Color = string | Mixed;
+/** Amounts of red, green and blue light. */
+export type Mixed = readonly [r: number, g: number, b: number];
+
+/** What a surface is like at the place being painted. */
+export interface Here {
+  /** The colour there now. */
+  color: Mixed;
+  /** The way the surface faces: `[0, 1, 0]` is straight up. */
+  normal: Point;
+  /** 0 where it is flat, up to 1 on a sharp edge, where paint wears off. */
+  edge: number;
+  /** 0 where it is flat, up to 1 in a tight corner or where two parts meet, where dirt stays. */
+  hollow: number;
+}
 
 const sin = maths("sin");
 const cos = maths("cos");
@@ -72,6 +87,10 @@ export function material(
 const WHITE = [1, 1, 1, 1] as const;
 const light = new Map<string, readonly [number, number, number, number]>();
 export function linear(color: Color): readonly [number, number, number, number] {
+  if (typeof color !== "string") {
+    if (!Array.isArray(color) || color.length < 3 || !color.every(Number.isFinite)) throw new Error(`${JSON.stringify(color)} is not a colour. Write it as "#rrggbb", or use mix(a, b, 0.5).`);
+    return [color[0], color[1], color[2], 1];
+  }
   let found = light.get(color);
   if (found) return found;
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1];
@@ -342,12 +361,41 @@ export class Shape {
       return [0, 1, 2].map((c) => stops[k]![c]! + (stops[k + 1]![c]! - stops[k]![c]!) * (t - k));
     });
   }
-  /** A colour chosen for each point. Return nothing to leave the colour there. */
-  paint(f: (p: Point) => Color | undefined | void): Shape {
+  /** A colour chosen for each corner point, blending between them. With `size`, one for each pixel of a picture that many pixels
+   * wide, laid over the whole shape: then `here` also tells where its edges and hollows are. Return nothing to leave the colour. */
+  paint(f: (p: Point, here: Here) => Color | undefined | void, size?: number | { size: number; reach?: number; hard?: boolean }): Shape {
+    if (size !== undefined) return this.#picture(f, typeof size === "number" ? { size } : size);
     return this.#paint((p, had) => {
-      const c = f(p);
+      const c = f(p, { color: had, normal: [0, 0, 0], edge: 0, hollow: 0 });
       return c ? linear(c) : had;
     });
+  }
+  #picture(f: (p: Point, here: Here) => Color | undefined | void, { size, reach, hard }: { size: number; reach?: number; hard?: boolean }): Shape {
+    if (![16, 32, 64, 128, 256, 512, 1024, 2048].includes(size)) throw new Error(`paint: a picture of ${size} pixels doesn't work everywhere. Use 256, 512 or 1024.`);
+    const before = this.mesh.layers.find((l) => l.id === MATERIAL);
+    const old = materials[before ? before.data[0]! : 0]!.image;
+    const had = old && unpng(old.png);
+    const r = call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size], [this.#paint((_, c) => c).mesh]);
+    const mesh = r.mesh();
+    const { f: under, i: places } = r.rest();
+    const rgb = new Uint8Array(size * size * 3);
+    const done = new Uint8Array(size * size);
+    for (let k = 0, at = 0; k < places.length; k++, at += 13) {
+      let color: Mixed = [under[at + 6]!, under[at + 7]!, under[at + 8]!];
+      if (had) {
+        const wrap = (x: number, n: number) => Math.min(Math.floor((x - Math.floor(x)) * n), n - 1);
+        const from = (wrap(under[at + 12]!, had.height) * had.width + wrap(under[at + 11]!, had.width)) * 4;
+        color = [color[0] * LIGHT[had.rgba[from]!]!, color[1] * LIGHT[had.rgba[from + 1]!]!, color[2] * LIGHT[had.rgba[from + 2]!]!];
+      }
+      const picked = f([under[at]!, under[at + 1]!, under[at + 2]!], { color, normal: [under[at + 3]!, under[at + 4]!, under[at + 5]!], edge: under[at + 9]!, hollow: under[at + 10]! });
+      const c = picked ? linear(picked) : color;
+      const to = places[k]!;
+      done[to] = 1;
+      for (let q = 0; q < 3; q++) rgb[to * 3 + q] = stored(c[q]!);
+    }
+    spread(rgb, done, size);
+    const image: Texture = { name: "paint", png: png({ width: size, height: size, rgb }), ...(hard ? { hard } : {}) };
+    return new Shape(mesh, this.origin).#material({ base: [1, 1, 1], image });
   }
 
   /** A colour chosen for each whole face, from its middle. Return nothing to leave the colour there. */
@@ -615,4 +663,89 @@ export function random(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** The light of every stored value of a pixel. */
+const LIGHT = Array.from({ length: 256 }, (_, k) => (k / 255 <= 0.04045 ? k / 255 / 12.92 : pow((k / 255 + 0.055) / 1.055, 2.4)));
+const STORED = Uint8Array.from({ length: 4097 }, (_, k) => Math.round(255 * (k / 4096 <= 0.0031308 ? (k / 4096) * 12.92 : 1.055 * pow(k / 4096, 1 / 2.4) - 0.055)));
+/** Light as a stored value. The darkest colours change fastest, so they are worked out. */
+const stored = (x: number): number =>
+  x >= 1 ? 255 : x <= 0 ? 0 : x < 0.02 ? Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055)) : STORED[Math.round(x * 4096)]!;
+
+/** Carries colours a few pixels past the edge of what is painted, and their average everywhere else, so no seam shows. */
+function spread(rgb: Uint8Array, done: Uint8Array, size: number): void {
+  const sum = [0, 0, 0];
+  let count = 0;
+  for (let k = 0; k < done.length; k++) {
+    if (!done[k]) continue;
+    count++;
+    for (let q = 0; q < 3; q++) sum[q]! += rgb[k * 3 + q]!;
+  }
+  for (let pass = 1; pass < 5; pass++)
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const k = y * size + x;
+        if (done[k]) continue;
+        let [r, g, b, n] = [0, 0, 0, 0];
+        for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
+          for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) {
+            const o = j * size + i;
+            if (!done[o] || done[o]! > pass) continue;
+            r += rgb[o * 3]!;
+            g += rgb[o * 3 + 1]!;
+            b += rgb[o * 3 + 2]!;
+            n++;
+          }
+        if (!n) continue;
+        rgb.set([r / n, g / n, b / n], k * 3);
+        done[k] = pass + 1;
+      }
+  for (let k = 0; k < done.length; k++) if (!done[k]) rgb.set(sum.map((s) => s / Math.max(count, 1)), k * 3);
+}
+
+/** Between two colours: 0 is all `a`, 1 is all `b`. */
+export function mix(a: Color, b: Color, amount: number): Mixed {
+  const [from, to] = [linear(a), linear(b)];
+  const t = Math.min(Math.max(amount, 0), 1);
+  return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
+}
+
+/** A number from 0 to 1 for each corner of a grid. */
+function grain(x: number, y: number, z: number, seed: number): number {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1440662683) ^ Math.imul(seed + 1, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1103515245);
+  h = Math.imul(h ^ (h >>> 16), 1540483477);
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+}
+const ease = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+
+/** Cloudy chance, from 0 to 1, in blotches about `size` metres across. `[x, y * 0.1, z]` as the place stretches it into grain. */
+export function noise(p: Point, size = 0.1, seed = 0): number {
+  let scale = 1 / need("noise", "size", size, 1e-9);
+  let sum = 0;
+  let part = 1;
+  for (let k = 0; k < 3; k++) {
+    const x = p[0] * scale + k * 17.3;
+    const y = p[1] * scale + k * 9.1;
+    const z = p[2] * scale + k * 5.7;
+    const [i, j, l] = [Math.floor(x), Math.floor(y), Math.floor(z)];
+    const fx = ease(x - i);
+    const fy = ease(y - j);
+    const fz = ease(z - l);
+    const a = grain(i, j, l, seed);
+    const b = grain(i, j + 1, l, seed);
+    const c = grain(i, j, l + 1, seed);
+    const d = grain(i, j + 1, l + 1, seed);
+    const e = a + (grain(i + 1, j, l, seed) - a) * fx;
+    const f = b + (grain(i + 1, j + 1, l, seed) - b) * fx;
+    const g = c + (grain(i + 1, j, l + 1, seed) - c) * fx;
+    const h = d + (grain(i + 1, j + 1, l + 1, seed) - d) * fx;
+    const near = e + (f - e) * fy;
+    sum += (near + (g + (h - g) * fy - near) * fz) * part;
+    part /= 2;
+    scale *= 2.03;
+  }
+  // Averages crowd the middle. This spreads them out again.
+  const t = Math.min(Math.max((sum / 1.75 - 0.5) * 1.6 + 0.5, 0), 1);
+  return t * t * (3 - 2 * t);
 }

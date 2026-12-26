@@ -105,6 +105,24 @@ ring(0.3, 0.05).of(gold);
 A `material` has a name, and a game finds it by that name: use one for whatever may be recoloured or animated. For
 everything else, `.color()` is enough, and one material for the whole model draws fastest.
 
+### Painted pictures
+
+`.paint(f)` colours corner points, so it is as fine as the mesh. `.paint(f, 512)` lays a picture of 512 pixels over the whole
+shape and calls `f` for each of them. `here` says what the surface is like there, for wear, dirt, moss, grain and stripes:
+
+```ts
+const crate = join(planks, frame).color("#8a5a34").paint(([x, y, z], here) => {
+  let c = mix(here.color, "#5d3a20", noise([x * 0.15, y, z], 0.03)); // grain along x: blotches of 3 cm, stretched
+  c = mix(c, "#d9b184", here.edge);                                 // rubbed pale on the edges
+  return mix(c, "#2c2018", here.hollow);                            // dirt in corners and where parts meet
+}, 512);
+```
+
+`here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1. `mix(a, b, amount)` blends two
+colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. Join what belongs together first, colour its parts, and
+paint once: one picture for a whole prop is best. Keep it quiet: broad, soft changes read better in a game than speckles.
+Hard shapes, such as a stripe or a badge, come out sharper as geometry.
+
 `lathe` and `loft` take `colors`, one for each step of the profile. A list in place of a colour repeats around it:
 `["#fff", "#222"]` is a checker.
 

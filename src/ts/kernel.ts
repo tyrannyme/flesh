@@ -24,7 +24,7 @@ export const MATERIAL = 4;
 export const SHARP = 5;
 export const NORMAL = 6;
 
-export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22 } as const;
+export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22, unwrap: 23 } as const;
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -83,6 +83,8 @@ export class Reply {
   }
   int = () => this.i[this.iat++]!;
   num = () => this.f[this.fat++]!;
+  /** What has not been read yet. */
+  rest = () => ({ f: this.f.subarray(this.fat), i: this.i.subarray(this.iat) });
   private ints = (n: number) => this.i.subarray(this.iat, (this.iat += n));
   private nums = (n: number) => this.f.subarray(this.fat, (this.fat += n));
   mesh(): Mesh {

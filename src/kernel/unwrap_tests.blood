@@ -1,0 +1,46 @@
+namespace modeler
+
+/// Lays it out and checks that every pixel belongs to one place: the faces' areas in the picture add up to what is covered.
+priv fn lies_flat(m: Mesh, size: u64) -> bool {
+    let out = Block.new()
+    unwrap(m, size, 0.02, mut out)
+    let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
+    let made = r.mesh()
+    let covered = (out.i.len() - r.iat).to_f64()
+    let sum = 0.0f64
+    if made.find(UV) is .Some(l) {
+        let uv = made.layers[l].data
+        for x in uv { if x < 0.0 || x > 1.0 { return false } }
+        for f in 0..made.faces() {
+            let twice = 0.0f64
+            for c in made.starts[f]..made.starts[f + 1] {
+                let d = if c + 1 == made.starts[f + 1] { made.starts[f] } else { c + 1 }
+                twice = twice + uv[c * 2] * uv[d * 2 + 1] - uv[d * 2] * uv[c * 2 + 1]
+            }
+            sum = sum + twice.abs() / 2.0
+        }
+    } else { return false }
+    let full = (size * size).to_f64()
+    let share = covered / full
+    // Pixels at the borders make the two differ a little.
+    share > 0.3 && share < 1.0 && (share - sum).abs() < 0.05
+}
+
+test "a picture covers a box, a ball, a ring and a spiral, no place twice" {
+    assert lies_flat(bevel(box(1.0, 0.6, 0.3), 0.05, 3, 40.0, true), 256)
+    assert lies_flat(ico(0.5, 6), 256)
+    // A flat spiral that climbs over itself, all of it facing up: one chart would cover itself.
+    let points = Vec.new<f64>()
+    for k in 0..60u64 {
+        let a = TURN * k.to_f64() / 20.0
+        for far in [0.2f64, 0.5f64] {
+            points.push(far * std.f64.cos(a))
+            points.push(k.to_f64() * 0.02)
+            points.push(-far * std.f64.sin(a))
+        }
+    }
+    let m = Mesh.empty()
+    for k in 0..(points.len() / 3) { m.vert(v3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2])) }
+    for k in 0..59u64 { m.face([k * 2, k * 2 + 1, k * 2 + 3, k * 2 + 2]) }
+    assert lies_flat(m, 256)
+}

@@ -1,0 +1,431 @@
+namespace modeler
+
+// Lays a surface out flat, so a picture can be painted on it, and says what is under every pixel of that picture.
+//
+// Faces that look about the same way and hang together form a chart. Each chart is laid on the plane it faces, turned to the
+// smallest box, and the boxes are packed on a skyline. All keep one scale, so a pixel is as large everywhere. A chart that
+// covers itself is split where it does, so no two places of the surface share a pixel.
+
+/// Empty pixels around a chart, so a blended neighbour never shows.
+const GAP: u64 = 2
+/// Faces join a chart while they look its way within about 50 degrees.
+const WITH: f64 = 0.64
+
+@derive(Copy)
+struct Laid { u: f64, v: f64 }
+/// Where a chart lies: its two directions in space, its lowest corner along them, its size, and its place in the picture.
+@derive(Copy)
+struct Chart { x: V3, y: V3, u: f64, v: f64, wide: f64, high: f64, px: u64, py: u64 }
+
+/// What is under a pixel.
+@derive(Copy)
+struct Under { chart: u32, p: V3, n: V3, c: V3, old: Laid }
+
+/// The mesh with its places in a picture of `size` pixels as UV, and every pixel it covers: which one, then where it is, the way
+/// it faces, its colour, how much the surface falls away or closes in around it within `reach`, and its place in the picture it had.
+@overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, mut out: Block) {
+    let flat = m.normals()
+    let chart_of = charts(m, flat)
+    let tri = m.triangles()
+    let owner = m.owners()
+    let normals = m.corner_normals()
+    let place = Vec.filled<Laid>(m.corners.len(), Laid { u: 0.0, v: 0.0 })
+    let ink = Vec.with_capacity<V3>(m.corners.len())
+    let color = m.find(COLOR)
+    for c in 0..m.corners.len() {
+        if color is .Some(l) {
+            let at = spot(m, l, c, owner)
+            ink.push(v3(m.layers[l].data[at], m.layers[l].data[at + 1], m.layers[l].data[at + 2]))
+        } else { ink.push(v3(1.0, 1.0, 1.0)) }
+    }
+    let was = Vec.with_capacity<Laid>(m.corners.len())
+    let had = m.find(UV)
+    for c in 0..m.corners.len() {
+        if had is .Some(l) {
+            let at = spot(m, l, c, owner)
+            was.push(Laid { u: m.layers[l].data[at], v: m.layers[l].data[at + 1] })
+        } else { was.push(Laid { u: 0.0, v: 0.0 }) }
+    }
+    let empty = Under { chart: 0u32, p: v3(0.0, 0.0, 0.0), n: v3(0.0, 0.0, 0.0), c: v3(0.0, 0.0, 0.0), old: Laid { u: 0.0, v: 0.0 } }
+    let seen = Vec.new<Under>()
+    for round in 0..8u64 {
+        let count = 0u64
+        for k in chart_of { count = std.num.max(count, k + 1) }
+        let list = lay(m, flat, chart_of, count)
+        let scale = arrange_boxes(mut list, size)
+        for f in 0..m.faces() {
+            let h = list[chart_of[f]]
+            for c in m.starts[f]..m.starts[f + 1] {
+                let p = m.corner(c)
+                place[c] = Laid { u: h.px.to_f64() + (p.dot(h.x) - h.u) * scale, v: h.py.to_f64() + (p.dot(h.y) - h.v) * scale }
+            }
+        }
+        seen = Vec.filled<Under>(size * size, empty)
+        // Two places of one chart in one pixel, further apart than neighbours can be.
+        let far = 4.0 / std.f64.max(scale, 1.0e-300)
+        let moved = Vec.filled<bool>(m.faces(), false)
+        let clash = false
+        for t in 0..(tri.len() / 3) {
+            let (a, b, c) = (tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2])
+            let f = owner[a]
+            let (pa, pb, pc) = (place[a], place[b], place[c])
+            let area = (pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u)
+            if area.abs() < 1.0e-12 { continue }
+            let edge = size.to_f64()
+            let x0 = std.f64.clamp(std.f64.floor(std.f64.min(pa.u, std.f64.min(pb.u, pc.u))), 0.0, edge).to_u64()
+            let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(pa.u, std.f64.max(pb.u, pc.u))), 0.0, edge).to_u64()
+            let y0 = std.f64.clamp(std.f64.floor(std.f64.min(pa.v, std.f64.min(pb.v, pc.v))), 0.0, edge).to_u64()
+            let y1 = std.f64.clamp(std.f64.ceil(std.f64.max(pa.v, std.f64.max(pb.v, pc.v))), 0.0, edge).to_u64()
+            let id = (chart_of[f] + 1).to_u32()
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let px = x.to_f64() + 0.5 - pa.u
+                    let py = y.to_f64() + 0.5 - pa.v
+                    let s = (px * (pc.v - pa.v) - py * (pc.u - pa.u)) / area
+                    let q = (py * (pb.u - pa.u) - px * (pb.v - pa.v)) / area
+                    if s < -1.0e-9 || q < -1.0e-9 || s + q > 1.0 + 1.0e-9 { continue }
+                    let w = 1.0 - s - q
+                    let p = m.corner(a).mul(w).add(m.corner(b).mul(s)).add(m.corner(c).mul(q))
+                    let under = seen[y * size + x]
+                    if under.chart == id && under.p.sub(p).length() > far {
+                        moved[f] = true
+                        clash = true
+                        continue
+                    }
+                    if under.chart != 0u32 { continue }
+                    seen[y * size + x] = Under {
+                        chart: id, p: p,
+                        n: normals[a].mul(w).add(normals[b].mul(s)).add(normals[c].mul(q)).unit(),
+                        c: ink[a].mul(w).add(ink[b].mul(s)).add(ink[c].mul(q)),
+                        old: Laid { u: was[a].u * w + was[b].u * s + was[c].u * q, v: was[a].v * w + was[b].v * s + was[c].v * q },
+                    }
+                }
+            }
+        }
+        if !clash || round == 7 { break }
+        // What lay on top of its own chart gets one of its own.
+        let next = Vec.filled<u64>(count, NONE)
+        let total = count
+        for f in 0..m.faces() {
+            if !moved[f] { continue }
+            if next[chart_of[f]] == NONE {
+                next[chart_of[f]] = total
+                total += 1
+            }
+            chart_of[f] = next[chart_of[f]]
+        }
+    }
+
+    let kept = Mesh { co: m.co.clone(), starts: m.starts.clone(), corners: m.corners.clone(), layers: [] }
+    for l in m.layers { if l.id != UV && l.id != COLOR { kept.layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: l.data.clone() }) } }
+    let uv = Vec.with_capacity<f64>(m.corners.len() * 2)
+    for p in place {
+        uv.push(p.u / size.to_f64())
+        uv.push(1.0 - p.v / size.to_f64())
+    }
+    kept.layers.push(Layer { id: UV, on: ON_CORNER, width: 2, mixes: true, data: move uv })
+    out.mesh(kept)
+
+    let field = Field.of(m, tri, flat, owner, reach)
+    for k in 0..seen.len() {
+        let u = seen[k]
+        if u.chart == 0u32 { continue }
+        out.i.push(k.to_i32())
+        let bend = field.bend(u.p, u.n)
+        for x in [u.p.x, u.p.y, u.p.z, u.n.x, u.n.y, u.n.z, u.c.x, u.c.y, u.c.z, std.f64.max(-bend, 0.0), std.f64.max(bend, 0.0), u.old.u, u.old.v] { out.f.push(x) }
+    }
+}
+
+/// Which chart each face is in. Charts grow from the largest face that has none.
+@overflow(wrap) priv fn charts(m: Mesh, flat: [V3]) -> Vec<u64> {
+    let twin = m.twins()
+    let owner = m.owners()
+    let big = [m.area2(f).length() for f in 0..m.faces()]
+    let order = Vec.with_capacity<u64>(m.faces())
+    for f in 0..m.faces() { order.push(f) }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(big[b], big[a], a, b) }
+    let chart = Vec.filled<u64>(m.faces(), NONE)
+    let count = 0u64
+    let queue = Vec.new<u64>()
+    for seed in order {
+        if chart[seed] != NONE { continue }
+        chart[seed] = count
+        queue.clear()
+        queue.push(seed)
+        let at = 0u64
+        while at < queue.len() {
+            let f = queue[at]
+            at += 1
+            for c in m.starts[f]..m.starts[f + 1] {
+                if twin[c] == NONE { continue }
+                let g = owner[twin[c]]
+                if chart[g] != NONE || flat[g].dot(flat[seed]) < WITH { continue }
+                chart[g] = count
+                queue.push(g)
+            }
+        }
+        count += 1
+    }
+    chart
+}
+
+/// Lays every chart on the plane it faces, turned so its box is the smallest.
+@overflow(wrap) priv fn lay(m: Mesh, flat: [V3], chart_of: [u64], count: u64) -> Vec<Chart> {
+    let up = Vec.filled<V3>(count, v3(0.0, 0.0, 0.0))
+    let long = Vec.filled<V3>(count, v3(0.0, 0.0, 0.0))
+    let first = Vec.filled<u64>(count, NONE)
+    let big = Vec.filled<f64>(count, -1.0)
+    for f in 0..m.faces() {
+        let k = chart_of[f]
+        let a = m.area2(f)
+        up[k] = up[k].add(a)
+        if a.length() > big[k] {
+            big[k] = a.length()
+            first[k] = f
+        }
+        for c in m.starts[f]..m.starts[f + 1] {
+            let e = m.corner(if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }).sub(m.corner(c))
+            if e.length() > long[k].length() { long[k] = e }
+        }
+    }
+    let x = Vec.with_capacity<V3>(count)
+    let y = Vec.with_capacity<V3>(count)
+    for k in 0..count {
+        // The middle way of all its faces, unless one of them would then stand on edge.
+        up[k] = up[k].unit()
+        if first[k] != NONE && up[k].dot(flat[first[k]]) < 0.5 { up[k] = flat[first[k]] }
+        if up[k].length() < 0.5 { up[k] = v3(0.0, 1.0, 0.0) }
+        let side = long[k].sub(up[k].mul(long[k].dot(up[k]))).unit()
+        if side.length() < 0.5 { side = up[k].square() }
+        x.push(side)
+        y.push(up[k].cross(side))
+    }
+    let turns = 12u64
+    let low_u = Vec.filled<f64>(count * turns, 1.0e30)
+    let high_u = Vec.filled<f64>(count * turns, -1.0e30)
+    let low_v = Vec.filled<f64>(count * turns, 1.0e30)
+    let high_v = Vec.filled<f64>(count * turns, -1.0e30)
+    let cos = [std.f64.cos(TURN * t.to_f64() / 48.0) for t in 0..turns]
+    let sin = [std.f64.sin(TURN * t.to_f64() / 48.0) for t in 0..turns]
+    for f in 0..m.faces() {
+        let k = chart_of[f]
+        for c in m.starts[f]..m.starts[f + 1] {
+            let p = m.corner(c)
+            let a = p.dot(x[k])
+            let b = p.dot(y[k])
+            for t in 0..turns {
+                let u = a * cos[t] + b * sin[t]
+                let v = b * cos[t] - a * sin[t]
+                let at = k * turns + t
+                low_u[at] = std.f64.min(low_u[at], u)
+                high_u[at] = std.f64.max(high_u[at], u)
+                low_v[at] = std.f64.min(low_v[at], v)
+                high_v[at] = std.f64.max(high_v[at], v)
+            }
+        }
+    }
+    let list = Vec.with_capacity<Chart>(count)
+    for k in 0..count {
+        let best = k * turns
+        for t in 1..turns {
+            let at = k * turns + t
+            if (high_u[at] - low_u[at]) * (high_v[at] - low_v[at]) < (high_u[best] - low_u[best]) * (high_v[best] - low_v[best]) * 0.999 { best = at }
+        }
+        let t = best - k * turns
+        let ax = x[k].mul(cos[t]).add(y[k].mul(sin[t]))
+        let ay = y[k].mul(cos[t]).sub(x[k].mul(sin[t]))
+        let h = Chart { x: ax, y: ay, u: low_u[best], v: low_v[best], wide: std.f64.max(high_u[best] - low_u[best], 0.0), high: std.f64.max(high_v[best] - low_v[best], 0.0), px: 0, py: 0 }
+        // Lying down packs better.
+        if h.high > h.wide { h = Chart { x: ay, y: ax.mul(-1.0), u: low_v[best], v: -high_u[best], wide: h.high, high: h.wide, px: 0, py: 0 } }
+        list.push(h)
+    }
+    list
+}
+
+/// Gives every chart its place, at the largest scale that fits, and returns that scale in pixels for a metre.
+@overflow(wrap) priv fn arrange_boxes(mut list: Vec<Chart>, size: u64) -> f64 {
+    let order = Vec.with_capacity<u64>(list.len())
+    let area = 0.0f64
+    let widest = 1.0e-300
+    for k in 0..list.len() {
+        order.push(k)
+        area = area + list[k].wide * list[k].high
+        widest = std.f64.max(widest, list[k].wide)
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(list[b].high, list[a].high, a, b) }
+    let low = 0.0f64
+    let high = std.f64.min(size.to_f64() / widest, size.to_f64() / std.f64.sqrt(std.f64.max(area, 1.0e-300)))
+    for _step in 0..18 {
+        let mid = (low + high) / 2.0
+        if settle(mut list, order, size, mid) { low = mid } else { high = mid }
+    }
+    // Too many charts for so small a picture: what is left over shares the first pixels.
+    if !settle(mut list, order, size, low) { for k in 0..list.len() { if list[k].px == NONE { 
+        list[k].px = 0
+        list[k].py = 0
+    } } }
+    low
+}
+
+/// Puts the boxes, highest first, where the skyline is lowest.
+@overflow(wrap) priv fn settle(mut list: Vec<Chart>, order: [u64], size: u64, scale: f64) -> bool {
+    // The skyline, as steps: where each begins and how high it stands.
+    let at: Vec<u64> = [0]
+    let top: Vec<u64> = [0]
+    let fits = true
+    for k in order {
+        let wide = std.f64.ceil(list[k].wide * scale).to_u64() + GAP + 1
+        let high = std.f64.ceil(list[k].high * scale).to_u64() + GAP + 1
+        let best = NONE
+        let best_y = 0u64
+        for i in 0..at.len() {
+            if at[i] + wide > size { break }
+            let y = 0u64
+            for j in i..at.len() {
+                if at[j] >= at[i] + wide { break }
+                y = std.num.max(y, top[j])
+            }
+            if y + high <= size && (best == NONE || y < best_y) {
+                best = i
+                best_y = y
+            }
+        }
+        if best == NONE {
+            list[k].px = NONE
+            fits = false
+            continue
+        }
+        let x = at[best]
+        list[k].px = x + GAP / 2
+        list[k].py = best_y + GAP / 2
+        let next_at = Vec.with_capacity<u64>(at.len() + 2)
+        let next_top = Vec.with_capacity<u64>(at.len() + 2)
+        let after = 0u64
+        for j in 0..at.len() {
+            if at[j] < x {
+                next_at.push(at[j])
+                next_top.push(top[j])
+            }
+            if at[j] <= x + wide { after = top[j] }
+        }
+        next_at.push(x)
+        next_top.push(best_y + high)
+        let ends = false
+        for j in 0..at.len() { if at[j] == x + wide { ends = true } }
+        if !ends && x + wide < size {
+            next_at.push(x + wide)
+            next_top.push(after)
+        }
+        for j in 0..at.len() {
+            if at[j] >= x + wide {
+                next_at.push(at[j])
+                next_top.push(top[j])
+            }
+        }
+        at = next_at
+        top = next_top
+    }
+    fits
+}
+
+/// Points spread evenly over the surface, to feel which way it goes around a place. Falling away on average makes an edge, and
+/// closing in makes a hollow: the integral measure of curvature (Pottmann and others, 2009), which works the same on a sharp edge,
+/// a round one and two parts that only meet.
+struct Field { p: Vec<V3>, n: Vec<V3>, start: Vec<u32>, low: V3, reach: f64, cell: f64, nx: u64, ny: u64, nz: u64 }
+
+@overflow(wrap) priv fn Field.of(m: Mesh, tri: [u64], flat: [V3], owner: [u64], reach: f64) -> Field {
+    let area = 0.0f64
+    let low = v3(1.0e30, 1.0e30, 1.0e30)
+    let high = v3(-1.0e30, -1.0e30, -1.0e30)
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        low = v3(std.f64.min(low.x, p.x), std.f64.min(low.y, p.y), std.f64.min(low.z, p.z))
+        high = v3(std.f64.max(high.x, p.x), std.f64.max(high.y, p.y), std.f64.max(high.z, p.z))
+    }
+    let count = tri.len() / 3
+    for t in 0..count {
+        let a = m.corner(tri[t * 3])
+        area = area + m.corner(tri[t * 3 + 1]).sub(a).cross(m.corner(tri[t * 3 + 2]).sub(a)).length() / 2.0
+    }
+    // About sixty of them within reach.
+    let want = std.f64.clamp(60.0 * area / (3.1416 * reach * reach), 4000.0, 300000.0)
+    let each = std.f64.max(area, 1.0e-300) / want
+    let raw = Vec.with_capacity<V3>(want.to_u64() + count)
+    let way = Vec.with_capacity<V3>(want.to_u64() + count)
+    let left = each * 0.5
+    let k = 0u64
+    for t in 0..count {
+        let a = m.corner(tri[t * 3])
+        let ab = m.corner(tri[t * 3 + 1]).sub(a)
+        let ac = m.corner(tri[t * 3 + 2]).sub(a)
+        left = left + ab.cross(ac).length() / 2.0
+        while left >= each {
+            left = left - each
+            k += 1
+            // The sequence with the least clumps in two directions (Roberts, 2018).
+            let s = k.to_f64() * 0.7548776662466927
+            let q = k.to_f64() * 0.5698402909980532
+            s = s - std.f64.floor(s)
+            q = q - std.f64.floor(q)
+            if s + q > 1.0 {
+                s = 1.0 - s
+                q = 1.0 - q
+            }
+            raw.push(a.add(ab.mul(s)).add(ac.mul(q)))
+            way.push(flat[owner[tri[t * 3]]])
+        }
+    }
+    let span = high.sub(low)
+    let cell = std.f64.max(reach, std.f64.max(span.x, std.f64.max(span.y, span.z)) / 120.0)
+    let nx = (span.x / cell).to_u64() + 1
+    let ny = (span.y / cell).to_u64() + 1
+    let nz = (span.z / cell).to_u64() + 1
+    let f = Field { p: Vec.filled<V3>(raw.len(), low), n: Vec.filled<V3>(raw.len(), low), start: Vec.filled<u32>(nx * ny * nz + 1, 0u32), low: low, reach: reach, cell: cell, nx: nx, ny: ny, nz: nz }
+    let into = [f.at(p) for p in raw]
+    for c in into { f.start[c + 1] = f.start[c + 1] + 1u32 }
+    for c in 0..(nx * ny * nz) { f.start[c + 1] = f.start[c + 1] + f.start[c] }
+    let next = f.start.clone()
+    for i in 0..raw.len() {
+        let to = next[into[i]].to_u64()
+        next[into[i]] = next[into[i]] + 1u32
+        f.p[to] = raw[i]
+        f.n[to] = way[i]
+    }
+    f
+}
+
+@overflow(wrap) @inline(always) priv fn Field.at(f: Field, p: V3) -> u64 {
+    let x = std.num.min(std.f64.max((p.x - f.low.x) / f.cell, 0.0).to_u64(), f.nx - 1)
+    let y = std.num.min(std.f64.max((p.y - f.low.y) / f.cell, 0.0).to_u64(), f.ny - 1)
+    let z = std.num.min(std.f64.max((p.z - f.low.z) / f.cell, 0.0).to_u64(), f.nz - 1)
+    (z * f.ny + y) * f.nx + x
+}
+
+/// From -1 on a sharp edge to 1 in a tight corner, and 0 where it is flat.
+@overflow(wrap) priv fn Field.bend(f: Field, p: V3, n: V3) -> f64 {
+    let r2 = f.reach * f.reach
+    let sum = 0.0f64
+    let all = 1.0e-9
+    let x = std.num.min(std.f64.max((p.x - f.low.x) / f.cell, 0.0).to_u64(), f.nx - 1)
+    let y = std.num.min(std.f64.max((p.y - f.low.y) / f.cell, 0.0).to_u64(), f.ny - 1)
+    let z = std.num.min(std.f64.max((p.z - f.low.z) / f.cell, 0.0).to_u64(), f.nz - 1)
+    for k in (if z == 0 { 0 } else { z - 1 })..std.num.min(z + 2, f.nz) {
+        for j in (if y == 0 { 0 } else { y - 1 })..std.num.min(y + 2, f.ny) {
+            let row = (k * f.ny + j) * f.nx
+            let from = f.start[row + (if x == 0 { 0 } else { x - 1 })].to_u64()
+            let to = f.start[row + std.num.min(x + 2, f.nx)].to_u64()
+            for i in from..to {
+                let d = f.p[i].sub(p)
+                let far = d.dot(d)
+                // The other side of something thin is not around this place.
+                if far >= r2 || f.n[i].dot(n) < -0.3 { continue }
+                let w = 1.0 - far / r2
+                sum = sum + d.dot(n) * w
+                all = all + w
+            }
+        }
+    }
+    // A round wall made of flat pieces bends a little everywhere, which is no edge.
+    let bend = sum / all / f.reach * 6.0
+    if bend < 0.0 { std.f64.clamp((bend + 0.18) * 1.2, -1.0, 0.0) } else { std.f64.clamp((bend - 0.18) * 1.2, 0.0, 1.0) }
+}

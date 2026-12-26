@@ -78,6 +78,7 @@ const BOOLEAN: i32 = 30
 const EXPORT: i32 = 20
 const MEASURE: i32 = 21
 const DRAW: i32 = 22
+const UNWRAP: i32 = 23
 const NORMALS: i32 = 40
 const WEIGHTED: i32 = 41
 const TRIANGLES: i32 = 42
@@ -135,6 +136,11 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             out.i.push(if made.trouble != 0 { 1 } else { 0 })
             for w in made.wrong { out.i.push(w) }
             out.mesh(made.mesh)
+        }
+        UNWRAP => {
+            let size = r.count()
+            let reach = r.num()
+            unwrap(r.mesh(), size, reach, mut out)
         }
         BEVEL => {
             let steps = r.count()

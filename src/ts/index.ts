@@ -1,3 +1,3 @@
-export { ball, box, cone, distance, drum, each, join, lathe, loft, material, mesh, mirrored, plate, random, ring, rock, rod, Shape, star, tube } from "./shape.ts";
+export { ball, box, cone, distance, drum, each, join, lathe, loft, material, mesh, mirrored, mix, noise, plate, random, ring, rock, rod, Shape, star, tube } from "./shape.ts";
 export { text } from "./text.ts";
-export type { Color, Flat, Material, Point, Texture } from "./shape.ts";
+export type { Color, Flat, Here, Material, Mixed, Point, Texture } from "./shape.ts";
