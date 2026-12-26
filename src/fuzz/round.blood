@@ -1,5 +1,9 @@
 namespace fuzz
 
+/// What `judge_round` says when it has nothing to judge: the boolean left nothing, or something flat that holds nothing, or gave
+/// up, which is its own fuzz's business.
+pub const SKIPS: [str; 3] = ["empty", "flat", "refused by the boolean"]
+
 /// What went wrong with rounding a random solid, or nothing. The solid is what a boolean leaves, so it has notches, slivers and
 /// edges of every length.
 pub fn judge_round(seed: u64) -> str {
@@ -7,7 +11,14 @@ pub fn judge_round(seed: u64) -> str {
     let shapes = shapes_of(seed)
     let made = flesh.boolean(shapes, d.pick(3).to_i32())
     let m = made.mesh
-    if made.trouble != 0 || m.corners.len() == 0 { return "" }
+    if made.trouble != 0 { return SKIPS[2] }
+    if m.corners.len() == 0 { return SKIPS[0] }
+    // By triangles, as it is drawn: a bent face has no volume of its own.
+    let was = in_triangles(m).volume()
+    let span = 0.0f64
+    for f in 0..m.faces() { span = span + m.area2(f).length() / 2.0 }
+    // Flat, but for rounding: a ball with this surface would hold a billion times as much.
+    if was <= span * span.sqrt() * 1.0e-10 { return SKIPS[1] }
     let low = flesh.v3(1.0e30, 1.0e30, 1.0e30)
     let high = flesh.v3(-1.0e30, -1.0e30, -1.0e30)
     for v in 0..m.verts() {
@@ -21,19 +32,23 @@ pub fn judge_round(seed: u64) -> str {
     let out = flesh.bevel(m, width, 1 + d.pick(4), 40.0, true)
     for x in out.co { if !(x.abs() < 1.0e6) { return "a point is not a number" } }
     for t in out.twins() { if t == flesh.NONE { return "open" } }
-    let was = m.volume()
-    let now = out.volume()
-    if now <= 0.0 { return "inside out" }
-    let area = 0.0f64
-    for f in 0..m.faces() { area = area + m.area2(f).length() / 2.0 }
-    if (now - was).abs() > area * width { return "far from the shape it was" }
-    // Where a surface crosses itself, uniting it with nothing changes how much it holds. As triangles, so that both see the same
-    // surface where a face is bent. The boolean joins points closer than about a billionth of the size, which moves it that much.
     let flat = in_triangles(out)
-    now = flat.volume()
+    let now = flat.volume()
+    if now <= 0.0 { return "inside out" }
+    if (now - was).abs() > span * width { return "far from the shape it was" }
+    // Where a surface crosses itself, uniting it with nothing changes how much it holds. The boolean joins points
+    // that a 32-bit float can't tell apart where they are, so the solid goes to the middle first: far out, that would change
+    // it more than a small crossing does.
+    let middle = low.add(high).mul(0.5)
+    for v in 0..flat.verts() {
+        let p = flat.at(v).sub(middle)
+        flat.co[v * 3] = p.x
+        flat.co[v * 3 + 1] = p.y
+        flat.co[v * 3 + 2] = p.z
+    }
     let tidy = flesh.boolean([move flat], 0)
     if tidy.trouble != 0 { return "the boolean refuses it" }
-    if (tidy.mesh.volume() - now).abs() > was * 1.0e-6 + area * big * 1.0e-8 { return "crosses itself" }
+    if (tidy.mesh.volume() - now).abs() > was * 1.0e-6 + span * big * 1.0e-8 { return "crosses itself" }
     ""
 }
 

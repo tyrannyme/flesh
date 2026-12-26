@@ -166,3 +166,23 @@ test "a sharp tip is drawn in to where its two sides meet" {
     for v in 0..m.verts() { best = std.f64.min(best, m.at(v).sub(want).length()) }
     assert best < 1.0e-9
 }
+
+/// Two boxes of 1, the second one moved by this much.
+fn two_boxes(x: f64, y: f64, z: f64) -> Mesh {
+    let m = box(1.0, 1.0, 1.0)
+    let b = box(1.0, 1.0, 1.0)
+    let at = m.verts()
+    for v in 0..b.verts() { m.vert(b.at(v).add(v3(x, y, z))) }
+    for f in 0..b.faces() { m.face([b.corners[c] + at for c in b.starts[f]..b.starts[f + 1]]) }
+    m.layers = []
+    m
+}
+
+test "boxes that cross exactly at their edges are told from boxes that touch there" {
+    // All tops and bottoms level: no edge goes through the inside of a face.
+    let through = two_boxes(0.5, 0.0, 0.5)
+    assert through.crossed(through.triangles()).len() > 0
+    // The same, one on top of the other.
+    let on = two_boxes(0.5, 1.0, 0.5)
+    assert on.crossed(on.triangles()).len() == 0
+}

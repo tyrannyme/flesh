@@ -1,6 +1,7 @@
 namespace rounds
 
-/// Rounds random solids: `rounds COUNT FIRST_SEED`. Prints how many went wrong in which way, and the first seeds of each.
+/// Rounds random solids: `rounds COUNT FIRST_SEED`. Prints how many went wrong in which way, and the first seeds of each, and how
+/// many it skipped.
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
     provide { std.sys.Host } {
         let a = std.os.args()
@@ -8,9 +9,18 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let first = if a.len() > 1 { std.num.parse_u64(a[1])? } else { 0 }
         let names = Vec.new<str>()
         let times = Vec.new<u64>()
+        let skipped: Vec<u64> = [0, 0, 0]
         for seed in first..(first + count) {
             let why = fuzz.judge_round(seed)
             if why.len() == 0 { continue }
+            let skip = false
+            for i in 0..3u64 {
+                if why == fuzz.SKIPS[i] {
+                    skipped[i] = skipped[i] + 1
+                    skip = true
+                }
+            }
+            if skip { continue }
             let at = names.len()
             for i in 0..names.len() { if names[i] == why { at = i } }
             if at == names.len() {
@@ -21,6 +31,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             if times[at] <= 6 { std.sys.Stdio.write_out("seed $seed: $why\n")? }
         }
         for i in 0..names.len() { std.sys.Stdio.write_out("${times[i]} of $count: ${names[i]}\n")? }
-        std.sys.Stdio.write_out("$count done\n")?
+        std.sys.Stdio.write_out("$count done, ${count - skipped[0] - skipped[1] - skipped[2]} judged")?
+        for i in 0..3u64 { std.sys.Stdio.write_out(", ${skipped[i]} ${fuzz.SKIPS[i]}")? }
+        std.sys.Stdio.write_out("\n")?
     }
 }

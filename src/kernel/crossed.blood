@@ -2,7 +2,8 @@ namespace flesh
 
 /// Every two faces that pass through each other, given the mesh's triangles. A face that folds through itself is there twice. Faces that only touch, or share a point there, don't count.
 ///
-/// Two triangles pass through each other exactly when a side of one goes through the other.
+/// Two triangles pass through each other exactly when a side of one goes through the other. Where it goes through the line between two
+/// triangles, neither has it inside: then it goes through the surface if it passes both the same way, and only grazes a ridge if not.
 @overflow(wrap) pub fn Mesh.crossed(m: Mesh, tris: [u64]) -> Vec<Pair> {
     let out = Vec.new<Pair>()
     let n = tris.len() / 3
@@ -29,20 +30,97 @@ namespace flesh
     let slack = to.sub(from).length() * 1.0e-9
     let tree = Boxes.new(move low, move high, Vec.filled<u64>(n, NONE))
     let last = Pair { a: NONE, b: NONE }
+    let grazes = Vec.new<Graze>()
+    let meets = Vec.new<Meet>()
     for p in tree.pairs() {
         let x = [m.corner(tris[p.a * 3]), m.corner(tris[p.a * 3 + 1]), m.corner(tris[p.a * 3 + 2])]
         let y = [m.corner(tris[p.b * 3]), m.corner(tris[p.b * 3 + 1]), m.corner(tris[p.b * 3 + 2])]
-        if !goes_through(x, y, slack) && !goes_through(y, x, slack) { continue }
+        let through = pierces(x, y, slack, mut meets)
+        for h in meets { grazes.push(m.graze(tris, p.a, p.b, h)) }
+        meets.clear()
+        through = through || pierces(y, x, slack, mut meets)
+        for h in meets { grazes.push(m.graze(tris, p.b, p.a, h)) }
+        meets.clear()
+        if !through { continue }
         let now = Pair { a: face[p.a], b: face[p.b] }
         if now.a == last.a && now.b == last.b { continue }
         out.push(now)
         last = now
     }
+    if grazes.len() < 2 { return out }
+    grazes.sort_by { (a: Graze, b: Graze) -> std.Ordering =>
+        for i in 0..6u64 { if a.key[i] != b.key[i] { return a.key[i].cmp(b.key[i]) } }
+        if a.of != b.of { a.of.cmp(b.of) } else { a.by.cmp(b.by) }
+    }
+    let i = 0u64
+    while i < grazes.len() {
+        let a = grazes[i]
+        let to = i + 1
+        let crossing = NONE
+        // One for each side of an edge that has the other edge in its plane.
+        let single = true
+        while to < grazes.len() {
+            let b = grazes[to]
+            if a.key[0] != b.key[0] || a.key[1] != b.key[1] || a.key[2] != b.key[2] || a.key[3] != b.key[3] { break }
+            let c = grazes[to - 1]
+            if b.of != c.of && b.key[4] == c.key[4] {
+                single = false
+                if b.key[5] == c.key[5] { crossing = to }
+            }
+            to += 1
+        }
+        let b = grazes[to - 1]
+        if single && a.key[4] != b.key[4] {
+            // The other two triangles share a plane. These hang from it, and the surfaces cross if both do so on the same side.
+            let o = m.at(a.key[0])
+            let up = m.at(a.key[1]).sub(o).cross(m.at(a.key[3]).sub(m.at(a.key[2]))).unit()
+            let one = 0.0f64
+            let two = 0.0f64
+            for k in 0..3u64 {
+                let x = m.corner(tris[a.of * 3 + k]).sub(o).dot(up)
+                let y = m.corner(tris[b.of * 3 + k]).sub(o).dot(up)
+                if x.abs() > one.abs() { one = x }
+                if y.abs() > two.abs() { two = y }
+            }
+            if one.abs() > slack && two.abs() > slack && one * two > 0.0 { crossing = to - 1 }
+        }
+        if crossing != NONE {
+            let c = grazes[crossing]
+            out.push(Pair { a: face[c.by], b: face[c.of] })
+            out.push(Pair { a: face[a.by], b: face[a.of] })
+        }
+        i = to
+    }
     out
+}
+
+/// Where a side of a triangle meets the edge of another: which side, which edge, and whether it goes in from the front.
+@derive(Copy)
+priv struct Meet { side: u64, line: u64, down: bool }
+
+/// The same by vertices, so that all that happens where two edges cross comes together: both ends of the one, both of the other, which
+/// of them is the side that goes through, and which way. `by` and `of` are the triangles.
+@derive(Copy)
+priv struct Graze { key: [u64; 6], by: u64, of: u64 }
+
+@overflow(wrap) priv fn Mesh.graze(m: Mesh, tris: [u64], by: u64, of: u64, h: Meet) -> Graze {
+    let a = m.corners[tris[by * 3 + h.side]]
+    let b = m.corners[tris[by * 3 + (h.side + 1) % 3]]
+    let c = m.corners[tris[of * 3 + h.line]]
+    let d = m.corners[tris[of * 3 + (h.line + 1) % 3]]
+    let way = if h.down == (a < b) { 1u64 } else { 0u64 }
+    let (p, q, r, s) = (std.num.min(a, b), std.num.max(a, b), std.num.min(c, d), std.num.max(c, d))
+    if p < r || p == r && q < s { Graze { key: [p, q, r, s, 0, way], by: by, of: of } } else { Graze { key: [r, s, p, q, 1, way], by: by, of: of } }
 }
 
 /// Whether a side of `x` goes through the inside of `y`.
 @inline @overflow(wrap) priv fn goes_through(x: [V3; 3], y: [V3; 3], slack: f64) -> bool {
+    let meets = Vec.new<Meet>()
+    pierces(x, y, slack, mut meets)
+}
+
+/// Whether a side of `x` goes through the inside of `y`. If none does but one goes through an edge, `meets` gets where.
+@inline @overflow(wrap) priv fn pierces(x: [V3; 3], y: [V3; 3], slack: f64, mut meets: Vec<Meet>) -> bool {
     let up = y[1].sub(y[0]).cross(y[2].sub(y[0]))
     let long = up.length()
     if long <= 0.0 { return false }
@@ -53,13 +131,22 @@ namespace flesh
         let k = if i == 2 { 0u64 } else { i + 1 }
         if !(d[i] > slack && d[k] < -slack || d[i] < -slack && d[k] > slack) { continue }
         let p = x[i].add(x[k].sub(x[i]).mul(d[i] / (d[i] - d[k])))
-        let inside = true
+        let outside = false
+        let edges = 0u64
+        let edge = 0u64
         for j in 0..3u64 {
             let a = y[j]
             let along = y[if j == 2 { 0u64 } else { j + 1 }].sub(a)
-            if up.cross(along).dot(p.sub(a)) <= slack * along.length() { inside = false }
+            let far = up.cross(along).dot(p.sub(a))
+            let near = slack * along.length()
+            if far < -near { outside = true } else if far <= near {
+                edges += 1
+                edge = j
+            }
         }
-        if inside { return true }
+        if outside { continue }
+        if edges == 0 { return true }
+        if edges == 1 { meets.push(Meet { side: i, line: edge, down: d[i] > 0.0 }) }
     }
     false
 }

@@ -29,7 +29,9 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
     // around it, so it goes first.
     for _pass in 0..8 {
         let less = crowded(m, g, width)
-        if less.verts() == 0 || less.crossed(less.triangles()).len() > 0 || hollow(less) > hollow(m) { break }
+        if less.verts() == 0 { break }
+        let tris = less.triangles()
+        if less.crossed(tris).len() > 0 || less.pinched(tris).len() > 0 || hollow(less) > hollow(m) { break }
         m = less
         g = Rings.of(m, over)
     }
@@ -55,8 +57,12 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
         let tris = made.out.mesh.triangles()
         let bad = made.out.mesh.crossed(tris)
         let turned = made.turned(g.flat, tris)
-        let folded = if bad.len() == 0 && turned.len() == 0 { made.out.mesh.pinched(tris) } else { Vec.new<u64>() }
-        if folded.len() > 0 && m.pinched(m.triangles()).len() > 0 { folded.clear() }
+        let folded = made.out.mesh.pinched(tris)
+        if folded.len() > 0 {
+            // Nor does an edge that was so before count.
+            let before_ = m.pinched(m.triangles())
+            folded.retain { v => !before_.contains(made.out.from_vert[v]) }
+        }
         if bad.len() == 0 && turned.len() == 0 && folded.len() == 0 { return made.out.done() }
         if piece.len() == 0 {
             piece = m.pieces()
@@ -67,17 +73,23 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
         for p in bad {
             let a = made.out.from_face[p.a]
             let b = made.out.from_face[p.b]
-            // Pieces that ran through each other before may go on doing so. A piece that ran through itself may too, there.
+            // Pieces that ran through each other before may go on doing so, and so may two faces of one piece.
             let fine = false
             for q in already {
                 if piece[a] != piece[b] {
                     if piece[q.a] == piece[a] && piece[q.b] == piece[b] || piece[q.a] == piece[b] && piece[q.b] == piece[a] { fine = true }
-                } else if m.meet(q.a, a) && m.meet(q.b, b) || m.meet(q.a, b) && m.meet(q.b, a) { fine = true }
+                } else if p.a < made.old && p.b < made.old && (q.a == a && q.b == b || q.a == b && q.b == a) { fine = true }
                 if fine { break }
             }
             if fine { continue }
-            found = true
-            for f in [p.a, p.b] { for c in made.out.mesh.starts[f]..made.out.mesh.starts[f + 1] { less[made.from_ring[made.out.mesh.corners[c]]] = true } }
+            for f in [p.a, p.b] {
+                for c in made.out.mesh.starts[f]..made.out.mesh.starts[f + 1] {
+                    let r = made.from_ring[made.out.mesh.corners[c]]
+                    if room[r] == 0.0 { continue }
+                    less[r] = true
+                    found = true
+                }
+            }
         }
         for f in turned {
             found = true
@@ -147,12 +159,6 @@ priv fn Cut.turned(k: Cut, flat: [V3], tris: [u64]) -> Vec<u64> {
         if b.cross(c).dot(flat[from]) < -1.0e-9 * (b.dot(b) + c.dot(c)) && (out.len() == 0 || out[out.len() - 1] != from) { out.push(from) }
     }
     out
-}
-
-/// Whether two faces have a vertex in common.
-priv fn Mesh.meet(m: Mesh, f: u64, g: u64) -> bool {
-    for a in m.starts[f]..m.starts[f + 1] { for b in m.starts[g]..m.starts[g + 1] { if m.corners[a] == m.corners[b] { return true } } }
-    false
 }
 
 /// How many closed pieces hold nothing, flat or inside out. A hollow in a solid counts as one.
@@ -245,18 +251,23 @@ priv fn Mesh.pinched(m: Mesh, tris: [u64]) -> Vec<u64> {
                 turn[at] = a
                 way[at] = s
             }
-            // Around the edge the surface is entered and left in turn. Sheets that lie on each other may do so in any order.
+            // Around the edge the surface is entered and left in turn. Two sides of it that lie on each other are a fold with nothing in
+            // it, and what hangs from that is turned over.
+            let folded = false
             let deep = 0i32
             let least = 1000000i32
             let most = -1000000i32
             for k in 0..turn.len() {
                 deep = deep + way[k]
                 let gap = if k + 1 < turn.len() { turn[k + 1] - turn[k] } else { turn[0] + TURN - turn[k] }
-                if gap < 1.0e-6 { continue }
+                if gap < 1.0e-6 {
+                    if way[k] != way[(k + 1) % way.len()] { folded = true }
+                    continue
+                }
                 least = std.num.min(least, deep)
                 most = std.num.max(most, deep)
             }
-            if most - least < 2 { continue }
+            if most - least < 2 && !folded { continue }
             out.push(v)
             out.push(u)
             out.append_copy(tip)
