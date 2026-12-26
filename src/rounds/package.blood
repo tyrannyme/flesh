@@ -1,0 +1,6 @@
+Package {
+    name: "rounds"
+    version: "0.1.0"
+    entry: "rounds.main"
+    deps: [Dep { name: "fuzz" }]
+}

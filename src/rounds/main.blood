@@ -1,0 +1,26 @@
+namespace rounds
+
+/// Rounds random solids: `rounds COUNT FIRST_SEED`. Prints how many went wrong in which way, and the first seeds of each.
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let count = if a.len() > 0 { std.num.parse_u64(a[0])? } else { 10000 }
+        let first = if a.len() > 1 { std.num.parse_u64(a[1])? } else { 0 }
+        let names = Vec.new<str>()
+        let times = Vec.new<u64>()
+        for seed in first..(first + count) {
+            let why = fuzz.judge_round(seed)
+            if why.len() == 0 { continue }
+            let at = names.len()
+            for i in 0..names.len() { if names[i] == why { at = i } }
+            if at == names.len() {
+                names.push(why.clone())
+                times.push(0)
+            }
+            times[at] = times[at] + 1
+            if times[at] <= 6 { std.sys.Stdio.write_out("seed $seed: $why\n")? }
+        }
+        for i in 0..names.len() { std.sys.Stdio.write_out("${times[i]} of $count: ${names[i]}\n")? }
+        std.sys.Stdio.write_out("$count done\n")?
+    }
+}

@@ -1,0 +1,81 @@
+namespace modeler
+
+/// Every two faces that pass through each other, given the mesh's triangles. A face that folds through itself is there twice. Faces that only touch, or share a point there, don't count.
+///
+/// Two triangles pass through each other exactly when a side of one goes through the other.
+@overflow(wrap) pub fn Mesh.crossed(m: Mesh, tris: [u64]) -> Vec<Pair> {
+    let out = Vec.new<Pair>()
+    let n = tris.len() / 3
+    if n == 0 { return out }
+    let owner = m.owners()
+    let low = Vec.with_capacity<V3>(n)
+    let high = Vec.with_capacity<V3>(n)
+    let face = Vec.with_capacity<u64>(n)
+    let from = m.corner(tris[0])
+    let to = from
+    for t in 0..n {
+        let a = m.corner(tris[t * 3])
+        let b = m.corner(tris[t * 3 + 1])
+        let c = m.corner(tris[t * 3 + 2])
+        let l = a.least(b).least(c)
+        let h = a.most(b).most(c)
+        from = from.least(l)
+        to = to.most(h)
+        low.push(l)
+        high.push(h)
+        face.push(owner[tris[t * 3]])
+    }
+    // Closer than this is touching.
+    let slack = to.sub(from).length() * 1.0e-9
+    let tree = Boxes.new(move low, move high, Vec.filled<u64>(n, NONE))
+    let last = Pair { a: NONE, b: NONE }
+    for p in tree.pairs() {
+        let x = [m.corner(tris[p.a * 3]), m.corner(tris[p.a * 3 + 1]), m.corner(tris[p.a * 3 + 2])]
+        let y = [m.corner(tris[p.b * 3]), m.corner(tris[p.b * 3 + 1]), m.corner(tris[p.b * 3 + 2])]
+        if !goes_through(x, y, slack) && !goes_through(y, x, slack) { continue }
+        let now = Pair { a: face[p.a], b: face[p.b] }
+        if now.a == last.a && now.b == last.b { continue }
+        out.push(now)
+        last = now
+    }
+    out
+}
+
+/// Whether a side of `x` goes through the inside of `y`.
+@inline @overflow(wrap) priv fn goes_through(x: [V3; 3], y: [V3; 3], slack: f64) -> bool {
+    let up = y[1].sub(y[0]).cross(y[2].sub(y[0]))
+    let long = up.length()
+    if long <= 0.0 { return false }
+    up = up.mul(1.0 / long)
+    let d: [f64; 3] = [x[0].sub(y[0]).dot(up), x[1].sub(y[0]).dot(up), x[2].sub(y[0]).dot(up)]
+    if d[0] <= slack && d[1] <= slack && d[2] <= slack || d[0] >= -slack && d[1] >= -slack && d[2] >= -slack { return false }
+    for i in 0..3u64 {
+        let k = if i == 2 { 0u64 } else { i + 1 }
+        if !(d[i] > slack && d[k] < -slack || d[i] < -slack && d[k] > slack) { continue }
+        let p = x[i].add(x[k].sub(x[i]).mul(d[i] / (d[i] - d[k])))
+        let inside = true
+        for j in 0..3u64 {
+            let a = y[j]
+            let along = y[if j == 2 { 0u64 } else { j + 1 }].sub(a)
+            if up.cross(along).dot(p.sub(a)) <= slack * along.length() { inside = false }
+        }
+        if inside { return true }
+    }
+    false
+}
+
+/// For each face, a number shared by all the faces it hangs together with.
+pub fn Mesh.pieces(m: Mesh) -> Vec<u64> {
+    let up = Vec.with_capacity<u64>(m.verts())
+    for v in 0..m.verts() { up.push(v) }
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            let a = top_of(mut up, m.corners[m.starts[f]])
+            let b = top_of(mut up, m.corners[c])
+            up[b] = a
+        }
+    }
+    let out = Vec.with_capacity<u64>(m.faces())
+    for f in 0..m.faces() { out.push(top_of(mut up, m.corners[m.starts[f]])) }
+    out
+}

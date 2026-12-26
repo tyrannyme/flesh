@@ -23,24 +23,65 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
     // around it, so it goes first.
     for _pass in 0..8 {
         let less = crowded(m, g, width)
-        if less.verts() == 0 { break }
+        if less.verts() == 0 || less.crossed(less.triangles()).len() > 0 { break }
         m = less
         g = Rings.of(m, over)
     }
-    let twin = g.twin
-    let owner = g.owner
-    let flat = g.flat
-    let n = m.corners.len()
-    let cut = g.cut
-    let ring_of = g.ring_of
-    let ring_start = g.ring_start
-    let ring = g.ring
-    let open = g.open
-    let shift = g.shift
-
     // Distances, less where a side would turn inside out.
-    let room = Vec.filled<f64>(open.len(), width)
-    let near = narrows(m, flat, width)
+    let room = Vec.filled<f64>(g.open.len(), width)
+    let near = narrows(m, g.flat, width)
+    // Less than this can't be seen, and leaves sides too short to keep apart.
+    let low = m.at(0)
+    let high = low
+    for v in 0..m.verts() {
+        low = low.least(m.at(v))
+        high = high.most(m.at(v))
+    }
+    let least = high.sub(low).length() * 1.0e-5
+    let already = Vec.new<Pair>()
+    let piece = Vec.new<u64>()
+    // Where the outcome passes through itself, the vertices there get less, until it doesn't. With nothing taken off, the mesh
+    // is as it was, so this ends.
+    for pass in 0..40 {
+        fit(m, g, near, mut room)
+        for r in 0..room.len() { if room[r] < least { room[r] = 0.0 } }
+        let made = rounded(m, g, room, steps, soft)
+        let tris = made.out.mesh.triangles()
+        let bad = made.out.mesh.crossed(tris)
+        let turned = made.turned(g.flat, tris)
+        if bad.len() == 0 && turned.len() == 0 { return made.out.done() }
+        if piece.len() == 0 {
+            // Pieces that ran through each other before may go on doing so.
+            piece = m.pieces()
+            for p in m.crossed(m.triangles()) { already.push(Pair { a: piece[p.a], b: piece[p.b] }) }
+        }
+        let less = Vec.filled<bool>(room.len(), false)
+        let found = false
+        for p in bad {
+            let a = piece[made.out.from_face[p.a]]
+            let b = piece[made.out.from_face[p.b]]
+            let fine = false
+            for q in already { if q.a == a && q.b == b || q.a == b && q.b == a { fine = true } }
+            if fine { continue }
+            found = true
+            for f in [p.a, p.b] { for c in made.out.mesh.starts[f]..made.out.mesh.starts[f + 1] { less[made.from_ring[made.out.mesh.corners[c]]] = true } }
+        }
+        for f in turned {
+            found = true
+            for c in m.starts[f]..m.starts[f + 1] { less[g.ring_of[c]] = true }
+        }
+        if !found { return made.out.done() }
+        for r in 0..room.len() { if less[r] { room[r] = room[r] * 0.7 } }
+    }
+    source.clone()
+}
+
+/// Takes from the distances what the sides of the faces have no room for.
+priv fn fit(m: Mesh, g: Rings, near: [Narrow], mut room: Vec<f64>) {
+    let owner = g.owner
+    let n = m.corners.len()
+    let ring_of = g.ring_of
+    let shift = g.shift
     for _pass in 0..24 {
         let fits = true
         // Nor may a corner cross a side on the other side of a narrow place.
@@ -70,8 +111,39 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
         }
         if fits { break }
     }
+}
 
+/// A mesh with its edges cut: the ring each of its vertices comes from, and how many of its faces, from the first, are old ones.
+struct Cut { out: Builder, from_ring: Vec<u64>, old: u64 }
+
+/// The old faces that came out folded or facing the other way.
+priv fn Cut.turned(k: Cut, flat: [V3], tris: [u64]) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let owner = k.out.mesh.owners()
+    for t in 0..(tris.len() / 3) {
+        let f = owner[tris[t * 3]]
+        if f >= k.old { break }
+        let a = k.out.mesh.corner(tris[t * 3])
+        let b = k.out.mesh.corner(tris[t * 3 + 1]).sub(a)
+        let c = k.out.mesh.corner(tris[t * 3 + 2]).sub(a)
+        let from = k.out.from_face[f]
+        if b.cross(c).dot(flat[from]) < -1.0e-9 * (b.dot(b) + c.dot(c)) && (out.len() == 0 || out[out.len() - 1] != from) { out.push(from) }
+    }
+    out
+}
+
+/// The mesh with its edges cut at these distances.
+priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
+    let twin = g.twin
+    let owner = g.owner
+    let n = m.corners.len()
+    let cut = g.cut
+    let ring_start = g.ring_start
+    let ring = g.ring
+    let open = g.open
+    let shift = g.shift
     let out = Builder.new(m)
+    let from_ring = Vec.new<u64>()
     // What each old corner becomes, as runs in one list.
     let becomes_start = Vec.filled<u64>(n, 0u64)
     let becomes_count = Vec.filled<u64>(n, 0u64)
@@ -81,8 +153,10 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
     let patches = Vec.new<Vec<u64>>()
     let patch_side = Vec.new<u64>()
     let patch_from = Vec.new<u64>()
+    let patch_ring = Vec.new<u64>()
 
     for r in 0..open.len() {
+        while from_ring.len() < out.mesh.verts() { from_ring.push(r - 1) }
         let list = ring[ring_start[r]..ring_start[r + 1]]
         let v = m.corners[list[0]]
         let here = m.at(v)
@@ -100,22 +174,24 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
             continue
         }
         let w = room[r]
+        if w == 0.0 || cuts.len() == 1 && !open[r] && count == 2 {
+            // No room, or nothing to end against: the strips close to a point.
+            let same = out.vert(here, v)
+            for c in list {
+                becomes_start[c] = becomes.len()
+                becomes_count[c] = 1
+                becomes.push(same)
+            }
+            for i in cuts {
+                end_of[list[(i + 1) % count]] = ends.len()
+                ends.push(End { row: Vec.filled<u64>(steps + 1, same) })
+            }
+            continue
+        }
         if cuts.len() == 1 && !open[r] {
             let i = cuts[0]
             let last = list[i]
             let first = list[(i + 1) % count]
-            if count == 2 {
-                // Nothing to end against: the strip closes to a point.
-                let same = out.vert(here, v)
-                for c in list {
-                    becomes_start[c] = becomes.len()
-                    becomes_count[c] = 1
-                    becomes.push(same)
-                }
-                end_of[first] = ends.len()
-                ends.push(End { row: Vec.filled<u64>(steps + 1, same) })
-                continue
-            }
             let qa = out.vert(here.add(shift[last].mul(w)), v)
             let qb = out.vert(here.add(shift[first].mul(w)), v)
             let dir = m.corner(after(m, owner, first)).sub(here).unit()
@@ -146,6 +222,7 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
                 patches.push(move patch)
                 patch_side.push(0)
                 patch_from.push(owner[first])
+                patch_ring.push(r)
             }
             row.reverse()
             end_of[first] = ends.len()
@@ -202,8 +279,11 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
             patches.push(move patch)
             patch_side.push(if open[r] { 0 } else { cuts.len() })
             patch_from.push(owner[list[0]])
+            patch_ring.push(r)
         }
     }
+
+    while from_ring.len() < out.mesh.verts() { from_ring.push(open.len() - 1) }
 
     // The old faces, drawn in.
     let loop_ = Vec.new<u64>()
@@ -219,6 +299,7 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
         }
         out.face(loop_, from, f, false)
     }
+    let old = out.mesh.faces()
     // A strip for each cut edge, half of it from either side.
     for c in 0..n {
         let t = twin[c]
@@ -233,8 +314,11 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
             out.face([u[steps - k], v[k], v[k + 1], u[steps - k - 1]], [at_u, at_v, at_v, at_u], f, soft)
         }
     }
-    for k in 0..patches.len() { fill(mut out, patches[k], patch_side[k], steps, patch_from[k], soft) }
-    out.done()
+    for k in 0..patches.len() {
+        fill(mut out, patches[k], patch_side[k], steps, patch_from[k], soft)
+        while from_ring.len() < out.mesh.verts() { from_ring.push(patch_ring[k]) }
+    }
+    Cut { out: move out, from_ring: move from_ring, old: old }
 }
 
 /// The edges to cut, the corners around every vertex, and which way they move.

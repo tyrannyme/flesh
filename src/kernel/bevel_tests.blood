@@ -89,3 +89,30 @@ test "a short piece of an edge does not hold back the rounding" {
         if p.y > 0.57 && p.y < 0.64 && p.x.abs() < 0.29 { assert p.z < high - 0.01 }
     }
 }
+
+test "far too much rounding never makes a surface cross itself" {
+    // A comb with narrow teeth, a star and a thin plate, asked for more than any of them holds.
+    let comb = Vec.new<f64>()
+    for k in 0..5u64 {
+        let x = k.to_f64() * 0.2
+        for p in [x, 0.1, x + 0.03, 1.0, x + 0.1, 1.0, x + 0.13, 0.1] { comb.push(p) }
+    }
+    for p in [1.0f64, -0.2f64, 0.0f64, -0.2f64] { comb.push(p) }
+    let star = Vec.new<f64>()
+    for k in 0..14u64 {
+        let r = if k % 2 == 0 { 1.0 } else { 0.3 }
+        let a = k.to_f64() * TURN / 14.0
+        star.push(std.f64.cos(a) * r)
+        star.push(std.f64.sin(a) * r)
+    }
+    for m in [prism(comb, 0.3), prism(star, 0.2), box(1.0, 0.001, 1.0)] {
+        for width in [0.02f64, 0.3f64] {
+            for steps in 1..5u64 {
+                let out = bevel(m, width, steps, 40.0, true)
+                assert out.faces() > m.faces()
+                assert out.crossed(out.triangles()).len() == 0
+                for t in out.twins() { assert t != NONE }
+            }
+        }
+    }
+}
