@@ -1,5 +1,5 @@
 import { png, unpng, type Pixels } from "./png.ts";
-import { call, COLOR, CREASE, MATERIAL, maths, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
+import { call, COLOR, CREASE, MATERIAL, maths, MORPH, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
 
 export type Point = readonly [x: number, y: number, z: number];
 export type Flat = readonly [x: number, y: number];
@@ -432,6 +432,58 @@ export class Shape {
     const made = r.mesh();
     if (!made.corners.length) throw new Error(name === "cut" ? "cut: nothing is left. The other shape covers all of this one." : "keep: the shapes don't meet, so nothing is left.");
     return new Shape(made, this.origin);
+  }
+
+  /** One new skin around everything, of even squares this large: parts that overlap grow together, and what is thinner than a square
+   * may go. Colours, materials, bones and morphs stay where they were. */
+  remesh(size: number): Shape {
+    need("remesh", "size", size, 0);
+    const { layers } = this.mesh;
+    const mats = layers.find((l) => l.id === MATERIAL);
+    for (const id of new Set(mats?.data ?? [0])) {
+      const m = materials[id]!;
+      if (m.image || m.bumps || m.finish || m.shine) throw new Error(`remesh: ${m.name ? `the material "${m.name}"` : "a material of this shape"} has a picture, which can't follow onto new faces. Remesh first, then put the picture on.`);
+    }
+    const long = Math.max(...this.size);
+    const thin = Math.min(...this.size);
+    const some = (x: number) => +x.toPrecision(2);
+    const r = call(op.remesh, [size], [], [this.mesh]);
+    const trouble = r.int();
+    if (trouble === 1 || (trouble && !thin)) throw new Error("remesh: this shape has a hole, so it has no inside to put a skin around. Close it first, or build it from closed shapes: a sheet needs a thickness, as plate(outline, depth) has.");
+    if (trouble === 2 || size === 0) throw new Error(`remesh: squares of ${size} m are too small for a shape of ${some(long)} m. Try ${some(long / 200)}.`);
+    if (trouble === 3) throw new Error(`remesh: nothing of this shape is as thick as a square of ${size} m. Try ${some(thin / 4)}.`);
+    return new Shape(r.mesh(), this.origin);
+  }
+  /** Evens out bumps and corners: every point goes half way to the middle of its neighbours, this many times over. It gets a little
+   * smaller each time, and needs points to move: a box has only its corners, so `remesh` it first. */
+  relax(times = 1): Shape {
+    if (!Number.isInteger(times) || times < 1 || times > 1000) throw new Error(`relax: times is ${times}. It must be a whole number from 1 to 1000.`);
+    const { mesh } = this;
+    const n = mesh.co.length / 3;
+    const pull = new Float64Array(n).fill(0.5);
+    const relaxed = (co: Float64Array) => call(op.relax, pull, [times, n], [{ ...mesh, co, layers: [] }]).mesh().co;
+    const co = relaxed(mesh.co);
+    // A morph ends at the relaxed form of where it went.
+    const layers = mesh.layers.map((l) => {
+      if (l.id !== MORPH && carried(l.id)?.kind !== "morph") return l;
+      const data = new Float64Array(l.data.length);
+      for (let k = 0; k < l.width; k += 3) {
+        const to = relaxed(mesh.co.map((x, i) => x + l.data[((i / 3) | 0) * l.width + k + (i % 3)]!));
+        to.forEach((x, i) => (data[((i / 3) | 0) * l.width + k + (i % 3)] = x - co[i]!));
+      }
+      return { ...l, data };
+    });
+    return new Shape({ ...mesh, co, layers }, this.origin);
+  }
+  /** At most this many triangles, taken away where it shows least. Edges between colours and materials hold longest. */
+  simplify(triangles: number): Shape {
+    if (!Number.isInteger(triangles) || triangles < 1) throw new Error(`simplify: triangles is ${triangles}. It must be a whole number of 1 or more.`);
+    const count = (m: Mesh) => m.corners.length - 2 * (m.starts.length - 1);
+    if (count(this.mesh) <= triangles) return this;
+    const mesh = call(op.simplify, [], [triangles], [this.mesh]).mesh();
+    const left = count(mesh);
+    if (left > triangles) throw new Error(`simplify: this shape can't go below ${left} triangles without a tear or a fold, and ${triangles} were asked for. Ask for ${left}, or leave out some of its pieces.`);
+    return new Shape(mesh, this.origin);
   }
 
   /** Narrows toward the top, to `top` of its width there. */

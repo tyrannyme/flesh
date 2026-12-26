@@ -108,6 +108,9 @@ row with that step. `join(a, b, …)` puts shapes together as one. `each(parts, 
 | `.taper(top)` | narrower toward the top, to that share of its width |
 | `.twist(degrees)` | the top turned against the bottom. Needs rings along its height |
 | `.move(([x, y, z]) => [x, y, z])` | any bend you can write |
+| `.remesh(size)` | one new skin of even squares: overlapping parts grow together. For soft bodies. Do it before pictures |
+| `.relax(times?)` | bumps and corners evened out, a little smaller each time. Needs many points, as `.remesh` gives |
+| `.simplify(triangles)` | the same form with at most so many triangles |
 
 Round before you cut, or cut before you round: a rounded cut edge needs the cut first.
 
