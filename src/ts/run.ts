@@ -2,6 +2,7 @@ import { registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Part } from "./glb.ts";
+import { beside } from "./text.ts";
 import { partsOf, refuse, same } from "./script.ts";
 
 const words = new URL("./index.ts", import.meta.url).href;
@@ -26,6 +27,7 @@ export function steady(): void {
 /** Runs a script and gives the parts it exports. */
 export async function run(file: string): Promise<{ name: string; parts: Part[] }> {
   turn++;
+  beside(path.dirname(path.resolve(file)));
   const url = pathToFileURL(path.resolve(file)).href;
   within = url.slice(0, url.lastIndexOf("/") + 1);
   const made = ((await import(url)) as { default?: unknown }).default;

@@ -47,6 +47,7 @@ others hide.
 | `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one |
 | `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
 | `star(points, radius, inner, depth)` | a star seen from the front |
+| `text("BREAD", height, depth, { font, spacing, steps })` | letters to read from the front, in a chunky face, or in your own `.ttf`. `height` is that of a capital |
 | `loft([ring, ring, …], { open, closed, colors })` | a skin over rings of points with the same count: hulls, bodies, anything whose cross-section changes |
 | `rock(radius, split?)` | a ball of even triangles. `.move()` its points for stones and gems |
 | `mesh(points, faces)` | your own. Faces list their points counter-clockwise from outside |
