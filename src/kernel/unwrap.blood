@@ -15,20 +15,120 @@ const WITH: f64 = 0.64
 const UNSEEN: f64 = 0.0005
 
 @derive(Copy)
-struct Laid { u: f64, v: f64 }
+pub struct Laid { u: f64, v: f64 }
 /// Where a chart lies: its two directions in space, as long as its share of the scale, its lowest corner along them, its size, and its place in the picture.
 @derive(Copy)
 struct Chart { x: V3, y: V3, u: f64, v: f64, wide: f64, high: f64, px: u64, py: u64 }
 
-/// What is under a pixel.
+/// What is under a pixel: the place there, the way it faces, its colour, its place in the picture it had, and how much the
+/// surface falls away or closes in around it. `open` is 1 where nothing stands before it and 0 deep inside.
 @derive(Copy)
-struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
+pub struct Under { p: V3, n: V3, c: V3, old: Laid, edge: f64, hollow: f64, open: f64 }
+
+/// A surface laid out: the mesh with its places as UV, and for every pixel the triangle under it, counted from 1. 0 is none.
+pub struct Sheet {
+    size: u64, mesh: Mesh, tri: Vec<u64>, owner: Vec<u64>
+    place: Vec<Laid>, normals: Vec<V3>, ink: Vec<V3>, was: Vec<Laid>
+    seen: Vec<u32>
+    /// The chart of every pixel, counted from 1, and the way the surface faces there.
+    chart: Vec<u32>, way: Vec<V3>
+    bend: Vec<f64>, open: Vec<f64>
+}
 
 /// The mesh with its places in a picture of `size` pixels as UV, and every pixel it covers: which one and the face there, then where it is, the way
 /// it faces, its colour, how much the surface falls away or closes in around it within `reach`, its place in
 /// the picture it had, and how open it is: 1 where nothing stands before it, 0 deep inside. Light passes the materials in `clear`.
 /// With `even`, a pixel is as large everywhere, seen or not.
 @overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, even: bool, clear: [u64], mut out: Block) {
+    let sheet = Sheet.of(m, size, reach, even, clear)
+    out.mesh(sheet.mesh)
+    for k in 0..(size * size) {
+        if sheet.seen[k] == 0u32 { continue }
+        out.i.push(k.to_i32())
+        out.i.push(sheet.face(k).to_i32())
+        let u = sheet.at(k)
+        for x in [u.p.x, u.p.y, u.p.z, u.n.x, u.n.y, u.n.z, u.c.x, u.c.y, u.c.z, u.edge, u.hollow, u.old.u, u.old.v, u.open] { out.f.push(x) }
+    }
+}
+
+@inline(always) pub fn Sheet.face(s: Sheet, k: u64) -> u64 { s.owner[s.tri[(s.seen[k].to_u64() - 1) * 3]] }
+
+/// How much of the second and the third corner of triangle `t` there is in the middle of pixel `k`.
+@overflow(wrap) @inline(always) priv fn laid_at(place: [Laid], tri: [u64], size: u64, t: u64, k: u64) -> (f64, f64) {
+    let (pa, pb, pc) = (place[tri[t * 3]], place[tri[t * 3 + 1]], place[tri[t * 3 + 2]])
+    let area = (pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u)
+    let px = (k % size).to_f64() + 0.5 - pa.u
+    let py = (k / size).to_f64() + 0.5 - pa.v
+    ((px * (pc.v - pa.v) - py * (pc.u - pa.u)) / area, (py * (pb.u - pa.u) - px * (pb.v - pa.v)) / area)
+}
+
+@overflow(wrap) pub fn Sheet.at(sh: Sheet, k: u64) -> Under {
+    let t = sh.seen[k].to_u64() - 1
+    let (s, q) = laid_at(sh.place, sh.tri, sh.size, t, k)
+    let w = 1.0 - s - q
+    let (a, b, c) = (sh.tri[t * 3], sh.tri[t * 3 + 1], sh.tri[t * 3 + 2])
+    Under {
+        p: sh.mesh.corner(a).mul(w).add(sh.mesh.corner(b).mul(s)).add(sh.mesh.corner(c).mul(q)), n: sh.way[k],
+        c: sh.ink[a].mul(w).add(sh.ink[b].mul(s)).add(sh.ink[c].mul(q)),
+        old: Laid { u: sh.was[a].u * w + sh.was[b].u * s + sh.was[c].u * q, v: sh.was[a].v * w + sh.was[b].v * s + sh.was[c].v * q },
+        edge: std.f64.max(-sh.bend[k], 0.0), hollow: std.f64.max(sh.bend[k], 0.0), open: sh.open[k],
+    }
+}
+
+/// Where the middle of a pixel lies in space.
+@overflow(wrap) pub fn Sheet.point(sh: Sheet, k: u64) -> V3 {
+    let t = sh.seen[k].to_u64() - 1
+    let (s, q) = laid_at(sh.place, sh.tri, sh.size, t, k)
+    sh.mesh.corner(sh.tri[t * 3]).mul(1.0 - s - q).add(sh.mesh.corner(sh.tri[t * 3 + 1]).mul(s)).add(sh.mesh.corner(sh.tri[t * 3 + 2]).mul(q))
+}
+
+/// The numbers of a corner layer, a face layer or a point layer at every corner, or `other` without one.
+priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
+    let out = Vec.with_capacity<V3>(m.corners.len())
+    let found = m.find(id)
+    for c in 0..m.corners.len() {
+        if found is .Some(l) {
+            let at = spot(m, l, c, owner)
+            out.push(v3(m.layers[l].data[at], m.layers[l].data[at + 1], if m.layers[l].width > 2 { m.layers[l].data[at + 2] } else { 0.0 }))
+        } else { out.push(other) }
+    }
+    out
+}
+
+/// Writes down triangle `t` in every pixel whose middle it covers. True when it lies over its own chart, `far` or more from what is there.
+@overflow(wrap) @inline(never) priv fn lie(m: Mesh, mut seen: [u32], place: [Laid], tri: [u64], owner: [u64], chart_of: [u64], size: u64, t: u64, far: f64) -> bool {
+    let (a, b, c) = (tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2])
+    let (pa, pb, pc) = (place[a], place[b], place[c])
+    let area = (pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u)
+    if area.abs() < 1.0e-12 { return false }
+    let edge = size.to_f64()
+    let x0 = std.f64.clamp(std.f64.floor(std.f64.min(pa.u, std.f64.min(pb.u, pc.u))), 0.0, edge).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(pa.u, std.f64.max(pb.u, pc.u))), 0.0, edge).to_u64()
+    let y0 = std.f64.clamp(std.f64.floor(std.f64.min(pa.v, std.f64.min(pb.v, pc.v))), 0.0, edge).to_u64()
+    let y1 = std.f64.clamp(std.f64.ceil(std.f64.max(pa.v, std.f64.max(pb.v, pc.v))), 0.0, edge).to_u64()
+    let chart = chart_of[owner[a]]
+    let clash = false
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let k = y * size + x
+            let (s, q) = laid_at(place, tri, size, t, k)
+            if s < -1.0e-9 || q < -1.0e-9 || s + q > 1.0 + 1.0e-9 { continue }
+            if seen[k] == 0u32 {
+                seen[k] = (t + 1).to_u32()
+                continue
+            }
+            let o = seen[k].to_u64() - 1
+            if chart_of[owner[tri[o * 3]]] != chart { continue }
+            let (os, oq) = laid_at(place, tri, size, o, k)
+            let p = m.corner(a).mul(1.0 - s - q).add(m.corner(b).mul(s)).add(m.corner(c).mul(q))
+            let under = m.corner(tri[o * 3]).mul(1.0 - os - oq).add(m.corner(tri[o * 3 + 1]).mul(os)).add(m.corner(tri[o * 3 + 2]).mul(oq))
+            if under.sub(p).length() > far { clash = true }
+        }
+    }
+    clash
+}
+
+@overflow(wrap) pub fn Sheet.of(m: Mesh, size: u64, reach: f64, even: bool, clear: [u64]) -> Sheet {
     let flat = m.normals()
     let tri = m.triangles()
     let owner = m.owners()
@@ -42,24 +142,8 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
     let chart_of = charts(m, flat, shown)
     let normals = m.corner_normals()
     let place = Vec.filled<Laid>(m.corners.len(), Laid { u: 0.0, v: 0.0 })
-    let ink = Vec.with_capacity<V3>(m.corners.len())
-    let color = m.find(COLOR)
-    for c in 0..m.corners.len() {
-        if color is .Some(l) {
-            let at = spot(m, l, c, owner)
-            ink.push(v3(m.layers[l].data[at], m.layers[l].data[at + 1], m.layers[l].data[at + 2]))
-        } else { ink.push(v3(1.0, 1.0, 1.0)) }
-    }
-    let was = Vec.with_capacity<Laid>(m.corners.len())
-    let had = m.find(UV)
-    for c in 0..m.corners.len() {
-        if had is .Some(l) {
-            let at = spot(m, l, c, owner)
-            was.push(Laid { u: m.layers[l].data[at], v: m.layers[l].data[at + 1] })
-        } else { was.push(Laid { u: 0.0, v: 0.0 }) }
-    }
-    let empty = Under { chart: 0u32, face: 0u32, p: v3(0.0, 0.0, 0.0), n: v3(0.0, 0.0, 0.0), c: v3(0.0, 0.0, 0.0), old: Laid { u: 0.0, v: 0.0 } }
-    let seen = Vec.new<Under>()
+    let was = [Laid { u: p.x, v: p.y } for p in spread_out(m, UV, owner, v3(0.0, 0.0, 0.0))]
+    let seen = Vec.new<u32>()
     // Pixels in a metre.
     let finest = 0.0f64
     for round in 0..8u64 {
@@ -75,46 +159,16 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
                 place[c] = Laid { u: h.px.to_f64() + (p.dot(h.x) - h.u) * scale, v: h.py.to_f64() + (p.dot(h.y) - h.v) * scale }
             }
         }
-        seen = Vec.filled<Under>(size * size, empty)
+        seen = Vec.filled<u32>(size * size, 0u32)
         // Two places of one chart in one pixel, further apart than neighbours can be.
         let far = [4.0 / std.f64.max(scale * h.x.length(), 1.0e-300) for h in list]
         let moved = Vec.filled<bool>(m.faces(), false)
         let clash = false
         for t in 0..(tri.len() / 3) {
-            let (a, b, c) = (tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2])
-            let f = owner[a]
-            let (pa, pb, pc) = (place[a], place[b], place[c])
-            let area = (pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u)
-            if area.abs() < 1.0e-12 { continue }
-            let edge = size.to_f64()
-            let x0 = std.f64.clamp(std.f64.floor(std.f64.min(pa.u, std.f64.min(pb.u, pc.u))), 0.0, edge).to_u64()
-            let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(pa.u, std.f64.max(pb.u, pc.u))), 0.0, edge).to_u64()
-            let y0 = std.f64.clamp(std.f64.floor(std.f64.min(pa.v, std.f64.min(pb.v, pc.v))), 0.0, edge).to_u64()
-            let y1 = std.f64.clamp(std.f64.ceil(std.f64.max(pa.v, std.f64.max(pb.v, pc.v))), 0.0, edge).to_u64()
-            let id = (chart_of[f] + 1).to_u32()
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let px = x.to_f64() + 0.5 - pa.u
-                    let py = y.to_f64() + 0.5 - pa.v
-                    let s = (px * (pc.v - pa.v) - py * (pc.u - pa.u)) / area
-                    let q = (py * (pb.u - pa.u) - px * (pb.v - pa.v)) / area
-                    if s < -1.0e-9 || q < -1.0e-9 || s + q > 1.0 + 1.0e-9 { continue }
-                    let w = 1.0 - s - q
-                    let p = m.corner(a).mul(w).add(m.corner(b).mul(s)).add(m.corner(c).mul(q))
-                    let under = seen[y * size + x]
-                    if under.chart == id && under.p.sub(p).length() > far[chart_of[f]] {
-                        moved[f] = true
-                        clash = true
-                        continue
-                    }
-                    if under.chart != 0u32 { continue }
-                    seen[y * size + x] = Under {
-                        chart: id, face: f.to_u32(), p: p,
-                        n: normals[a].mul(w).add(normals[b].mul(s)).add(normals[c].mul(q)).unit(),
-                        c: ink[a].mul(w).add(ink[b].mul(s)).add(ink[c].mul(q)),
-                        old: Laid { u: was[a].u * w + was[b].u * s + was[c].u * q, v: was[a].v * w + was[b].v * s + was[c].v * q },
-                    }
-                }
+            let f = owner[tri[t * 3]]
+            if lie(m, mut seen, place, tri, owner, chart_of, size, t, far[chart_of[f]]) {
+                moved[f] = true
+                clash = true
             }
         }
         if !clash || round == 7 { break }
@@ -139,17 +193,31 @@ struct Under { chart: u32, face: u32, p: V3, n: V3, c: V3, old: Laid }
         uv.push(1.0 - p.v / size.to_f64())
     }
     kept.layers.push(Layer { id: UV, on: ON_CORNER, width: 2, mixes: true, data: move uv })
-    out.mesh(kept)
 
-    let bends = bends_of(seen, size, Field.of(m, tri, flat, owner, reach), reach * finest)
-    let opens = opens_of(seen, size, sky, off)
-    for k in 0..seen.len() {
-        let u = seen[k]
-        if u.chart == 0u32 { continue }
-        out.i.push(k.to_i32())
-        out.i.push(u.face.to_i32())
-        let bend = bends[k]
-        for x in [u.p.x, u.p.y, u.p.z, u.n.x, u.n.y, u.n.z, u.c.x, u.c.y, u.c.z, std.f64.max(-bend, 0.0), std.f64.max(bend, 0.0), u.old.u, u.old.v, opens[k]] { out.f.push(x) }
+    let sheet = Sheet {
+        size: size, mesh: move kept, tri: move tri, place: move place, normals: move normals, was: move was,
+        ink: spread_out(m, COLOR, owner, v3(1.0, 1.0, 1.0)), owner: move owner, seen: move seen,
+        chart: Vec.filled<u32>(size * size, 0u32), way: Vec.filled<V3>(size * size, v3(0.0, 0.0, 0.0)), bend: [], open: [],
+    }
+    for y in 0..size { sheet.face_row(y, chart_of) }
+    let field = Field.of(m, sheet.tri, flat, sheet.owner, reach)
+    // Over many pixels, half of them are blended.
+    let bend = felt(sheet, reach * finest > 8.0, false) { (p: V3, n: V3) -> f64 => field.bend(p, n) }
+    let open = felt(sheet, true, true) { (p: V3, n: V3) -> f64 => std.f64.min(sky.on(p.add(n.mul(off)), n, off), 1.0) }
+    sheet.bend = move bend
+    sheet.open = move open
+    sheet
+}
+
+/// Which chart is under each pixel of a row, and which way it faces.
+@overflow(wrap) @inline(never) priv fn Sheet.face_row(mut sh: Sheet, y: u64, chart_of: [u64]) {
+    for k in (y * sh.size)..((y + 1) * sh.size) {
+        if sh.seen[k] == 0u32 { continue }
+        let t = sh.seen[k].to_u64() - 1
+        let (s, q) = laid_at(sh.place, sh.tri, sh.size, t, k)
+        let (a, b, c) = (sh.tri[t * 3], sh.tri[t * 3 + 1], sh.tri[t * 3 + 2])
+        sh.chart[k] = (chart_of[sh.owner[a]] + 1).to_u32()
+        sh.way[k] = sh.normals[a].mul(1.0 - s - q).add(sh.normals[b].mul(s)).add(sh.normals[c].mul(q)).unit()
     }
 }
 
@@ -519,65 +587,69 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
     if bend < 0.0 { std.f64.clamp((bend + 0.18) * 1.2, -1.0, 0.0) } else { std.f64.clamp((bend - 0.18) * 1.2, 0.0, 1.0) }
 }
 
-/// How the surface bends under every pixel. `wide` is how many pixels the reach covers: over many, half of them are blended.
-priv fn bends_of(seen: [Under], size: u64, field: Field, wide: f64) -> Vec<f64> {
-    felt(seen, size, wide > 8.0, false) { (u: Under) -> f64 => field.bend(u.p, u.n) }
-}
-
-priv fn opens_of(seen: [Under], size: u64, sky: Sky, off: f64) -> Vec<f64> {
-    felt(seen, size, true, true) { (u: Under) -> f64 => std.f64.min(sky.on(u.p.add(u.n.mul(off)), u.n, off), 1.0) }
-}
-
 /// Smooths the worked-out pixels, every other one, along one chart: a few directions of light leave streaks that no soft light has.
-@overflow(wrap) priv fn calm(mut out: Vec<f64>, seen: [Under], size: u64) {
-    for step in [2u64, size * 2, 2u64, size * 2] {
-        let was = out.clone()
-        for y in 0..(size / 2) {
-            for x in 0..(size / 2) {
-                let k = (y * size + x) * 2
-                if seen[k].chart == 0u32 { continue }
-                // Pixels free on either side, so nothing wraps around.
-                let room = if step == 2 { std.num.min(x, size / 2 - 1 - x) } else { std.num.min(y, size / 2 - 1 - y) }
-                let sum = was[k]
-                let n = 1.0f64
-                for d in 1..std.num.min(room, 3) + 1 {
-                    let (a, b) = (k - d * step, k + d * step)
-                    if seen[a].chart != seen[k].chart || seen[b].chart != seen[k].chart || seen[a].n.dot(seen[k].n) < 0.8 || seen[b].n.dot(seen[k].n) < 0.8 { break }
-                    sum = sum + was[a] + was[b]
-                    n = n + 2.0
-                }
-                out[k] = sum / n
-            }
+@overflow(wrap) priv fn calm(mut out: Vec<f64>, sh: Sheet) {
+    let was = Vec.filled<f64>(out.len(), 0.0)
+    for step in [2u64, sh.size * 2, 2u64, sh.size * 2] {
+        for y in 0..(sh.size / 2) { std.slice.copy_from(mut was[(y * 2 * sh.size)..((y * 2 + 1) * sh.size)], out[(y * 2 * sh.size)..((y * 2 + 1) * sh.size)]) }
+        for y in 0..(sh.size / 2) { calm_row(mut out, was, sh, y, step) }
+    }
+}
+
+@overflow(wrap) @inline(never) priv fn calm_row(mut out: [f64], was: [f64], sh: Sheet, y: u64, step: u64) {
+    let half = sh.size / 2
+    for x in 0..half {
+        let k = (y * sh.size + x) * 2
+        let chart = sh.chart[k]
+        if chart == 0u32 { continue }
+        let way = sh.way[k]
+        // Pixels free on either side, so nothing wraps around.
+        let room = if step == 2 { std.num.min(x, half - 1 - x) } else { std.num.min(y, half - 1 - y) }
+        let sum = was[k]
+        let n = 1.0f64
+        for d in 1..std.num.min(room, 3) + 1 {
+            let (a, b) = (k - d * step, k + d * step)
+            if sh.chart[a] != chart || sh.chart[b] != chart || sh.way[a].dot(way) < 0.8 || sh.way[b].dot(way) < 0.8 { break }
+            sum = sum + was[a] + was[b]
+            n = n + 2.0
         }
+        out[k] = sum / n
     }
 }
 
 /// A number for every pixel. With `some`, every other pixel is worked out and the ones between are blended, where they lie on the
 /// same smooth stretch. `soft` smooths what was worked out first.
-@overflow(wrap) priv fn felt(seen: [Under], size: u64, some: bool, soft: bool, how: (Under) -> f64) -> Vec<f64> {
+@overflow(wrap) priv fn felt(sh: Sheet, some: bool, soft: bool, how: (V3, V3) -> f64) -> Vec<f64> {
+    let size = sh.size
     let out = Vec.filled<f64>(size * size, 0.0)
     for y in 0..size {
+        if some && y & 1 != 0 { continue }
         for x in 0..size {
             let k = y * size + x
-            if seen[k].chart != 0u32 && (!some || (x | y) & 1 == 0) { out[k] = how(seen[k]) }
+            if sh.chart[k] != 0u32 && (!some || x & 1 == 0) { out[k] = how(sh.point(k), sh.way[k]) }
         }
     }
     if !some { return out }
-    if soft { calm(mut out, seen, size) }
+    if soft { calm(mut out, sh) }
     for y in 0..size {
         for x in 0..size {
             let k = y * size + x
             let (h, v) = (x & 1, y & 1)
-            if seen[k].chart == 0u32 || h | v == 0 { continue }
+            let chart = sh.chart[k]
+            if chart == 0u32 || h | v == 0 { continue }
             let sum = 0.0f64
             let fine = x + h < size && y + v < size
             if fine {
+                let way = sh.way[k]
                 for a in [(y - v) * size + x - h, (y - v) * size + x + h, (y + v) * size + x - h, (y + v) * size + x + h] {
-                    if seen[a].chart != seen[k].chart || seen[a].n.dot(seen[k].n) < 0.95 { fine = false }
+                    if sh.chart[a] != chart || sh.way[a].dot(way) < 0.95 {
+                        fine = false
+                        break
+                    }
                     sum = sum + out[a]
                 }
             }
-            out[k] = if fine { sum / 4.0 } else { how(seen[k]) }
+            out[k] = if fine { sum / 4.0 } else { how(sh.point(k), sh.way[k]) }
         }
     }
     out

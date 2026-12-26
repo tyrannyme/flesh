@@ -80,6 +80,8 @@ const MEASURE: i32 = 21
 const DRAW: i32 = 22
 const UNWRAP: i32 = 23
 const JUDGE: i32 = 24
+const WORN: i32 = 25
+const FINISH: i32 = 26
 const NORMALS: i32 = 40
 const WEIGHTED: i32 = 41
 const TRIANGLES: i32 = 42
@@ -152,6 +154,8 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             for _k in 0..count { clear.push(r.count()) }
             unwrap(r.mesh(), size, reach, even, clear, mut out)
         }
+        WORN => worn(mut r, mut out)
+        FINISH => finish(mut r, mut out)
         BEVEL => {
             let steps = r.count()
             let soft = r.int() != 0

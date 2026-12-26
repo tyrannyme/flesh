@@ -1,5 +1,5 @@
 import { png, unpng, type Pixels } from "./png.ts";
-import { call, COLOR, CREASE, MATERIAL, maths, op, UV, type Layer, type Mesh } from "./kernel.ts";
+import { call, COLOR, CREASE, MATERIAL, maths, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
 
 export type Point = readonly [x: number, y: number, z: number];
 export type Flat = readonly [x: number, y: number];
@@ -122,6 +122,16 @@ function need(call: string, name: string, x: number, least = -Infinity): number 
   return x;
 }
 
+function sized(size: number): void {
+  if (![16, 32, 64, 128, 256, 512, 1024, 2048].includes(size)) throw new Error(`paint: a picture of ${size} pixels doesn't work everywhere. Use 256, 512 or 1024.`);
+}
+
+function flatten<T extends Float64Array | Int32Array>(Kind: new (n: number) => T, parts: ArrayLike<number>[]): T {
+  const all = new Kind(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+  return all;
+}
+
 // A bone or a morph that a shape names travels as a layer of its own on its points, so it survives whatever is done to the shape,
 // and shapes that name different ones can be joined.
 const named: { kind: "bone" | "morph"; name: string }[] = [];
@@ -132,6 +142,11 @@ function layerOf(kind: "bone" | "morph", name: string): number {
   const at = named.findIndex((n) => n.kind === kind && n.name === name);
   return FIRST + (at >= 0 ? at : named.push({ kind, name }) - 1);
 }
+
+/** How much wear, in a picture of which size, and how large the model is and where it stands. */
+interface Use { amount: number; size: number; seed: number; big: number; low: number; tall: number }
+/** What `worn` does to all parts at once. Scripts say `worn`. */
+export let aged: (shape: Shape, use: Use) => Shape;
 
 /** What a boolean says of a shape that can't be cut. */
 const NOT_A_PLACE = 3;
@@ -450,14 +465,9 @@ export class Shape {
     return more ? this.#picture(f, { size: 1024 }) : colored;
   }
   #picture(f: (p: Point, here: Here) => Ink, { size, reach, hard }: { size: number; reach?: number; hard?: boolean }): Shape {
-    if (![16, 32, 64, 128, 256, 512, 1024, 2048].includes(size)) throw new Error(`paint: a picture of ${size} pixels doesn't work everywhere. Use 256, 512 or 1024.`);
+    sized(size);
     const before = this.mesh.layers.find((l) => l.id === MATERIAL);
-    // The pictures each of its materials had.
-    const old = new Map([...new Set(before?.data ?? [0])].map((k) => {
-      const { image, finish, shine, bumps } = materials[k]!;
-      if (bumps && !heights.has(bumps)) throw new Error("paint: this has a normal map that was not painted here, which can't be laid out anew. Paint first, and give the material its `bumps` after.");
-      return [k, { bumps: bumps && heights.get(bumps), image: image && unpng(image.png), finish: finish && unpng(finish.png), shine: shine && unpng(shine.png) }] as const;
-    }));
+    const old = this.#before();
     const ready = this.#paint((_, c) => c);
     const clear = [...new Set(ready.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [])].filter((k) => materials[k]!.glass > 0);
     const r = call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, hard ? 1 : 0, clear.length, ...clear], [ready.mesh]);
@@ -605,42 +615,82 @@ export class Shape {
       const to = places[k]! * 3;
       for (let q = 0; q < 3; q++) colors[to + q] = stored(full[q]! ? inks[to + q]! / full[q]! : 1);
     }
-    const past = rim(done, size);
-    const picture = (name: string, rgb: Uint8Array): Texture => {
-      spread(rgb, done, past, size);
-      return { name, png: png({ width: size, height: size, rgb }), ...(hard ? { hard } : {}) };
+    const n = places.length / 2;
+    const marks = new Int32Array(3 + n * 4);
+    marks.set([size, (rougher ? 1 : 0) + (glowing ? 2 : 0) + (bumpy ? 4 : 0), n]);
+    const spots = new Float64Array(bumpy ? n * 4 : 0);
+    const packed = (from: Uint8Array, at: number) => (from[at]! << 16) | (from[at + 1]! << 8) | from[at + 2]!;
+    for (let k = 0, i = 3; k < n; k++) {
+      const to = places[k * 2]!;
+      marks[i++] = to;
+      for (const from of [colors, finishes, glows]) marks[i++] = packed(from, to * 3);
+      if (!bumpy) continue;
+      spots[k * 4] = high[to]!;
+      for (let a = 0; a < 3; a++) spots[k * 4 + 1 + a] = under[k * 14 + a]!;
+    }
+    return this.#hung(mesh, call(op.finish, spots, marks), size, base, bright, hard);
+  }
+  /** The pictures each of its materials had. */
+  #before() {
+    return new Map([...new Set(this.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])].map((k) => {
+      const { image, finish, shine, bumps } = materials[k]!;
+      if (bumps && !heights.has(bumps)) throw new Error("paint: this has a normal map that was not painted here, which can't be laid out anew. Paint first, and give the material its `bumps` after.");
+      return [k, { bumps: bumps && heights.get(bumps), image: image && unpng(image.png), finish: finish && unpng(finish.png), shine: shine && unpng(shine.png) }] as const;
+    }));
+  }
+  /** The laid-out mesh with the pictures the kernel made for it. `base` is the colour each material's picture is a share of. */
+  #hung(mesh: Mesh, r: Reply, size: number, base: Map<number, [number, number, number]>, bright: number, hard?: boolean): Shape {
+    const [rougher, glowing, bumpy] = [r.int(), r.int(), r.int()];
+    let at = 0;
+    const take = (n: number) => r.bytes.subarray(at, (at += n));
+    const picture = (name: string): Texture => {
+      const rgb = take(size * size * 3);
+      return { name, png: png({ width: size, height: size, rgb }, take((size * 3 + 1) * size)), ...(hard ? { hard } : {}) };
     };
     const relief = (): Texture => {
-      const rgb = new Uint8Array(size * size * 3);
-      // How steeply it rises from the pixel before to the one after, in metres for each metre along the surface.
-      const slope = (here: number, a: number, b: number) => {
-        const [p, q] = [spot[a] ?? -1, spot[b] ?? -1];
-        const [i, j] = [p < 0 ? here : a, q < 0 ? here : b];
-        if (i === j) return 0;
-        const [s, t] = [spot[i]! * 7, spot[j]! * 7];
-        const far = Math.hypot(under[t]! - under[s]!, under[t + 1]! - under[s + 1]!, under[t + 2]! - under[s + 2]!);
-        return far > 0 ? (high[j]! - high[i]!) / far : 0;
-      };
-      for (let k = 0; k < places.length; k += 2) {
-        const to = places[k]!;
-        const x = to % size;
-        const across = slope(to, x > 0 ? to - 1 : to, x < size - 1 ? to + 1 : to);
-        const up = slope(to, to + size < size * size ? to + size : to, to >= size ? to - size : to);
-        const long = Math.sqrt(across * across + up * up + 1);
-        rgb.set([Math.round(127.5 - (127.5 * across) / long), Math.round(127.5 - (127.5 * up) / long), Math.round(127.5 + 127.5 / long)], to * 3);
-      }
-      const made = picture("bumps", rgb);
+      const high = new Float32Array(r.bytes.buffer, r.bytes.byteOffset, size * size);
+      at += size * size * 4;
+      const made = picture("bumps");
       heights.set(made, { size, high });
       return made;
     };
     const painted = {
       ...(bumpy ? { bumps: relief() } : {}),
-      image: picture("paint", colors),
-      ...(rougher ? { rough: 1, metal: 1, shaded: true, finish: picture("finish", finishes) } : {}),
+      image: picture("paint"),
+      ...(rougher ? { rough: 1, metal: 1, shaded: true, finish: picture("finish") } : {}),
     };
-    const shining = glowing ? { glow: [bright, bright, bright] as const, shine: picture("glow", glows) } : {};
+    const shining = glowing ? { glow: [bright, bright, bright] as const, shine: picture("glow") } : {};
     const plain = { id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(mesh.starts.length - 1) } as const;
-    return new Shape(mesh, this.origin).#layer(before ?? plain).#material((_, k) => ({ base: base.get(k)!, ...painted, ...shining }));
+    return new Shape(mesh, this.origin).#layer(this.mesh.layers.find((l) => l.id === MATERIAL) ?? plain).#material((_, k) => ({ base: base.get(k)!, ...painted, ...shining }));
+  }
+  static {
+    aged = (shape, use) => shape.#aged(use);
+  }
+  #aged({ amount, size, seed, big, low, tall }: Use): Shape {
+    sized(size);
+    const old = this.#before();
+    const floats: ArrayLike<number>[] = [[big * 0.012, amount, big, low, tall]];
+    // Four chances: broad, fine, tarnish and dents.
+    const ints: ArrayLike<number>[] = [[size, seed + 1, seed + 2, seed + 3, seed + 4, old.size]];
+    const pixels = (p: Pixels | undefined) => {
+      ints.push([p?.width ?? 0, p?.height ?? 0]);
+      if (p) ints.push(new Int32Array(p.rgba.length / 4).map((_, k) => (p.rgba[k * 4]! << 16) | (p.rgba[k * 4 + 1]! << 8) | p.rgba[k * 4 + 2]!));
+    };
+    for (const [k, { image, finish, shine, bumps }] of old) {
+      const m = materials[k]!;
+      ints.push([k, m.glass > 0 ? 1 : 0]);
+      floats.push([...(m.name ? m.base : [1, 1, 1]), m.rough, m.metal, ...m.glow]);
+      for (const p of [image, finish, shine]) pixels(p);
+      ints.push([bumps?.size ?? 0]);
+      if (bumps) floats.push(bumps.high);
+    }
+    // Every corner's colour written down, on the materials as they were.
+    const { mesh: inked } = this.#paint((_, c) => c);
+    const layers = [...inked.layers.filter((l) => l.id !== MATERIAL), ...this.mesh.layers.filter((l) => l.id === MATERIAL)];
+    const r = call(op.worn, flatten(Float64Array, floats), flatten(Int32Array, ints), [{ ...inked, layers }]);
+    const mesh = r.mesh();
+    const base = new Map([...old.keys()].map((k) => [k, [r.num(), r.num(), r.num()] as [number, number, number]]));
+    return this.#hung(mesh, r, size, base, Math.max(1, ...[...old.keys()].flatMap((k) => materials[k]!.glow)));
   }
 
   /** A colour chosen for each whole face, from its middle. Return nothing to leave the colour there. */
@@ -948,69 +998,6 @@ const STORED = Uint8Array.from({ length: 4097 }, (_, k) => Math.round(255 * (k /
 /** Light as a stored value. The darkest colours change fastest, so they are worked out. */
 const stored = (x: number): number =>
   x >= 1 ? 255 : x <= 0 ? 0 : x < 0.02 ? Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055)) : STORED[Math.round(x * 4096)]!;
-
-/** Marks the empty pixels beside the filled ones, which are 1 in `done`: 2 for those next to one, then 3, up to 5. Gives them in
- * that order. */
-function rim(done: Uint8Array, size: number): number[] {
-  const all: number[] = [];
-  const beside = (k: number, mark: number) => {
-    const [x, y] = [k % size, (k / size) | 0];
-    for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
-      for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) if (done[j * size + i] === mark) return true;
-    return false;
-  };
-  for (let k = 0; k < done.length; k++) if (!done[k] && beside(k, 1)) all.push(k);
-  for (const k of all) done[k] = 2;
-  for (let mark = 3, from = 0; mark < 6; mark++) {
-    const to = all.length;
-    for (; from < to; from++) {
-      const [x, y] = [all[from]! % size, (all[from]! / size) | 0];
-      for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
-        for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) {
-          const o = j * size + i;
-          if (done[o]) continue;
-          done[o] = mark;
-          all.push(o);
-        }
-    }
-  }
-  return all;
-}
-
-/** Carries colours a few pixels past the edge of what is painted, and their average everywhere else, so no seam shows. */
-function spread(rgb: Uint8Array, done: Uint8Array, past: number[], size: number): void {
-  let [red, green, blue, count] = [0, 0, 0, 0];
-  for (let k = 0; k < done.length; k++) {
-    if (done[k] !== 1) continue;
-    count++;
-    red += rgb[k * 3]!;
-    green += rgb[k * 3 + 1]!;
-    blue += rgb[k * 3 + 2]!;
-  }
-  for (const k of past) {
-    const [x, y] = [k % size, (k / size) | 0];
-    let [r, g, b, n] = [0, 0, 0, 0];
-    for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
-      for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) {
-        const o = j * size + i;
-        if (!done[o] || done[o]! >= done[k]!) continue;
-        r += rgb[o * 3]!;
-        g += rgb[o * 3 + 1]!;
-        b += rgb[o * 3 + 2]!;
-        n++;
-      }
-    rgb[k * 3] = r / n;
-    rgb[k * 3 + 1] = g / n;
-    rgb[k * 3 + 2] = b / n;
-  }
-  count ||= 1;
-  for (let k = 0; k < done.length; k++) {
-    if (done[k]) continue;
-    rgb[k * 3] = red / count;
-    rgb[k * 3 + 1] = green / count;
-    rgb[k * 3 + 2] = blue / count;
-  }
-}
 
 /** Between two colours: 0 is all `a`, 1 is all `b`. */
 export function mix(a: Color, b: Color, amount: number): Mixed {

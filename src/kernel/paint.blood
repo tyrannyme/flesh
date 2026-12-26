@@ -1,0 +1,553 @@
+namespace flesh
+
+// The pictures that are painted on a surface, once it lies flat: colours, how rough, metal and open each place is, what glows, and
+// bumps. `wear` works out what use does to a surface. `finish` makes any painted pixels ready to be stored.
+
+/// What a pixel is painted with. `high` is how far it stands out, in metres.
+@derive(Copy)
+struct Ink { color: V3, rough: f64, metal: f64, glow: V3, high: f64 }
+
+/// A picture a material had: its size, and red, green and blue as stored.
+struct Old { wide: u64, high: u64, rgb: Vec<u32> }
+
+/// What a surface is made of, with the pictures and bumps painted on it before. `full` is the brightest colour it may have: its
+/// picture is a share of that.
+struct Stuff { id: u64, full: V3, rough: f64, metal: f64, glow: V3, glass: bool, image: Old, finish: Old, shine: Old, bumps: u64, high: Vec<f64> }
+
+/// Pictures being painted, three bytes a pixel. `done` is 1 where the surface lies.
+struct Canvas { size: u64, done: Vec<u8>, colors: Vec<u8>, finishes: Vec<u8>, glows: Vec<u8>, high: Vec<f32>, rougher: bool, glowing: bool, bumpy: bool }
+
+/// What wear needs to know: how large and tall the model is and where it stands, how much of it, and the seeds of its chances.
+@derive(Copy)
+struct Use { big: f64, low: f64, tall: f64, amount: f64, strong: f64, bright: f64 }
+
+priv fn Old.read(mut r: Reader) -> Old {
+    let wide = r.count()
+    let high = r.count()
+    let rgb = Vec.with_capacity<u32>(wide * high)
+    for _k in 0..(wide * high) { rgb.push(r.int().to_u32()) }
+    Old { wide: wide, high: high, rgb: move rgb }
+}
+
+@overflow(wrap) priv fn Old.at(o: Old, u: f64, v: f64) -> (u64, u64, u64) {
+    let c = o.rgb[around(1.0 - v, o.high) * o.wide + around(u, o.wide)].to_u64()
+    (c >> 16 & 255, c >> 8 & 255, c & 255)
+}
+
+/// Light as it is stored, from 0 to 255.
+struct Tones { light: Vec<f64>, stored: Vec<u8> }
+
+priv fn store(x: f64) -> u8 { std.f64.floor(255.0 * (if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 }) + 0.5).to_u8() }
+
+priv fn Tones.new() -> Tones {
+    let light = Vec.with_capacity<f64>(256)
+    for k in 0..256u64 {
+        let x = k.to_f64() / 255.0
+        light.push(if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) })
+    }
+    Tones { light: move light, stored: [store(k.to_f64() / 4096.0) for k in 0..4097u64] }
+}
+
+/// The darkest colours change fastest, so they are worked out.
+@inline priv fn Tones.of(t: Tones, x: f64) -> u8 {
+    if x >= 1.0 { 255u8 } else if x <= 0.0 { 0u8 } else if x < 0.02 { store(x) } else { t.stored[std.f64.floor(x * 4096.0 + 0.5).to_u64()] }
+}
+
+/// Cloudy chance from 0 to 1, in blotches about `size` across: the same as `noise` in scripts. It keeps the corners of the last
+/// cell it was in, for places beside each other share them.
+struct Cloud { scale: f64, seed: i32, cell: [i32; 9], full: bool, v: [f64; 24] }
+
+priv fn Cloud.new(size: f64, seed: i32) -> Cloud {
+    Cloud { scale: 1.0 / size, seed: seed, cell: [0i32; 9], full: false, v: [0.0f64; 24] }
+}
+
+/// A number from 0 to 1 for each corner of a grid, by its place times three primes and the seed.
+@overflow(wrap) @inline(always) priv fn grain(mixed: u32) -> f64 {
+    let h = (mixed ^ (mixed >> 13)) * 1103515245u32
+    h = (h ^ (h >> 16)) * 1540483477u32
+    (h ^ (h >> 15)).to_f64() / 4294967296.0
+}
+
+@inline(always) priv fn ease(t: f64) -> f64 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+
+@overflow(wrap) priv fn Cloud.fill(mut c: Cloud, k: u64, i: i32, j: i32, l: i32) {
+    c.cell[k * 3] = i
+    c.cell[k * 3 + 1] = j
+    c.cell[k * 3 + 2] = l
+    let seed = c.seed.to_u32() * 1274126177u32
+    for q in 0..8u64 {
+        let x = (i.to_u32() + (q & 1).to_u32()) * 374761393u32
+        let y = (j.to_u32() + (q >> 1 & 1).to_u32()) * 668265263u32
+        let z = (l.to_u32() + (q >> 2).to_u32()) * 1440662683u32
+        c.v[k * 8 + q] = grain(x ^ y ^ z ^ seed)
+    }
+}
+
+@overflow(wrap) @inline(never) priv fn Cloud.at(mut c: Cloud, p: V3) -> f64 {
+    let scale = c.scale
+    let sum = 0.0f64
+    let part = 1.0f64
+    for k in 0..3u64 {
+        let x = p.x * scale + k.to_f64() * 17.3
+        let y = p.y * scale + k.to_f64() * 9.1
+        let z = p.z * scale + k.to_f64() * 5.7
+        let (bx, by, bz) = (std.f64.floor(x), std.f64.floor(y), std.f64.floor(z))
+        let (i, j, l) = (bx.to_i32(), by.to_i32(), bz.to_i32())
+        if !c.full || i != c.cell[k * 3] || j != c.cell[k * 3 + 1] || l != c.cell[k * 3 + 2] { c.fill(k, i, j, l) }
+        let (fx, fy, fz) = (ease(x - bx), ease(y - by), ease(z - bz))
+        let o = k * 8
+        let e = c.v[o] + (c.v[o + 1] - c.v[o]) * fx
+        let f = c.v[o + 2] + (c.v[o + 3] - c.v[o + 2]) * fx
+        let g = c.v[o + 4] + (c.v[o + 5] - c.v[o + 4]) * fx
+        let h = c.v[o + 6] + (c.v[o + 7] - c.v[o + 6]) * fx
+        let near = e + (f - e) * fy
+        sum = sum + (near + (g + (h - g) * fy - near) * fz) * part
+        part = part / 2.0
+        scale = scale * 2.03
+    }
+    c.full = true
+    // Averages crowd the middle. This spreads them out again.
+    let t = std.f64.clamp((sum / 1.75 - 0.5) * 1.6 + 0.5, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+@inline(always) priv fn step(x: f64, from: f64, to: f64) -> f64 {
+    let t = std.f64.clamp((x - from) / (to - from), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+@inline(always) priv fn darker(c: V3, by: V3, t: f64) -> V3 { v3(c.x * (1.0 + (by.x - 1.0) * t), c.y * (1.0 + (by.y - 1.0) * t), c.z * (1.0 + (by.z - 1.0) * t)) }
+/// Shade on anything but metal: the same colour, deeper, as light does in a fold. Brown over skin or cream only looks dirty.
+@inline(always) priv fn deeper(c: V3, t: f64) -> V3 {
+    let top = std.f64.max(std.f64.max(c.x, c.y), std.f64.max(c.z, 1.0e-6))
+    darker(c, v3(0.12 + 0.36 * (c.x / top), 0.12 + 0.36 * (c.y / top), 0.12 + 0.36 * (c.z / top)), t)
+}
+
+/// What the surface has under a pixel before any wear.
+@overflow(wrap) priv fn Stuff.had(m: Stuff, tones: Tones, u: Under) -> Ink {
+    let ink = Ink { color: u.c, rough: m.rough, metal: m.metal, glow: m.glow, high: 0.0 }
+    if m.image.wide > 0 {
+        let (r, g, b) = m.image.at(u.old.u, u.old.v)
+        ink.color = ink.color.times(v3(tones.light[r], tones.light[g], tones.light[b]))
+    }
+    if m.finish.wide > 0 {
+        let (_, g, b) = m.finish.at(u.old.u, u.old.v)
+        ink.rough = ink.rough * g.to_f64() / 255.0
+        ink.metal = ink.metal * b.to_f64() / 255.0
+    }
+    if m.shine.wide > 0 {
+        let (r, g, b) = m.shine.at(u.old.u, u.old.v)
+        ink.glow = ink.glow.times(v3(tones.light[r], tones.light[g], tones.light[b]))
+    }
+    if m.bumps > 0 {
+        let last = m.bumps.to_f64() - 1.0
+        let x = u.old.u * m.bumps.to_f64() - 0.5
+        let y = (1.0 - u.old.v) * m.bumps.to_f64() - 0.5
+        let (i, j) = (std.f64.floor(x), std.f64.floor(y))
+        let (a, b) = (std.f64.clamp(i, 0.0, last).to_u64(), std.f64.clamp(i + 1.0, 0.0, last).to_u64())
+        let (up, down) = (std.f64.clamp(j, 0.0, last).to_u64() * m.bumps, std.f64.clamp(j + 1.0, 0.0, last).to_u64() * m.bumps)
+        let above = m.high[up + a] + (m.high[up + b] - m.high[up + a]) * (x - i)
+        ink.high = above + (m.high[down + a] + (m.high[down + b] - m.high[down + a]) * (x - i) - above) * (y - j)
+    }
+    ink
+}
+
+/// The marks of use: grime in corners and where parts meet, edges rubbed bare, dirt near the ground, and tarnish on metal. Glass
+/// and what glows stay clean.
+@overflow(wrap) @inline(never) priv fn Use.on(w: Use, mut clouds: [Cloud], m: Stuff, tones: Tones, u: Under) -> Ink {
+    let ink = m.had(tones, u)
+    if m.glass || m.glow.x > 0.0 || m.glow.y > 0.0 || m.glow.z > 0.0 { return ink }
+    let wide = clouds[0].at(u.p)
+    let fine = clouds[1].at(u.p)
+    let grime = std.f64.min(step(u.hollow, 0.0, 0.4) * (0.6 + 0.8 * fine) + 0.7 * step(0.45 - u.open, 0.0, 0.4) * wide + 0.5 * step(w.tall * 0.16 - (u.p.y - w.low), 0.0, w.tall * 0.16) * wide, 1.0) * w.strong
+    let rubbed = step(u.edge * (0.6 + 0.8 * fine), 0.25, 0.85) * w.strong
+    let color = ink.color
+    let rough = ink.rough
+    let metal = ink.metal
+    if metal > 0.5 {
+        // Broad and faint: what sells metal is a long clean reflection, broken only where hands and weather got to it.
+        let tarnish = step(clouds[2].at(u.p), 0.62 - 0.35 * w.amount, 1.0 - 0.35 * w.amount) * (1.0 - rubbed) * w.strong
+        color = darker(color, v3(0.33, 0.28, 0.21), tarnish * 0.65)
+        rough = rough + tarnish * 0.13
+        rough = rough * (1.0 - 0.3 * rubbed)
+        // Dents and pits: how light plays on something handled, more than what anyone sees of them.
+        ink.high = ink.high + w.big * w.strong * 0.0008 * clouds[3].at(u.p)
+    } else {
+        color = deeper(color, step(wide, 0.35, 0.9) * 0.22 * w.strong)
+        // Lighter, and still its own colour.
+        let lift = 1.0 + 0.55 * rubbed
+        color = v3(color.x * lift + 0.012 * rubbed, color.y * lift + 0.01 * rubbed, color.z * lift + 0.008 * rubbed)
+        rough = rough + (fine - 0.5) * 0.12 * w.strong
+    }
+    // Soft shade first, then dirt. Metal has no soft light of its own to lose, so its shade is painted. On the rest the picture of
+    // how open a place is does most of it.
+    let shade = step(1.0 - u.open, 0.15, 0.9) * (if metal > 0.5 { 0.6 } else { 0.3 }) * w.strong
+    if metal > 0.5 {
+        color = darker(darker(color, v3(0.4, 0.34, 0.3), shade), v3(0.13, 0.105, 0.08), grime * 0.85)
+    } else {
+        color = darker(deeper(deeper(color, shade), std.f64.min(grime * 1.1, 1.0)), v3(0.3, 0.25, 0.2), grime * grime * 0.45)
+    }
+    rough = rough + (0.8 - rough) * grime * 0.85
+    ink.color = color
+    ink.rough = std.f64.clamp(rough, 0.05, 1.0)
+    ink.metal = metal * (1.0 - 0.5 * grime)
+    ink
+}
+
+/// A canvas with nothing on it, whose colours are still light and not yet bytes.
+struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, use: Use, tones: Tones }
+
+/// In steps of a fiftieth, which nobody sees and which pack to half the size.
+@inline(always) priv fn fiftieth(x: f64) -> u8 {
+    std.f64.floor(std.f64.clamp(std.f64.floor(x * 50.0 + 0.5) / 50.0, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+}
+
+@overflow(wrap) @inline(always) priv fn Easel.keep(mut e: Easel, k: u64, open: f64, ink: Ink) {
+    let of = e.of[k].to_u64()
+    let c = v3(std.f64.clamp(ink.color.x, 0.0, 1.0), std.f64.clamp(ink.color.y, 0.0, 1.0), std.f64.clamp(ink.color.z, 0.0, 1.0))
+    e.stuff[of].full = e.stuff[of].full.most(c)
+    e.inks[k * 3] = c.x.to_f32()
+    e.inks[k * 3 + 1] = c.y.to_f32()
+    e.inks[k * 3 + 2] = c.z.to_f32()
+    e.canvas.glows[k * 3] = e.tones.of(ink.glow.x / e.use.bright)
+    e.canvas.glows[k * 3 + 1] = e.tones.of(ink.glow.y / e.use.bright)
+    e.canvas.glows[k * 3 + 2] = e.tones.of(ink.glow.z / e.use.bright)
+    e.canvas.finishes[k * 3] = fiftieth(open)
+    e.canvas.finishes[k * 3 + 1] = fiftieth(ink.rough)
+    e.canvas.finishes[k * 3 + 2] = fiftieth(ink.metal)
+}
+
+@overflow(wrap) @inline(never) priv fn Easel.row(mut e: Easel, sh: Sheet, mut clouds: [Cloud], y: u64) {
+    for k in (y * sh.size)..((y + 1) * sh.size) {
+        if sh.seen[k] == 0u32 { continue }
+        let u = sh.at(k)
+        let ink = e.use.on(mut clouds, e.stuff[e.of[k].to_u64()], e.tones, u)
+        e.canvas.high[k] = ink.high.to_f32()
+        e.keep(k, u.open, ink)
+    }
+}
+
+@inline(always) priv fn off_by(a: u8, b: u8, most: i32) -> bool { (a.to_i32() - b.to_i32()).abs() > most }
+
+/// Whether an edge of the paint runs between two pixels.
+@overflow(wrap) @inline(always) priv fn Easel.apart(e: Easel, tones: [u8], a: u64, b: u64) -> bool {
+    for q in 0..3u64 {
+        let (i, j) = (a * 3 + q, b * 3 + q)
+        if off_by(tones[i], tones[j], 20) || off_by(e.canvas.finishes[i], e.canvas.finishes[j], 40) || e.canvas.glows[i] != e.canvas.glows[j] { return true }
+    }
+    false
+}
+
+@inline(always) priv fn Under.less(a: Under, b: Under, by: f64) -> Under {
+    let jump = Laid { u: (a.old.u - b.old.u) * by, v: (a.old.v - b.old.v) * by }
+    // Its place in the picture it had jumps from patch to patch.
+    if jump.u.abs() + jump.v.abs() > 0.008 { jump = Laid { u: 0.0, v: 0.0 } }
+    Under { p: a.p.sub(b.p).mul(by), n: a.n.sub(b.n).mul(by), c: a.c.sub(b.c).mul(by), old: jump, edge: (a.edge - b.edge) * by, hollow: (a.hollow - b.hollow) * by, open: (a.open - b.open) * by }
+}
+@inline(always) priv fn Under.plus(a: Under, d: Under, by: f64) -> Under {
+    Under { p: a.p.add(d.p.mul(by)), n: a.n.add(d.n.mul(by)), c: a.c.add(d.c.mul(by)), old: Laid { u: a.old.u + d.old.u * by, v: a.old.v + d.old.v * by }, edge: a.edge + d.edge * by, hollow: a.hollow + d.hollow * by, open: a.open + d.open * by }
+}
+
+/// A quarter of the way to the pixel beside `k`, or away from the one before it at the end of a patch.
+@overflow(wrap) priv fn Easel.quarter(e: Easel, sh: Sheet, k: u64, u: Under, step: u64, room: u64) -> Under {
+    if room + 1 < sh.size && sh.seen[k + step] != 0u32 && e.of[k + step] == e.of[k] { return sh.at(k + step).less(u, 0.25) }
+    if room > 0 && sh.seen[k - step] != 0u32 && e.of[k - step] == e.of[k] { return sh.at(k - step).less(u, -0.25) }
+    u.less(u, 0.0)
+}
+
+/// Where a pixel is far from the one beside it, an edge runs through it: four places inside it are worked out, so that the edge
+/// is smooth and not made of steps.
+@overflow(wrap) @inline(never) priv fn Easel.smooth(mut e: Easel, sh: Sheet, mut clouds: [Cloud], tones: [u8], mut edges: [u8]) {
+    let size = sh.size
+    for y in 0..size {
+        for x in 0..size {
+            let k = y * size + x
+            if sh.seen[k] == 0u32 { continue }
+            if x + 1 < size && sh.seen[k + 1] != 0u32 && e.apart(tones, k, k + 1) {
+                edges[k] = 1u8
+                edges[k + 1] = 1u8
+            }
+            if y + 1 < size && sh.seen[k + size] != 0u32 && e.apart(tones, k, k + size) {
+                edges[k] = 1u8
+                edges[k + size] = 1u8
+            }
+        }
+    }
+    for k in 0..(size * size) {
+        if edges[k] == 0u8 { continue }
+        let u = sh.at(k)
+        let across = e.quarter(sh, k, u, 1, k % size)
+        let down = e.quarter(sh, k, u, size, k / size)
+        let sum = Ink { color: v3(0.0, 0.0, 0.0), rough: 0.0, metal: 0.0, glow: v3(0.0, 0.0, 0.0), high: 0.0 }
+        for s in 0..4u64 {
+            let place = u.plus(across, if s & 1 != 0 { 1.0 } else { -1.0 }).plus(down, if s & 2 != 0 { 1.0 } else { -1.0 })
+            let one = e.use.on(mut clouds, e.stuff[e.of[k].to_u64()], e.tones, place)
+            sum.color = sum.color.add(v3(std.f64.clamp(one.color.x, 0.0, 1.0) / 4.0, std.f64.clamp(one.color.y, 0.0, 1.0) / 4.0, std.f64.clamp(one.color.z, 0.0, 1.0) / 4.0))
+            sum.glow = sum.glow.add(v3(one.glow.x / 4.0, one.glow.y / 4.0, one.glow.z / 4.0))
+            sum.rough = sum.rough + one.rough / 4.0
+            sum.metal = sum.metal + one.metal / 4.0
+        }
+        e.keep(k, u.open, sum)
+    }
+}
+
+/// Lays the model out anew, wears it, and gives the mesh, then the pictures as `Canvas.give` does, and the colour that every
+/// material's picture is a share of.
+@overflow(wrap) pub fn worn(mut r: Reader, mut out: Block) {
+    let size = r.count()
+    let reach = r.num()
+    let amount = r.num()
+    let clouds = Vec.new<Cloud>()
+    let use = Use { big: r.num(), low: r.num(), tall: r.num(), amount: amount, strong: std.f64.min(amount * 1.6, 1.0), bright: 1.0 }
+    for far in [0.1f64, 0.027f64, 0.2f64, 0.16f64] { clouds.push(Cloud.new(use.big * far, r.int())) }
+    let stuff = Vec.new<Stuff>()
+    let clear = Vec.new<u64>()
+    let most = 0u64
+    for _k in 0..r.count() {
+        let id = r.count()
+        let glass = r.int() != 0
+        if glass { clear.push(id) }
+        most = std.num.max(most, id)
+        let full = r.point()
+        let rough = r.num()
+        let metal = r.num()
+        let glow = r.point()
+        use.bright = std.f64.max(use.bright, std.f64.max(glow.x, std.f64.max(glow.y, glow.z)))
+        let image = Old.read(mut r)
+        let finish = Old.read(mut r)
+        let shine = Old.read(mut r)
+        let bumps = r.count()
+        stuff.push(Stuff { id: id, full: full, rough: rough, metal: metal, glow: glow, glass: glass, image: move image, finish: move finish, shine: move shine, bumps: bumps, high: r.nums(bumps * bumps) })
+    }
+    let m = r.mesh()
+    let sheet = Sheet.of(m, size, reach, false, clear)
+    // Which of the materials each face is, then each pixel.
+    let nth = Vec.filled<u8>(most + 1, 0u8)
+    for k in 0..stuff.len() { nth[stuff[k].id] = k.to_u8() }
+    let made = Vec.filled<u8>(m.faces(), 0u8)
+    if m.find(MATERIAL) is .Some(l) { for f in 0..m.faces() { made[f] = nth[m.layers[l].data[f].to_u64()] } }
+    let all = size * size
+    let of = Vec.filled<u8>(all, 0u8)
+    let done = Vec.filled<u8>(all, 0u8)
+    let (rougher, glowing, bumpy) = (false, false, false)
+    for s in stuff {
+        rougher = rougher || s.finish.wide > 0
+        glowing = glowing || s.shine.wide > 0
+        bumpy = bumpy || s.bumps > 0
+    }
+    for k in 0..all {
+        if sheet.seen[k] == 0u32 { continue }
+        done[k] = 1u8
+        of[k] = made[sheet.face(k)]
+    }
+    let canvas = Canvas { size: size, done: move done, colors: Vec.filled<u8>(all * 3, 0u8), finishes: Vec.filled<u8>(all * 3, 255u8), glows: Vec.filled<u8>(all * 3, 0u8), high: Vec.filled<f32>(all, 0.0f32), rougher: rougher, glowing: glowing, bumpy: bumpy }
+    let e = Easel { canvas: move canvas, inks: Vec.filled<f32>(all * 3, 0.0f32), stuff: move stuff, of: move of, use: use, tones: Tones.new() }
+    for y in 0..size { e.row(sheet, mut clouds, y) }
+    // Only a surface with wear says how rough it is, and only metal has bumps from it.
+    for s in e.stuff {
+        if s.glass || s.glow.x > 0.0 || s.glow.y > 0.0 || s.glow.z > 0.0 { continue }
+        e.canvas.rougher = true
+    }
+    for h in e.canvas.high { if h != 0.0f32 { e.canvas.bumpy = true } }
+    for y in 0..size { e.bytes(y, false) }
+    let tones = e.canvas.colors.clone()
+    let edges = Vec.filled<u8>(all, 0u8)
+    e.smooth(sheet, mut clouds, tones, mut edges)
+    for y in 0..size { e.bytes(y, true) }
+    out.mesh(sheet.mesh)
+    for s in e.stuff { for x in [s.full.x, s.full.y, s.full.z] { out.f.push(x) } }
+    e.canvas.give(mut out) { (k: u64) -> V3 => sheet.point(k) }
+}
+
+/// Writes a row of colours as bytes: as they are, or as a share of the brightest their material has.
+@overflow(wrap) @inline(never) priv fn Easel.bytes(mut e: Easel, y: u64, share: bool) {
+    for k in (y * e.canvas.size)..((y + 1) * e.canvas.size) {
+        if e.canvas.done[k] == 0u8 { continue }
+        let full = if share { e.stuff[e.of[k].to_u64()].full } else { v3(1.0, 1.0, 1.0) }
+        e.canvas.colors[k * 3] = e.tones.of(if full.x != 0.0 { e.inks[k * 3].to_f64() / full.x } else { 1.0 })
+        e.canvas.colors[k * 3 + 1] = e.tones.of(if full.y != 0.0 { e.inks[k * 3 + 1].to_f64() / full.y } else { 1.0 })
+        e.canvas.colors[k * 3 + 2] = e.tones.of(if full.z != 0.0 { e.inks[k * 3 + 2].to_f64() / full.z } else { 1.0 })
+    }
+}
+
+/// Pixels painted elsewhere, made ready to be stored: for each its place, colour, finish and glow, and with bumps its height and
+/// where it lies in space.
+@overflow(wrap) pub fn finish(mut r: Reader, mut out: Block) {
+    let size = r.count()
+    let all = size * size
+    let kinds = r.int()
+    let c = Canvas { size: size, done: Vec.filled<u8>(all, 0u8), colors: Vec.filled<u8>(all * 3, 0u8), finishes: Vec.filled<u8>(all * 3, 255u8), glows: Vec.filled<u8>(all * 3, 0u8), high: [], rougher: kinds & 1 != 0, glowing: kinds & 2 != 0, bumpy: kinds & 4 != 0 }
+    let place = Vec.new<V3>()
+    if c.bumpy {
+        c.high = Vec.filled<f32>(all, 0.0f32)
+        place = Vec.filled<V3>(all, v3(0.0, 0.0, 0.0))
+    }
+    for _k in 0..r.count() {
+        let k = r.count()
+        c.done[k] = 1u8
+        put_bytes(mut c.colors, k, r.int().to_u32())
+        put_bytes(mut c.finishes, k, r.int().to_u32())
+        put_bytes(mut c.glows, k, r.int().to_u32())
+        if c.bumpy {
+            c.high[k] = r.num().to_f32()
+            place[k] = r.point()
+        }
+    }
+    c.give(mut out) { (k: u64) -> V3 => place[k] }
+}
+
+@overflow(wrap) @inline(always) priv fn put_bytes(mut to: [u8], k: u64, c: u32) {
+    to[k * 3] = (c >> 16).to_u8()
+    to[k * 3 + 1] = (c >> 8).to_u8()
+    to[k * 3 + 2] = c.to_u8()
+}
+
+/// Gives which pictures there are (rough and metal, glow, bumps), then as bytes the heights if it has bumps, and each picture:
+/// its pixels, then its rows the way a PNG holds them.
+priv fn Canvas.give(mut c: Canvas, mut out: Block, place: (u64) -> V3) {
+    let past = past_the_edge(mut c.done, c.size)
+    out.i.push(if c.rougher { 1 } else { 0 })
+    out.i.push(if c.glowing { 1 } else { 0 })
+    out.i.push(if c.bumpy { 1 } else { 0 })
+    if c.bumpy {
+        let bumps = relief(c.high, c.done, c.size, place)
+        for h in c.high { out.b.push_u32_le(h.to_bits()) }
+        store_picture(mut bumps, c.done, past, c.size, mut out)
+    }
+    store_picture(mut c.colors, c.done, past, c.size, mut out)
+    if c.rougher { store_picture(mut c.finishes, c.done, past, c.size, mut out) }
+    if c.glowing { store_picture(mut c.glows, c.done, past, c.size, mut out) }
+}
+
+priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: [u32], size: u64, mut out: Block) {
+    spread(mut rgb, done, past, size)
+    out.b.push_bytes(rgb)
+    rows(rgb, size, size * 3, mut out.b)
+}
+
+/// The rows of a picture as a PNG holds them: each as its difference from the one above, which packs a smooth picture best for
+/// the time it takes.
+@overflow(wrap) pub fn rows(pixels: [u8], high: u64, line: u64, mut out: std.bytes.Bytes) {
+    let row = Vec.filled<u8>(line, 0u8)
+    for y in 0..high {
+        out.push_byte(if y > 0 { 2u8 } else { 0u8 })
+        if y == 0 { out.push_bytes(pixels[0..line]) } else {
+            differ(mut row, pixels[(y * line)..((y + 1) * line)], pixels[((y - 1) * line)..(y * line)])
+            out.push_bytes(row)
+        }
+    }
+}
+
+@overflow(wrap) @inline(never) priv fn differ(mut row: [u8], here: [u8], above: [u8]) {
+    let n = row.len()
+    let x = 0u64
+    while x + 16 <= n {
+        std.simd.u8x16.store_slice(std.simd.u8x16.load_slice(here, x) - std.simd.u8x16.load_slice(above, x), mut row, x)
+        x += 16
+    }
+    while x < n {
+        row[x] = here[x] - above[x]
+        x += 1
+    }
+}
+
+/// Calls `f` with every pixel around `k`.
+@overflow(wrap) @inline(always) priv fn each_around(k: u64, size: u64, f: (u64) -> ()) {
+    let (x, y) = (k % size, k / size)
+    for j in (if y > 0 { y - 1 } else { 0 })..std.num.min(y + 2, size) {
+        for i in (if x > 0 { x - 1 } else { 0 })..std.num.min(x + 2, size) { f(j * size + i) }
+    }
+}
+
+/// Marks the empty pixels beside the filled ones, which are 1 in `done`: 2 for those next to one, then 3, up to 5. Gives them in
+/// that order.
+@overflow(wrap) @inline(never) priv fn past_the_edge(mut done: Vec<u8>, size: u64) -> Vec<u32> {
+    let all = Vec.new<u32>()
+    // From every pixel at the edge of what is filled, so that the inside and the empty parts cost nothing.
+    for k in 0..(size * size) {
+        if done[k] == 1u8 { continue }
+        let near = false
+        each_around(k, size) { (o: u64) -> () => if done[o] == 1u8 { near = true } }
+        if near { all.push(k.to_u32()) }
+    }
+    for k in all { done[k.to_u64()] = 2u8 }
+    let from = 0u64
+    for mark in [3u8, 4u8, 5u8] {
+        let to = all.len()
+        while from < to {
+            each_around(all[from].to_u64(), size) { (o: u64) -> () =>
+                if done[o] == 0u8 {
+                    done[o] = mark
+                    all.push(o.to_u32())
+                }
+            }
+            from += 1
+        }
+    }
+    all
+}
+
+/// Carries colours a few pixels past the edge of what is painted, and their average everywhere else, so no seam shows.
+@overflow(wrap) @inline(never) priv fn spread(mut rgb: [u8], done: [u8], past: [u32], size: u64) {
+    let sum: [u64; 3] = [0, 0, 0]
+    let count = 0u64
+    for k in 0..(size * size) {
+        if done[k] != 1u8 { continue }
+        count += 1
+        for q in 0..3u64 { sum[q] = sum[q] + rgb[k * 3 + q].to_u64() }
+    }
+    for p in past {
+        let k = p.to_u64()
+        let near: [u64; 3] = [0, 0, 0]
+        let n = 0u64
+        each_around(k, size) { (o: u64) -> () =>
+            if done[o] != 0u8 && done[o] < done[k] {
+                for q in 0..3u64 { near[q] = near[q] + rgb[o * 3 + q].to_u64() }
+                n += 1
+            }
+        }
+        for q in 0..3u64 { rgb[k * 3 + q] = (near[q] / n).to_u8() }
+    }
+    count = std.num.max(count, 1)
+    let mean = [(sum[q] / count).to_u8() for q in 0..3u64]
+    for k in 0..(size * size) {
+        if done[k] != 0u8 { continue }
+        for q in 0..3u64 { rgb[k * 3 + q] = mean[q] }
+    }
+}
+
+/// A normal map from how high each pixel stands. `place` says where a painted one lies.
+@overflow(wrap) priv fn relief(high: [f32], done: [u8], size: u64, place: (u64) -> V3) -> Vec<u8> {
+    let rgb = Vec.filled<u8>(size * size * 3, 0u8)
+    // Three rows of places are enough at any time.
+    let at = Vec.filled<V3>(size * 3, v3(0.0, 0.0, 0.0))
+    for y in 0..size {
+        let next = if y == 0 { 0 } else { y + 1 }
+        for row in next..std.num.min(y + 2, size) {
+            for x in 0..size { if done[row * size + x] == 1u8 { at[row % 3 * size + x] = place(row * size + x) } }
+        }
+        relief_row(mut rgb, high, done, at, size, y)
+    }
+    rgb
+}
+
+@overflow(wrap) @inline(never) priv fn relief_row(mut rgb: [u8], high: [f32], done: [u8], at: [V3], size: u64, y: u64) {
+    for x in 0..size {
+        let k = y * size + x
+        if done[k] != 1u8 { continue }
+        let across = slope(high, done, at, size, k, if x > 0 { k - 1 } else { k }, if x + 1 < size { k + 1 } else { k })
+        let up = slope(high, done, at, size, k, if y + 1 < size { k + size } else { k }, if y > 0 { k - size } else { k })
+        let long = std.f64.sqrt(across * across + up * up + 1.0)
+        rgb[k * 3] = std.f64.floor(127.5 - 127.5 * across / long + 0.5).to_u8()
+        rgb[k * 3 + 1] = std.f64.floor(127.5 - 127.5 * up / long + 0.5).to_u8()
+        rgb[k * 3 + 2] = std.f64.floor(127.5 + 127.5 / long + 0.5).to_u8()
+    }
+}
+
+/// How steeply it rises from pixel `a` to `b`, in metres for each metre along the surface. `k` stands in for an empty one.
+@overflow(wrap) @inline(always) priv fn slope(high: [f32], done: [u8], at: [V3], size: u64, k: u64, a: u64, b: u64) -> f64 {
+    let i = if done[a] == 1u8 { a } else { k }
+    let j = if done[b] == 1u8 { b } else { k }
+    if i == j { return 0.0 }
+    let far = at[j / size % 3 * size + j % size].sub(at[i / size % 3 * size + i % size]).length()
+    if far > 0.0 { (high[j].to_f64() - high[i].to_f64()) / far } else { 0.0 }
+}

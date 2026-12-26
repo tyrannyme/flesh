@@ -1,0 +1,36 @@
+namespace flesh
+
+/// A worn box whose material shines `glow`, has metal in it, and may have had a picture before.
+priv fn aged(m: Mesh, size: u64, amount: f64, metal: f64, had: bool) -> Block {
+    let ask = Block.new()
+    for x in [0.02f64, amount, 1.0, -0.5, 1.0, 0.8, 0.6, 0.4, 0.5, metal, 0.0, 0.0, 0.0] { ask.f.push(x) }
+    for k in [size.to_i32(), 1i32, 2, 3, 4, 1, 0, 0] { ask.i.push(k) }
+    if had { for k in [1i32, 1, 16744448] { ask.i.push(k) } } else { for k in [0i32, 0] { ask.i.push(k) } }
+    for k in [0i32, 0, 0, 0, 0] { ask.i.push(k) }
+    ask.mesh(m)
+    let out = Block.new()
+    worn(mut Reader { f: ask.f[0..ask.f.len()], i: ask.i[0..ask.i.len()], fat: 0, iat: 0 }, mut out)
+    out
+}
+
+test "a worn box has its pictures, the same ones every time" {
+    let m = box(1.0, 0.6, 0.3)
+    let a = aged(m, 64, 0.5, 1.0, false)
+    let b = aged(m, 64, 0.5, 1.0, false)
+    let one = 64u64 * 64 * 3
+    // The heights, then bumps, colours and finishes, each with its rows.
+    assert a.b.view_of().len() == 64 * 64 * 4 + 3 * (one + one + 64)
+    assert a.b.view_of() == b.b.view_of()
+}
+
+test "wear leaves stone without bumps, and paints over the picture it had" {
+    let m = box(1.0, 0.6, 0.3)
+    let one = 64u64 * 64 * 3
+    let plain = aged(m, 64, 0.0, 0.0, true)
+    let colors = plain.b.view_of()[0..one]
+    assert plain.b.view_of().len() == 2 * (one + one + 64)
+    // Orange has no blue in it, whatever its share.
+    let blue = 0u64
+    for k in 0u64..(64 * 64) { blue = std.num.max(blue, colors[k * 3 + 2].to_u64()) }
+    assert blue == 0
+}

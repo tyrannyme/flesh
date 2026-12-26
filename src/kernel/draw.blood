@@ -139,7 +139,7 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
     Picture { wide: wide, high: high, hard: hard, levels: levels }
 }
 
-@inline(always) priv fn around(x: f64, n: u64) -> u64 {
+@inline(always) pub fn around(x: f64, n: u64) -> u64 {
     let k = (x - std.f64.floor(x)) * n.to_f64()
     std.num.min(k.to_u64(), n - 1)
 }

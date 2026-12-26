@@ -10,12 +10,13 @@ export interface Pixels {
 /** The pixels of the files written here, for as long as anyone holds the file. */
 const written = new WeakMap<Uint8Array, { width: number; height: number; rgb: Uint8Array }>();
 
-/** Pixels as a PNG: three numbers each, or four with clear ones. The pixels may not be changed after. */
-export function png(p: { width: number; height: number; rgb: Uint8Array }): Uint8Array {
+/** Pixels as a PNG: three numbers each, or four with clear ones. The pixels may not be changed after. `rows` are the same pixels the
+ * way the file holds them, where the kernel has made them already. */
+export function png(p: { width: number; height: number; rgb: Uint8Array }, rows?: Uint8Array): Uint8Array {
   const each = p.rgb.length / (p.width * p.height);
   const line = p.width * each;
-  const raw = new Uint8Array((line + 1) * p.height);
-  for (let y = 0; y < p.height; y++) {
+  const raw = rows ?? new Uint8Array((line + 1) * p.height);
+  for (let y = 0; y < p.height && !rows; y++) {
     const to = y * (line + 1);
     // Each row as its difference from the one above, which packs a smooth picture best for the time it takes.
     raw[to] = y ? 2 : 0;

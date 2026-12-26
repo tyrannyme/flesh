@@ -10,3 +10,5 @@ __pycache__/
 *.wasm
 /examples/*.glb
 /examples/*.png
+/tools/speed/*.glb
+/tools/speed/*.png
