@@ -75,8 +75,19 @@ pub fn bevel(m: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mesh {
 
     // Distances, less where a side would turn inside out.
     let room = Vec.filled<f64>(open.len(), width)
+    let near = narrows(m, flat, width)
     for _pass in 0..24 {
         let fits = true
+        // Nor may a corner cross a side on the other side of a narrow place.
+        for w in near {
+            let e = after(m, owner, w.side)
+            let across = shift[w.side].mul(room[ring_of[w.side]] * (1.0 - w.t)).add(shift[e].mul(room[ring_of[e]] * w.t))
+            let lost = across.dot(w.up) - shift[w.corner].dot(w.up) * room[ring_of[w.corner]]
+            if lost > w.gap * 0.91 {
+                for c in [w.corner, w.side, e] { room[ring_of[c]] = room[ring_of[c]] * (w.gap * 0.9 / lost) }
+                fits = false
+            }
+        }
         for c in 0..n {
             let d = after(m, owner, c)
             let along = m.corner(d).sub(m.corner(c))
@@ -259,6 +270,35 @@ pub fn bevel(m: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mesh {
     }
     for k in 0..patches.len() { fill(mut out, patches[k], patch_side[k], steps, patch_from[k], soft) }
     out.done()
+}
+
+/// A corner close to a side of its face that it isn't on: `gap` from it, across from the place `t` along it.
+struct Narrow { corner: u64, side: u64, gap: f64, t: f64, up: V3 }
+
+@overflow(wrap) priv fn narrows(m: Mesh, flat: [V3], width: f64) -> Vec<Narrow> {
+    let out = Vec.new<Narrow>()
+    for f in 0..m.faces() {
+        let from = m.starts[f]
+        let n = m.starts[f + 1] - from
+        if n < 5 { continue }
+        for i in 0..n {
+            let a = m.corner(from + i)
+            let along = m.corner(from + (i + 1) % n).sub(a)
+            let long = along.length()
+            if long <= 0.0 { continue }
+            let dir = along.mul(1.0 / long)
+            let up = flat[f].cross(dir)
+            for k in 2..n {
+                let c = from + (i + k) % n
+                let d = m.corner(c).sub(a)
+                let gap = d.dot(up)
+                let t = d.dot(dir) / long
+                if gap <= 0.0 || gap > width * 3.0 || t < 0.0 || t > 1.0 { continue }
+                out.push(Narrow { corner: c, side: from + i, gap: gap, t: t, up: up })
+            }
+        }
+    }
+    out
 }
 
 /// Sets how far each corner of a ring moves for a distance of 1.

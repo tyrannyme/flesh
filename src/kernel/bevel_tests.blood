@@ -62,3 +62,16 @@ test "any prism comes out closed" (seed: u64) {
         assert out.volume() > 0.0
     }
 }
+
+test "rounding both sides of a thin wall leaves the wall" {
+    // A U with walls 0.02 thick, rounded by more than half of that.
+    let m = bevel(prism([0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.98, 1.0, 0.98, 0.02, 0.02, 0.02, 0.02, 1.0, 0.0, 1.0], 0.5), 0.03, 2, 40.0, true)
+    assert sound(m)
+    let flat = m.normals()
+    let owner = m.owners()
+    let t = m.triangles()
+    for k in 0..(t.len() / 3) {
+        let a = m.corner(t[k * 3])
+        assert m.corner(t[k * 3 + 1]).sub(a).cross(m.corner(t[k * 3 + 2]).sub(a)).dot(flat[owner[t[k * 3]]]) > -1.0e-9
+    }
+}
