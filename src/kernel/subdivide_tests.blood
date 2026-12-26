@@ -1,0 +1,32 @@
+namespace flesh
+
+test "a box becomes the smooth body it is the cage of" {
+    let made = subdivide(box(2.0, 2.0, 2.0), 2)
+    assert made.verts() == 98 && made.faces() == 96
+    assert whole(made)
+    // Its corners end up half way, and the middles of its sides further out: known from the limit rule by hand.
+    for v in 0..8u64 {
+        let p = made.at(v)
+        assert (p.x.abs() - 0.5).abs() < 1e-12 && (p.y.abs() - 0.5).abs() < 1e-12 && (p.z.abs() - 0.5).abs() < 1e-12
+    }
+    let far = 0.0
+    for v in 0..made.verts() { far = std.num.max(far, made.at(v).x) }
+    assert (far - 68.0 / 81.0).abs() < 1e-12
+}
+
+test "where each point ends up doesn't depend on how often the faces were cut" {
+    let m = lathe([0.0, 0.0, 0.5, 0.1, 0.3, 0.8, 0.0, 1.0], 5, false)
+    let (once, thrice) = (subdivide(m, 1), subdivide(m, 3))
+    for x in 0..once.co.len() { assert (once.co[x] - thrice.co[x]).abs() < 1e-12 }
+}
+
+test "a flat open sheet stays flat, and its straight sides stay straight" {
+    let m = Mesh.empty()
+    for i in 0..4u64 { for k in 0..4u64 { let _v = m.vert(v3(i.to_f64(), k.to_f64(), 0.0)) } }
+    for i in 0..3u64 { for k in 0..3u64 { m.face([i * 4 + k, i * 4 + 4 + k, i * 4 + 5 + k, i * 4 + 1 + k]) } }
+    let made = subdivide(m, 2)
+    for v in 0..made.verts() { assert made.at(v).z == 0.0 }
+    // The point in the middle of a side lies on it.
+    assert made.at(4).y.abs() < 1e-12 && (made.at(4).x - 1.0).abs() < 1e-12
+    assert (made.at(0).x - 1.0 / 6.0).abs() < 1e-12
+}

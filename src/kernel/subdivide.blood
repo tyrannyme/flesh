@@ -1,0 +1,189 @@
+namespace flesh
+
+/// The edges of a mesh, how many faces each has, and the edge that starts at each corner.
+struct Edges { ends: Vec<(u64, u64)>, faces: Vec<u64>, of: Vec<u64> }
+
+@overflow(wrap) priv fn edges_of(m: Mesh) -> Edges {
+    let (ends, of) = m.edges()
+    let faces = Vec.filled<u64>(ends.len(), 0u64)
+    for k in of { faces[k] = faces[k] + 1 }
+    Edges { ends: move ends, faces: move faces, of: move of }
+}
+
+/// The smooth surface that a mesh is the cage of (Catmull and Clark, 1978): every face in four, `times` over, and then every point where
+/// it would end up if that never stopped (Halstead, Kass and DeRose, 1993). An open edge becomes a smooth curve of its own.
+/// What the points and corners carry is spread the same way. A point where more than two open edges meet stays where it is.
+pub fn subdivide(m: Mesh, times: u64) -> Mesh {
+    if times == 0 { return m.clone() }
+    let out = cut_finer(m)
+    for _i in 1..times { out = cut_finer(out) }
+    let e = edges_of(out)
+    let rims = rims_of(e, out.verts())
+    to_the_limit(mut out.co, 3, out.corners, e, rims)
+    let layers = Vec.new<Layer>()
+    for l in out.layers {
+        // Normals set by hand are no longer true.
+        if l.id == NORMAL { continue }
+        let kept = l.clone()
+        if l.on == ON_VERTEX && l.mixes { to_the_limit(mut kept.data, l.width, out.corners, e, rims) }
+        layers.push(kept)
+    }
+    out.layers = move layers
+    out
+}
+
+/// How many edges at each point have another number of faces than two.
+@overflow(wrap) priv fn rims_of(e: Edges, verts: u64) -> Vec<u64> {
+    let out = Vec.filled<u64>(verts, 0u64)
+    for k in 0..e.faces.len() {
+        if e.faces[k] == 2 { continue }
+        let (a, b) = e.ends[k]
+        out[a] = out[a] + 1
+        out[b] = out[b] + 1
+    }
+    out
+}
+
+/// Each face in as many squares as it has sides: the corner, the middle of the side after it, the middle of the face, and the middle of
+/// the side before it. A square's own four keep the way it is turned: corner `k` of it is corner `k` of its piece.
+@overflow(wrap) priv fn cut_finer(m: Mesh) -> Mesh {
+    let e = edges_of(m)
+    let (nv, ne, nf) = (m.verts(), e.faces.len(), m.faces())
+    let rims = rims_of(e, nv)
+    let n = m.corners.len()
+    let out = Mesh { co: smoothed(m.co, 3, m, e, rims), starts: Vec.with_capacity<u64>(n + 1), corners: Vec.filled<u64>(n * 4, 0u64), layers: [] }
+    for c in 0..(n + 1) { out.starts.push(c * 4) }
+    // The four corners that corner `c` of the old mesh turned into: itself, side, middle, side.
+    let to = Vec.filled<u64>(n * 4, 0u64)
+    for f in 0..nf {
+        let (from, end) = (m.starts[f], m.starts[f + 1])
+        for c in from..end {
+            let before = if c == from { end - 1 } else { c - 1 }
+            let turn = if end - from == 4 { c - from } else { 0 }
+            let made = (m.corners[c], nv + e.of[c], nv + ne + f, nv + e.of[before])
+            for k in 0..4u64 { to[c * 4 + k] = c * 4 + ((turn + k) & 3) }
+            out.corners[to[c * 4]] = made.0
+            out.corners[to[c * 4 + 1]] = made.1
+            out.corners[to[c * 4 + 2]] = made.2
+            out.corners[to[c * 4 + 3]] = made.3
+        }
+    }
+    for l in m.layers {
+        let w = l.width
+        if l.on == ON_VERTEX {
+            let data = if l.mixes { smoothed(l.data, w, m, e, rims) } else { taken_whole(l.data, w, m, e) }
+            out.layers.push(Layer { id: l.id, on: l.on, width: w, mixes: l.mixes, data: move data })
+            continue
+        }
+        let data = Vec.filled<f64>((if l.on == ON_FACE { n } else { n * 4 }) * w, 0.0)
+        for f in 0..nf {
+            let (from, end) = (m.starts[f], m.starts[f + 1])
+            for c in from..end {
+                let before = if c == from { end - 1 } else { c - 1 }
+                let after = if c + 1 == end { from } else { c + 1 }
+                for x in 0..w {
+                    if l.on == ON_FACE {
+                        data[c * w + x] = l.data[f * w + x]
+                    } else if l.mixes {
+                        let sum = 0.0
+                        for k in from..end { sum += l.data[k * w + x] }
+                        let here = l.data[c * w + x]
+                        data[to[c * 4] * w + x] = here
+                        data[to[c * 4 + 1] * w + x] = (here + l.data[after * w + x]) / 2.0
+                        data[to[c * 4 + 2] * w + x] = sum / (end - from).to_f64()
+                        data[to[c * 4 + 3] * w + x] = (here + l.data[before * w + x]) / 2.0
+                    } else if l.id == SHARP {
+                        // It is about the edge that starts here, and the two in the middle of the face are new.
+                        data[to[c * 4] * w + x] = l.data[c * w + x]
+                        data[to[c * 4 + 3] * w + x] = l.data[before * w + x]
+                    } else {
+                        for k in 0..4u64 { data[to[c * 4 + k] * w + x] = l.data[c * w + x] }
+                    }
+                }
+            }
+        }
+        out.layers.push(Layer { id: l.id, on: l.on, width: w, mixes: l.mixes, data: move data })
+    }
+    out
+}
+
+/// What the points of the finer mesh carry, taken whole: from the point itself, or from the first point of the side or the face.
+@overflow(wrap) priv fn taken_whole(data: [f64], w: u64, m: Mesh, e: Edges) -> Vec<f64> {
+    let out = data.to_vec()
+    for k in 0..e.faces.len() { for x in 0..w { out.push(data[e.ends[k].0 * w + x]) } }
+    for f in 0..m.faces() { for x in 0..w { out.push(data[m.corners[m.starts[f]] * w + x]) } }
+    out
+}
+
+/// `w` numbers for each point of the finer mesh: the old points, then one for each edge, then one for each face.
+@overflow(wrap) priv fn smoothed(data: [f64], w: u64, m: Mesh, e: Edges, rims: [u64]) -> Vec<f64> {
+    let (nv, ne, nf) = (m.verts(), e.faces.len(), m.faces())
+    let out = Vec.filled<f64>((nv + ne + nf) * w, 0.0)
+    let (sides, middles) = (nv * w, (nv + ne) * w)
+    let count = Vec.filled<f64>(nv, 0.0)
+    for f in 0..nf {
+        let size = (m.starts[f + 1] - m.starts[f]).to_f64()
+        for c in m.starts[f]..m.starts[f + 1] {
+            count[m.corners[c]] = count[m.corners[c]] + 1.0
+            for x in 0..w { out[middles + f * w + x] = out[middles + f * w + x] + data[m.corners[c] * w + x] / size }
+        }
+        for c in m.starts[f]..m.starts[f + 1] {
+            let (v, k) = (m.corners[c], e.of[c])
+            for x in 0..w {
+                let middle = out[middles + f * w + x]
+                if rims[v] == 0 { out[v * w + x] = out[v * w + x] + middle }
+                if e.faces[k] == 2 { out[sides + k * w + x] = out[sides + k * w + x] + middle / 4.0 }
+            }
+        }
+    }
+    for k in 0..ne {
+        let (a, b) = e.ends[k]
+        let open = e.faces[k] != 2
+        for x in 0..w {
+            let (p, q) = (data[a * w + x], data[b * w + x])
+            out[sides + k * w + x] = if open { (p + q) / 2.0 } else { out[sides + k * w + x] + (p + q) / 4.0 }
+            // The sum of twice the middles of the edges: 2 * (p + q) / 2.
+            if rims[a] == 0 || (open && rims[a] == 2) { out[a * w + x] = out[a * w + x] + p + q }
+            if rims[b] == 0 || (open && rims[b] == 2) { out[b * w + x] = out[b * w + x] + p + q }
+        }
+    }
+    for v in 0..nv {
+        let n = count[v]
+        for x in (v * w)..(v * w + w) {
+            out[x] = if n == 0.0 || (rims[v] != 0 && rims[v] != 2) { data[x] }
+                else if rims[v] == 2 { (out[x] + 4.0 * data[x]) / 8.0 }
+                else { (out[x] / n + (n - 3.0) * data[x]) / n }
+        }
+    }
+    out
+}
+
+/// Moves `w` numbers for each point of a mesh of squares to where they would end up.
+@overflow(wrap) priv fn to_the_limit(mut data: Vec<f64>, w: u64, corners: [u64], e: Edges, rims: [u64]) {
+    let nv = rims.len()
+    let near = Vec.filled<f64>(nv * w, 0.0)
+    let count = Vec.filled<f64>(nv, 0.0)
+    for k in 0..e.faces.len() {
+        let (a, b) = e.ends[k]
+        let open = e.faces[k] != 2
+        for x in 0..w {
+            let (p, q) = (data[a * w + x], data[b * w + x])
+            if rims[a] == 0 { near[a * w + x] = near[a * w + x] + 4.0 * q } else if open { near[a * w + x] = near[a * w + x] + q }
+            if rims[b] == 0 { near[b * w + x] = near[b * w + x] + 4.0 * p } else if open { near[b * w + x] = near[b * w + x] + p }
+        }
+    }
+    for c in 0..corners.len() {
+        let v = corners[c]
+        count[v] = count[v] + 1.0
+        if rims[v] != 0 { continue }
+        let across = corners[(c & ~3u64) | ((c + 2) & 3)]
+        for x in 0..w { near[v * w + x] = near[v * w + x] + data[across * w + x] }
+    }
+    for v in 0..nv {
+        let n = count[v]
+        if n == 0.0 || (rims[v] != 0 && rims[v] != 2) { continue }
+        for x in (v * w)..(v * w + w) {
+            data[x] = if rims[v] == 2 { (near[x] + 4.0 * data[x]) / 6.0 } else { (n * n * data[x] + near[x]) / (n * (n + 5.0)) }
+        }
+    }
+}

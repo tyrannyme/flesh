@@ -186,34 +186,6 @@ priv fn Mesh.in_triangles(m: Mesh) -> Mesh {
     made
 }
 
-/// Every edge once, by its two ends, and which edge starts at each corner.
-@overflow(wrap) priv fn Mesh.edges(m: Mesh) -> (Vec<(u64, u64)>, Vec<u64>) {
-    let head = Vec.filled<u64>(m.verts(), NONE)
-    let next = Vec.new<u64>()
-    let ends = Vec.new<(u64, u64)>()
-    let of = Vec.with_capacity<u64>(m.corners.len())
-    for f in 0..m.faces() {
-        for c in m.starts[f]..m.starts[f + 1] {
-            let a = m.corners[c]
-            let b = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
-            let (low, high) = (std.num.min(a, b), std.num.max(a, b))
-            let k = head[low]
-            while k != NONE {
-                if ends[k].1 == high { break }
-                k = next[k]
-            }
-            if k == NONE {
-                k = ends.len()
-                ends.push((low, high))
-                next.push(head[low])
-                head[low] = k
-            }
-            of.push(k)
-        }
-    }
-    (move ends, move of)
-}
-
 /// A mesh of triangles with the marked edges cut in half. The new points come after the old ones, in the order of their edges.
 @overflow(wrap) priv fn Mesh.halved(m: Mesh, ends: [(u64, u64)], of: [u64], mark: [bool]) -> Mesh {
     let made = Mesh { co: m.co.clone(), starts: [0], corners: [], layers: [] }

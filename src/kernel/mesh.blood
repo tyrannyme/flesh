@@ -133,6 +133,34 @@ pub fn Mesh.twins(m: Mesh) -> Vec<u64> {
     twin
 }
 
+/// Every edge once, by its two ends, and which edge starts at each corner.
+@overflow(wrap) pub fn Mesh.edges(m: Mesh) -> (Vec<(u64, u64)>, Vec<u64>) {
+    let head = Vec.filled<u64>(m.verts(), NONE)
+    let next = Vec.new<u64>()
+    let ends = Vec.new<(u64, u64)>()
+    let of = Vec.with_capacity<u64>(m.corners.len())
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            let a = m.corners[c]
+            let b = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
+            let (low, high) = (std.num.min(a, b), std.num.max(a, b))
+            let k = head[low]
+            while k != NONE {
+                if ends[k].1 == high { break }
+                k = next[k]
+            }
+            if k == NONE {
+                k = ends.len()
+                ends.push((low, high))
+                next.push(head[low])
+                head[low] = k
+            }
+            of.push(k)
+        }
+    }
+    (move ends, move of)
+}
+
 /// The face each corner belongs to.
 pub fn Mesh.owners(m: Mesh) -> Vec<u64> {
     let out = Vec.with_capacity<u64>(m.corners.len())
