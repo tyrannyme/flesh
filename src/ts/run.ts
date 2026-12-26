@@ -7,6 +7,7 @@ import { beside } from "./text.ts";
 import { partsOf, refuse, same } from "./script.ts";
 
 const words = new URL("./index.ts", import.meta.url).href;
+const engine = new URL("./", import.meta.url).href;
 let turn = 0;
 let within = "";
 
@@ -15,7 +16,7 @@ registerHooks({
     if (name === "flesh") return { url: words, shortCircuit: true };
     const found = next(name, context);
     // A script's own files are read again on every run; the engine's are not.
-    return within && found.url.startsWith(within) && found.url !== words ? { ...found, url: `${found.url.split("?")[0]}?run=${turn}` } : found;
+    return within && found.url.startsWith(within) && !found.url.startsWith(engine) ? { ...found, url: `${found.url.split("?")[0]}?run=${turn}` } : found;
   },
 });
 
