@@ -74,7 +74,7 @@ pub struct Sheet {
         p: sh.mesh.corner(a).mul(w).add(sh.mesh.corner(b).mul(s)).add(sh.mesh.corner(c).mul(q)), n: sh.way[k],
         c: sh.ink[a].mul(w).add(sh.ink[b].mul(s)).add(sh.ink[c].mul(q)),
         old: Laid { u: sh.was[a].u * w + sh.was[b].u * s + sh.was[c].u * q, v: sh.was[a].v * w + sh.was[b].v * s + sh.was[c].v * q },
-        edge: std.f64.max(-sh.bend[k], 0.0), hollow: std.f64.max(sh.bend[k], 0.0), open: sh.open[k],
+        edge: greater(-sh.bend[k], 0.0), hollow: greater(sh.bend[k], 0.0), open: sh.open[k],
     }
 }
 
@@ -105,10 +105,10 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     let area = (pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u)
     if area.abs() < 1.0e-12 { return false }
     let edge = size.to_f64()
-    let x0 = std.f64.clamp(std.f64.floor(std.f64.min(pa.u, std.f64.min(pb.u, pc.u))), 0.0, edge).to_u64()
-    let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(pa.u, std.f64.max(pb.u, pc.u))), 0.0, edge).to_u64()
-    let y0 = std.f64.clamp(std.f64.floor(std.f64.min(pa.v, std.f64.min(pb.v, pc.v))), 0.0, edge).to_u64()
-    let y1 = std.f64.clamp(std.f64.ceil(std.f64.max(pa.v, std.f64.max(pb.v, pc.v))), 0.0, edge).to_u64()
+    let x0 = std.f64.clamp(std.f64.floor(lesser(pa.u, lesser(pb.u, pc.u))), 0.0, edge).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(greater(pa.u, greater(pb.u, pc.u))), 0.0, edge).to_u64()
+    let y0 = std.f64.clamp(std.f64.floor(lesser(pa.v, lesser(pb.v, pc.v))), 0.0, edge).to_u64()
+    let y1 = std.f64.clamp(std.f64.ceil(greater(pa.v, greater(pb.v, pc.v))), 0.0, edge).to_u64()
     let chart = chart_of[owner[a]]
     let clash = false
     for y in y0..y1 {
@@ -164,7 +164,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
         }
         seen = Vec.filled<u32>(size * size, 0u32)
         // Two places of one chart in one pixel, further apart than neighbours can be.
-        let far = [4.0 / std.f64.max(scale * h.x.length(), 1.0e-300) for h in list]
+        let far = [4.0 / greater(scale * h.x.length(), 1.0e-300) for h in list]
         let moved = Vec.filled<bool>(m.faces(), false)
         let clash = false
         for t in 0..(tri.len() / 3) {
@@ -207,7 +207,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     let field = Field.of(m, sheet.tri, flat, sheet.owner, reach)
     // Over many pixels, half of them are blended.
     let bend = felt(sheet, reach * finest > 8.0, false, field.low, 0.0) { (at: Asks) -> Vec<f64> => field.bends(at) }
-    let open = felt(sheet, true, true, v3(0.0, 0.0, 0.0), off) { (at: Asks) -> Vec<f64> => [std.f64.min(x.to_f64(), 1.0) for x in sky.each(at, off)] }
+    let open = felt(sheet, true, true, v3(0.0, 0.0, 0.0), off) { (at: Asks) -> Vec<f64> => [lesser(x.to_f64(), 1.0) for x in sky.each(at, off)] }
     sheet.bend = move bend
     sheet.open = move open
     sheet
@@ -238,13 +238,13 @@ priv fn Mesh.across(m: Mesh) -> f64 {
 }
 
 /// How far a place is from cell `k`, counting along one way.
-@inline(always) priv fn apart_from(x: f64, k: u64, cell: f64) -> f64 { std.f64.max(std.f64.max(k.to_f64() * cell - x, x - (k + 1).to_f64() * cell), 0.0) }
+@inline(always) priv fn apart_from(x: f64, k: u64, cell: f64) -> f64 { greater(greater(k.to_f64() * cell - x, x - (k + 1).to_f64() * cell), 0.0) }
 
 /// How open each face is on average, felt at places no further apart than a fiftieth of the model: 0 for one that nobody can see.
 @overflow(wrap) priv fn shown_of(m: Mesh, tri: [u64], owner: [u64], flat: [V3], sky: Sky, off: f64) -> Vec<f64> {
     let sum = Vec.filled<f64>(m.faces(), 0.0)
     let all = Vec.filled<f64>(m.faces(), 0.0)
-    let fine = std.f64.max(off * 3.3, 1.0e-300)
+    let fine = greater(off * 3.3, 1.0e-300)
     let asks = Asks.new(v3(0.0, 0.0, 0.0), off)
     // How many places each triangle asks about, some thousands of them at a time.
     let many = Vec.new<u64>()
@@ -253,7 +253,7 @@ priv fn Mesh.across(m: Mesh) -> f64 {
     for t in 0..count {
         let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
         let f = owner[tri[t * 3]]
-        let long = std.f64.max(b.sub(a).length(), std.f64.max(c.sub(b).length(), a.sub(c).length()))
+        let long = greater(b.sub(a).length(), greater(c.sub(b).length(), a.sub(c).length()))
         let n = std.f64.clamp(std.f64.ceil(long / fine), 1.0, 50.0).to_u64()
         for i in 0..n + 1 {
             for j in 0..n + 1 - i {
@@ -271,7 +271,7 @@ priv fn Mesh.across(m: Mesh) -> f64 {
             let area = b.sub(a).cross(c.sub(a)).length()
             let got = 0.0f64
             for _k in 0..many[d - done] {
-                got = got + std.f64.min(open[at].to_f64(), 1.0)
+                got = got + lesser(open[at].to_f64(), 1.0)
                 at += 1
             }
             sum[f] = sum[f] + got / many[d - done].to_f64() * area
@@ -370,10 +370,10 @@ priv fn Mesh.across(m: Mesh) -> f64 {
                 let u = a * cos[t] + b * sin[t]
                 let v = b * cos[t] - a * sin[t]
                 let at = k * turns + t
-                low_u[at] = std.f64.min(low_u[at], u)
-                high_u[at] = std.f64.max(high_u[at], u)
-                low_v[at] = std.f64.min(low_v[at], v)
-                high_v[at] = std.f64.max(high_v[at], v)
+                low_u[at] = lesser(low_u[at], u)
+                high_u[at] = greater(high_u[at], u)
+                low_v[at] = lesser(low_v[at], v)
+                high_v[at] = greater(high_v[at], v)
             }
         }
     }
@@ -387,11 +387,11 @@ priv fn Mesh.across(m: Mesh) -> f64 {
         let t = best - k * turns
         let ax = x[k].mul(cos[t]).add(y[k].mul(sin[t]))
         let ay = y[k].mul(cos[t]).sub(x[k].mul(sin[t]))
-        let h = Chart { x: ax, y: ay, u: low_u[best], v: low_v[best], wide: std.f64.max(high_u[best] - low_u[best], 0.0), high: std.f64.max(high_v[best] - low_v[best], 0.0), px: 0, py: 0 }
+        let h = Chart { x: ax, y: ay, u: low_u[best], v: low_v[best], wide: greater(high_u[best] - low_u[best], 0.0), high: greater(high_v[best] - low_v[best], 0.0), px: 0, py: 0 }
         // Lying down packs better.
         if h.high > h.wide { h = Chart { x: ay, y: ax.mul(-1.0), u: low_v[best], v: -high_u[best], wide: h.high, high: h.wide, px: 0, py: 0 } }
         let mean = if whole[k] > 0.0 { open[k] / whole[k] } else { 1.0 }
-        let s = if mean <= UNSEEN { 0.08 } else { std.f64.min(0.45 + 1.1 * mean, 1.0) }
+        let s = if mean <= UNSEEN { 0.08 } else { lesser(0.45 + 1.1 * mean, 1.0) }
         list.push(Chart { x: h.x.mul(s), y: h.y.mul(s), u: h.u * s, v: h.v * s, wide: h.wide * s, high: h.high * s, px: 0, py: 0 })
     }
     list
@@ -405,11 +405,11 @@ priv fn Mesh.across(m: Mesh) -> f64 {
     for k in 0..list.len() {
         order.push(k)
         area = area + list[k].wide * list[k].high
-        widest = std.f64.max(widest, list[k].wide)
+        widest = greater(widest, list[k].wide)
     }
     order.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(list[b].high, list[a].high, a, b) }
     let low = 0.0f64
-    let high = std.f64.min(size.to_f64() / widest, size.to_f64() / std.f64.sqrt(std.f64.max(area, 1.0e-300)))
+    let high = lesser(size.to_f64() / widest, size.to_f64() / std.f64.sqrt(greater(area, 1.0e-300)))
     for _step in 0..18 {
         let mid = (low + high) / 2.0
         if settle(mut list, order, size, mid) { low = mid } else { high = mid }
@@ -496,8 +496,8 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
     let high = v3(-1.0e30, -1.0e30, -1.0e30)
     for v in 0..m.verts() {
         let p = m.at(v)
-        low = v3(std.f64.min(low.x, p.x), std.f64.min(low.y, p.y), std.f64.min(low.z, p.z))
-        high = v3(std.f64.max(high.x, p.x), std.f64.max(high.y, p.y), std.f64.max(high.z, p.z))
+        low = v3(lesser(low.x, p.x), lesser(low.y, p.y), lesser(low.z, p.z))
+        high = v3(greater(high.x, p.x), greater(high.y, p.y), greater(high.z, p.z))
     }
     let count = tri.len() / 3
     for t in 0..count {
@@ -506,7 +506,7 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
     }
     // About sixty of them within reach.
     let want = std.f64.clamp(60.0 * area / (3.1416 * reach * reach), 4000.0, 300000.0)
-    let each = std.f64.max(area, 1.0e-300) / want
+    let each = greater(area, 1.0e-300) / want
     let raw = Vec.with_capacity<V3>(want.to_u64() + count)
     let way = Vec.with_capacity<V3>(want.to_u64() + count)
     let left = each * 0.5
@@ -533,7 +533,7 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
         }
     }
     let span = high.sub(low)
-    let cell = std.f64.max(reach, std.f64.max(span.x, std.f64.max(span.y, span.z)) / 120.0)
+    let cell = greater(reach, greater(span.x, greater(span.y, span.z)) / 120.0)
     let nx = (span.x / cell).to_u64() + 1
     let ny = (span.y / cell).to_u64() + 1
     let nz = (span.z / cell).to_u64() + 1
@@ -560,9 +560,9 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
 }
 
 @overflow(wrap) @inline(always) priv fn Field.at(f: Field, p: V3) -> u64 {
-    let x = std.num.min(std.f64.max((p.x - f.low.x) / f.cell, 0.0).to_u64(), f.nx - 1)
-    let y = std.num.min(std.f64.max((p.y - f.low.y) / f.cell, 0.0).to_u64(), f.ny - 1)
-    let z = std.num.min(std.f64.max((p.z - f.low.z) / f.cell, 0.0).to_u64(), f.nz - 1)
+    let x = std.num.min(greater((p.x - f.low.x) / f.cell, 0.0).to_u64(), f.nx - 1)
+    let y = std.num.min(greater((p.y - f.low.y) / f.cell, 0.0).to_u64(), f.ny - 1)
+    let z = std.num.min(greater((p.z - f.low.z) / f.cell, 0.0).to_u64(), f.nz - 1)
     (z * f.ny + y) * f.nx + x
 }
 
@@ -582,9 +582,9 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
     let behind = std.simd.f32x4.splat(-0.3f32)
     let sum = zero
     let all = zero
-    let x = std.num.min(std.f64.max(o.x / f.cell, 0.0).to_u64(), f.nx - 1)
-    let y = std.num.min(std.f64.max(o.y / f.cell, 0.0).to_u64(), f.ny - 1)
-    let z = std.num.min(std.f64.max(o.z / f.cell, 0.0).to_u64(), f.nz - 1)
+    let x = std.num.min(greater(o.x / f.cell, 0.0).to_u64(), f.nx - 1)
+    let y = std.num.min(greater(o.y / f.cell, 0.0).to_u64(), f.ny - 1)
+    let z = std.num.min(greater(o.z / f.cell, 0.0).to_u64(), f.nz - 1)
     for k in (if z == 0 { 0 } else { z - 1 })..std.num.min(z + 2, f.nz) {
         for j in (if y == 0 { 0 } else { y - 1 })..std.num.min(y + 2, f.ny) {
             // A row that lies further off than the reach adds nothing.
@@ -603,7 +603,13 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
                 let dx = std.simd.f32x4.load_slice(qx, q) - ox
                 let dy = std.simd.f32x4.load_slice(qy, q) - oy
                 let dz = std.simd.f32x4.load_slice(qz, q) - oz
-                let w = std.simd.f32x4.max(one - (dx * dx + dy * dy + dz * dz) * less, zero)
+                let near = one - (dx * dx + dy * dy + dz * dz) * less
+                // Samples that lie side by side in the list were made side by side, so most fours are all in reach or all out of it.
+                if !std.simd.boolx4.any(zero < near) {
+                    q += 4
+                    continue
+                }
+                let w = std.simd.f32x4.max(near, zero)
                 // The other side of something thin is not around this place.
                 let same = std.simd.f32x4.load_slice(mx, q) * nx + std.simd.f32x4.load_slice(my, q) * ny + std.simd.f32x4.load_slice(mz, q) * nz
                 w = std.simd.f32x4.select(behind <= same, w, zero)

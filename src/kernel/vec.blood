@@ -34,3 +34,7 @@ pub fn V3.square(a: V3) -> V3 {
 pub fn V3.turned(a: V3, axis: V3, c: f64, s: f64) -> V3 {
     a.mul(c).add(axis.cross(a).mul(s)).add(axis.mul(axis.dot(a) * (1.0 - c)))
 }
+
+/// The smaller and the greater of two numbers, in one step where `std.f64.min` takes several. Where `a` is not a number, it is `b`.
+@inline(always) pub fn lesser(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+@inline(always) pub fn greater(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
