@@ -44,6 +44,14 @@ export function png(p: { width: number; height: number; rgb: Uint8Array }, rows?
   return file;
 }
 
+/** The pixels of a PNG as they are at hand, three numbers each or four. */
+export function pixelsOf(file: Uint8Array): { width: number; height: number; each: 3 | 4; data: Uint8Array } {
+  const known = written.get(file);
+  if (known) return { width: known.width, height: known.height, each: known.rgb.length === known.width * known.height * 4 ? 4 : 3, data: known.rgb };
+  const { width, height, rgba } = unpng(file);
+  return { width, height, each: 4, data: rgba };
+}
+
 /** The pixels of a PNG, 8 or 16 bits deep. */
 export function unpng(file: Uint8Array): Pixels {
   const known = written.get(file);

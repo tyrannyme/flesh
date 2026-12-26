@@ -100,9 +100,12 @@ priv fn Tri.bent(t: Tri, n: V3, map: V3) -> V3 {
 /// A texture: pixels as light, side by side, four numbers each, and the same at half the size, again and again.
 struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
 
-@overflow(wrap) priv fn Picture.read(mut r: Reader) -> Picture {
+/// Reads the bytes of a picture, and halves it until it is at most `most` wide, unless its pixels are hard.
+@overflow(wrap) priv fn Picture.read(mut r: Reader, most: u64) -> Picture {
     let wide = r.count()
     let high = r.count()
+    // Numbers for each pixel, of which three count.
+    let each = r.count()
     // 1 for hard pixels, and 2 more for amounts that are stored as they are.
     let kind = r.int()
     let hard = kind % 2 != 0
@@ -111,14 +114,19 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
         let x = k.to_f64() / 255.0
         light.push((if kind >= 2 { x } else if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }).to_f32())
     }
-    let first = Vec.with_capacity<f32>(wide * high * 4)
-    for _k in 0..(wide * high) {
-        let c = r.count()
-        first.push(light[c >> 16 & 255])
-        first.push(light[c >> 8 & 255])
-        first.push(light[c & 255])
-        first.push(0.0f32)
+    let words = r.ints((wide * high * each + 3) / 4)
+    let rgb = Vec.filled<u8>(wide * high * 3, 0u8)
+    for y in 0..high { unpack(words, each, y * wide, mut rgb[(y * wide * 3)..((y + 1) * wide * 3)]) }
+    while !hard && std.num.max(wide, high) > most && wide % 2 == 0 && high % 2 == 0 {
+        let less = Vec.filled<u8>(rgb.len() / 4, 0u8)
+        let line = wide * 3
+        for y in 0..(high / 2) { halve(rgb[(y * 2 * line)..((y * 2 + 1) * line)], rgb[((y * 2 + 1) * line)..((y * 2 + 2) * line)], mut less[(y * line / 2)..((y + 1) * line / 2)]) }
+        rgb = move less
+        wide = wide / 2
+        high = high / 2
     }
+    let first = Vec.filled<f32>(wide * high * 4, 0.0f32)
+    for y in 0..high { lighten(light, rgb[(y * wide * 3)..((y + 1) * wide * 3)], mut first[(y * wide * 4)..((y + 1) * wide * 4)]) }
     let levels = Vec.new<Vec<f32>>()
     levels.push(first)
     let w = wide
@@ -144,6 +152,33 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
 @inline(always) pub fn around(x: f64, n: u64) -> u64 {
     let k = (x - std.f64.floor(x)) * n.to_f64()
     std.num.min(k.to_u64(), n - 1)
+}
+
+/// A row of pixels out of bytes that came four to a number.
+@overflow(wrap) @inline(never) priv fn unpack(words: [i32], each: u64, from: u64, mut to: [u8]) {
+    let at = from * each
+    let k = 0u64
+    while k < to.len() {
+        for q in 0..3u64 { to[k + q] = (words[(at + q) / 4].to_u32() >> ((at + q) % 4 * 8).to_u32()).to_u8() }
+        at += each
+        k += 3
+    }
+}
+
+/// One row of pixels at half the size out of two.
+@overflow(wrap) @inline(never) priv fn halve(up: [u8], down: [u8], mut to: [u8]) {
+    let k = 0u64
+    while k < to.len() {
+        for q in 0..3u64 {
+            let (a, b) = (k * 2 + q, k * 2 + 3 + q)
+            to[k + q] = ((up[a].to_u32() + up[b].to_u32() + down[a].to_u32() + down[b].to_u32() + 2u32) >> 2).to_u8()
+        }
+        k += 3
+    }
+}
+
+@overflow(wrap) @inline(never) priv fn lighten(light: [f32], rgb: [u8], mut to: [f32]) {
+    for k in 0..(rgb.len() / 3) { for q in 0..3u64 { to[k * 4 + q] = light[rgb[k * 3 + q].to_u64()] } }
 }
 
 /// The colour at a place on the texture, from the level whose pixels are about `across` of the texture wide.
@@ -549,7 +584,8 @@ priv fn tones() -> Vec<f64> {
     }
     let pictures = Vec.new<Picture>()
     let textures = r.count()
-    for _i in 0..textures { pictures.push(Picture.read(mut r)) }
+    let most = r.count()
+    for _i in 0..textures { pictures.push(Picture.read(mut r, most)) }
     let back = r.point()
     let eyes = Vec.new<V3>()
     for _i in 0..views { eyes.push(r.point().unit()) }

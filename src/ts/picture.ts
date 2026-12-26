@@ -1,37 +1,22 @@
 import { call, MATERIAL, op } from "./kernel.ts";
 import { join, linear, materials, type Point, type Shape, type Texture } from "./shape.ts";
 import type { Part } from "./glb.ts";
-import { unpng } from "./png.ts";
+import { pixelsOf } from "./png.ts";
 
 const everything = (parts: Part[]): Shape[] => parts.flatMap((p) => [...(p.shape ? [p.shape] : []), ...everything(p.parts)]);
 
 /** The front three-quarter view, the side, the back three-quarter view and one from above. */
 export const FOUR: Point[] = [[0.62, 0.38, 1], [1, 0.12, 0.001], [-0.62, 0.38, -1], [-0.35, 1.5, 0.75]];
 
-const opened = new WeakMap<Texture, Map<number, Int32Array>>();
-/** A texture the way the kernel takes it: its size, whether it has hard pixels or holds amounts, and the pixels. One far finer
- * than the picture is halved until it is at most `most` wide, which nobody can see. */
-function pixels(t: Texture, amounts: boolean, most: number): Int32Array {
-  const kept = opened.get(t) ?? new Map<number, Int32Array>();
-  opened.set(t, kept);
-  let found = kept.get(most);
-  if (found) return found;
-  let { width, height, rgba } = unpng(t.png);
-  while (!t.hard && Math.max(width, height) > most && width % 2 === 0 && height % 2 === 0) {
-    const half = new Uint8Array((rgba.length / 4) | 0);
-    for (let y = 0, to = 0; y < height; y += 2)
-      for (let x = 0; x < width; x += 2, to += 4) {
-        const k = (y * width + x) * 4;
-        const down = k + width * 4;
-        for (let q = 0; q < 4; q++) half[to + q] = (rgba[k + q]! + rgba[k + 4 + q]! + rgba[down + q]! + rgba[down + 4 + q]! + 2) >> 2;
-      }
-    [rgba, width, height] = [half, width / 2, height / 2];
-  }
-  found = new Int32Array(3 + rgba.length / 4);
-  found.set([width, height, (t.hard ? 1 : 0) + (amounts ? 2 : 0)]);
-  for (let k = 0, to = 3; k < rgba.length; k += 4) found[to++] = (rgba[k]! << 16) | (rgba[k + 1]! << 8) | rgba[k + 2]!;
-  kept.set(most, found);
-  return found;
+/** A texture the way the kernel takes it: its size, how many numbers a pixel has, whether it has hard pixels or holds amounts, and its
+ * bytes. */
+function pixels(t: Texture, amounts: boolean): Int32Array[] {
+  const { width, height, each, data } = pixelsOf(t.png);
+  const facts = Int32Array.of(width, height, each, (t.hard ? 1 : 0) + (amounts ? 2 : 0));
+  const whole = data.length % 4 === 0 && data.byteOffset % 4 === 0;
+  const bytes = whole ? data : new Uint8Array(Math.ceil(data.length / 4) * 4);
+  if (!whole) bytes.set(data);
+  return [facts, new Int32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4)];
 }
 
 /** The model drawn from each direction, side by side. With a `frame`, that box fills the pictures instead of the whole model. */
@@ -51,8 +36,10 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   });
   const { low, high } = options.frame ?? {};
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
-  const facts = [size, from.length, options.frame ? 2 : options.fitted === false ? 0 : 1, looks.length, textures.length];
-  const drawn = textures.map((t) => pixels(t, amounts.has(t), options.frame ? 4096 : size * 1.25));
+  // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
+  const most = options.frame ? 4096 : Math.floor(size * 1.25);
+  const facts = [size, from.length, options.frame ? 2 : options.fitted === false ? 0 : 1, looks.length, textures.length, most];
+  const drawn = textures.flatMap((t) => pixels(t, amounts.has(t)));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);

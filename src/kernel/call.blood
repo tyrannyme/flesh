@@ -21,6 +21,10 @@ pub fn Reader.nums(mut r: Reader, n: u64) -> Vec<f64> {
     r.fat += n
     r.f[(r.fat - n)..r.fat].to_vec()
 }
+pub fn Reader.ints(mut r: Reader, n: u64) -> Vec<i32> {
+    r.iat += n
+    r.i[(r.iat - n)..r.iat].to_vec()
+}
 pub fn Reader.point(mut r: Reader) -> V3 {
     let x = r.num()
     let y = r.num()
