@@ -26,14 +26,15 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
 
 /// Keeps the nearest depth of a triangle at the middle of each square it covers.
 @overflow(wrap) priv fn cover(mut depth: [f32], from: u64, size: u64, a: V3, b: V3, c: V3) {
-    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-    if area.abs() < 1.0e-12 { return }
     let edge = size.to_f64()
-    let x0 = std.f64.clamp(std.f64.ceil(std.f64.min(a.x, std.f64.min(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
-    let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.x, std.f64.max(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
     let y0 = std.f64.clamp(std.f64.ceil(std.f64.min(a.y, std.f64.min(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
     let y1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.y, std.f64.max(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
-    if x0 >= x1 || y0 >= y1 { return }
+    if y0 >= y1 { return }
+    let x0 = std.f64.clamp(std.f64.ceil(std.f64.min(a.x, std.f64.min(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.x, std.f64.max(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
+    if x0 >= x1 { return }
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if area.abs() < 1.0e-12 { return }
     let k = 1.0 / area
     let ux = (c.y - a.y) * k
     let uy = (a.x - c.x) * k
@@ -234,7 +235,7 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     let reach = std.f64.max(high.sub(low).length() / 2.0, 1.0e-6)
     let many = SKY * 2
     let s = Sky.new(many)
-    let at = Vec.filled<V3>(m.verts(), v3(0.0, 0.0, 0.0))
+    let at = Vec.filled<Landed>(m.verts(), Landed { p: v3(0.0, 0.0, 0.0), x: 0i32, y: 0i32 })
     let casts = [!t for t in through]
     for k in 0..many {
         let y = 1.0 - 2.0 * (k.to_f64() + 0.5) / many.to_f64()
@@ -248,11 +249,24 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     s
 }
 
-@overflow(wrap) @inline(never) priv fn seen_from(m: Mesh, from: Shade, mut at: [V3]) { for v in 0..at.len() { at[v] = from.of(m.at(v)) } }
+/// Where a vertex lands on a map, and the first column and row whose middle it doesn't pass.
+@derive(Copy)
+struct Landed { p: V3, x: i32, y: i32 }
 
-@overflow(wrap) @inline(never) priv fn cover_all(m: Mesh, tri: [u64], casts: [bool], at: [V3], mut depth: [f32], start: u64) {
+@overflow(wrap) @inline(never) priv fn seen_from(m: Mesh, from: Shade, mut at: [Landed]) {
+    for v in 0..at.len() {
+        let p = from.of(m.at(v))
+        at[v] = Landed { p: p, x: std.f64.ceil(p.x - 0.5).to_i32(), y: std.f64.ceil(p.y - 0.5).to_i32() }
+    }
+}
+
+@overflow(wrap) @inline(never) priv fn cover_all(m: Mesh, tri: [u64], casts: [bool], at: [Landed], mut depth: [f32], start: u64) {
     for t in 0..casts.len() {
-        if casts[t] { cover(mut depth, start, MAP, at[m.corners[tri[t * 3]]], at[m.corners[tri[t * 3 + 1]]], at[m.corners[tri[t * 3 + 2]]]) }
+        if !casts[t] { continue }
+        let (a, b, c) = (at[m.corners[tri[t * 3]]], at[m.corners[tri[t * 3 + 1]]], at[m.corners[tri[t * 3 + 2]]])
+        // Most triangles are so small on the map that they lie between the middles of its squares.
+        if a.x == b.x && a.x == c.x || a.y == b.y && a.y == c.y { continue }
+        cover(mut depth, start, MAP, a.p, b.p, c.p)
     }
 }
 
@@ -295,6 +309,16 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
 pub struct Asks { from: V3, lift: f64, x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, nx: Vec<f32>, ny: Vec<f32>, nz: Vec<f32> }
 
 pub fn Asks.new(from: V3, lift: f64) -> Asks { Asks { from: from, lift: lift, x: [], y: [], z: [], nx: [], ny: [], nz: [] } }
+
+/// Makes room for `n` more.
+pub fn Asks.room(mut a: Asks, n: u64) {
+    a.x.reserve(n)
+    a.y.reserve(n)
+    a.z.reserve(n)
+    a.nx.reserve(n)
+    a.ny.reserve(n)
+    a.nz.reserve(n)
+}
 
 @inline pub fn Asks.push(mut a: Asks, p: V3, n: V3) {
     let q = p.add(n.mul(a.lift)).sub(a.from)

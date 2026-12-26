@@ -41,8 +41,8 @@ pub struct Mesh {
 pub fn Mesh.empty() -> Mesh { Mesh { co: [], starts: [0], corners: [], layers: [] } }
 @inline pub fn Mesh.verts(m: Mesh) -> u64 { m.co.len() / 3 }
 @inline pub fn Mesh.faces(m: Mesh) -> u64 { m.starts.len() - 1 }
-@inline pub fn Mesh.at(m: Mesh, v: u64) -> V3 { v3(m.co[v * 3], m.co[v * 3 + 1], m.co[v * 3 + 2]) }
-@inline pub fn Mesh.corner(m: Mesh, c: u64) -> V3 { m.at(m.corners[c]) }
+@overflow(wrap) @inline pub fn Mesh.at(m: Mesh, v: u64) -> V3 { v3(m.co[v * 3], m.co[v * 3 + 1], m.co[v * 3 + 2]) }
+@overflow(wrap) @inline pub fn Mesh.corner(m: Mesh, c: u64) -> V3 { m.at(m.corners[c]) }
 
 pub fn Mesh.vert(mut m: Mesh, p: V3) -> u64 {
     m.co.push(p.x)

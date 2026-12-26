@@ -677,7 +677,10 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
     }
 }
 
-@overflow(wrap) @inline(never) priv fn Sheet.ask(sh: Sheet, who: [u32], mut asks: Asks) { for k in who { asks.push(sh.point(k.to_u64()), sh.way[k.to_u64()]) } }
+@overflow(wrap) @inline(never) priv fn Sheet.ask(sh: Sheet, who: [u32], mut asks: Asks) {
+    asks.room(who.len())
+    for k in who { asks.push(sh.point(k.to_u64()), sh.way[k.to_u64()]) }
+}
 
 priv fn settle_in(mut out: [f64], who: [u32], got: [f64]) { for i in 0..who.len() { out[who[i].to_u64()] = got[i] } }
 

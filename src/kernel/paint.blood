@@ -56,10 +56,10 @@ priv fn Tones.new() -> Tones {
 /// Cloudy chance from 0 to 1, in blotches about `size` across: the same as `noise` in scripts. It keeps the corners of the last
 /// cell it was in, for places beside each other share them: for each part four corners by y and z, then how much more the ones
 /// beside them along x have. It is a sum of `parts`, each finer than the last.
-struct Cloud { parts: u64, scale: f64, seed: i32, cell: [i32; 9], full: bool, v: [f64; 24] }
+struct Cloud { parts: u64, scale: f64, seed: i32, cell: [f64; 9], v: [f64; 24] }
 
 priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
-    Cloud { parts: parts, scale: 1.0 / size, seed: seed, cell: [0i32; 9], full: false, v: [0.0f64; 24] }
+    Cloud { parts: parts, scale: 1.0 / size, seed: seed, cell: [1.0e300f64; 9], v: [0.0f64; 24] }
 }
 
 /// A number from 0 to 1 for each corner of a grid, by its place times three primes and the seed.
@@ -73,10 +73,7 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
 
 @inline(always) priv fn ease(t: f64) -> f64 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
 
-@overflow(wrap) priv fn Cloud.fill(mut c: Cloud, k: u64, i: i32, j: i32, l: i32) {
-    c.cell[k * 3] = i
-    c.cell[k * 3 + 1] = j
-    c.cell[k * 3 + 2] = l
+@overflow(wrap) @inline(never) priv fn Cloud.fill(mut c: Cloud, k: u64, i: i32, j: i32, l: i32) {
     let seed = c.seed.to_u32() * 1274126177u32
     for q in 0..4u64 {
         let y = (j.to_u32() + (q & 1).to_u32()) * 668265263u32
@@ -96,8 +93,12 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         let y = p.y * scale + k.to_f64() * 9.1
         let z = p.z * scale + k.to_f64() * 5.7
         let (bx, by, bz) = (std.f64.floor(x), std.f64.floor(y), std.f64.floor(z))
-        let (i, j, l) = (bx.to_i32(), by.to_i32(), bz.to_i32())
-        if !c.full || i != c.cell[k * 3] || j != c.cell[k * 3 + 1] || l != c.cell[k * 3 + 2] { c.fill(k, i, j, l) }
+        if bx != c.cell[k * 3] || by != c.cell[k * 3 + 1] || bz != c.cell[k * 3 + 2] {
+            c.cell[k * 3] = bx
+            c.cell[k * 3 + 1] = by
+            c.cell[k * 3 + 2] = bz
+            c.fill(k, bx.to_i32(), by.to_i32(), bz.to_i32())
+        }
         let (fx, fy, fz) = (ease(x - bx), ease(y - by), ease(z - bz))
         let o = k * 8
         let along = std.simd.f64x2.splat(fx)
@@ -108,7 +109,6 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         part = part / 2.0
         scale = scale * 2.03
     }
-    c.full = true
     // Averages crowd the middle. This spreads them out again.
     let t = std.f64.clamp((sum / (2.0 - part * 2.0) - 0.5) * 1.6 + 0.5, 0.0, 1.0)
     t * t * (3.0 - 2.0 * t)
@@ -503,7 +503,7 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, o
 /// Gives which pictures there are (rough and metal, glow, bumps), then as bytes the heights if it has bumps, and each picture:
 /// its pixels, then its rows the way a PNG holds them.
 priv fn Canvas.give(mut c: Canvas, mut out: Block, place: (u64) -> V3) {
-    let past = past_the_edge(mut c.done, c.size)
+    let past = Past.of(mut c.done, c.size)
     out.i.push(if c.rougher { 1 } else { 0 })
     out.i.push(if c.glowing { 1 } else { 0 })
     out.i.push(if c.bumpy { 1 } else { 0 })
@@ -517,7 +517,7 @@ priv fn Canvas.give(mut c: Canvas, mut out: Block, place: (u64) -> V3) {
     if c.glowing { store_picture(mut c.glows, c.done, past, c.size, mut out) }
 }
 
-priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: [u32], size: u64, mut out: Block) {
+priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: Past, size: u64, mut out: Block) {
     spread(mut rgb, done, past, size)
     out.b.push_bytes(rgb)
     rows(rgb, size, size * 3, mut out.b)
@@ -590,10 +590,10 @@ priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: [u32], size: u64, mut 
 }
 
 /// Carries colours a few pixels past the edge of what is painted, and their average everywhere else, so no seam shows.
-@overflow(wrap) priv fn spread(mut rgb: [u8], done: [u8], past: [u32], size: u64) {
+@overflow(wrap) priv fn spread(mut rgb: [u8], done: [u8], past: Past, size: u64) {
     let sum = [0u64, 0u64, 0u64, 0u64]
     for y in 0..size { total(rgb, done, y * size, (y + 1) * size, mut sum) }
-    for p in past { carry(mut rgb, done, size, p.to_u64()) }
+    past.carry(mut rgb)
     let count = std.num.max(sum[3], 1)
     let mean = [(sum[q] / count).to_u8() for q in 0..3u64]
     for y in 0..size { fill_in(mut rgb, done, y * size, (y + 1) * size, mean) }
@@ -615,20 +615,36 @@ priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: [u32], size: u64, mut 
     sum[3] = sum[3] + n
 }
 
-@overflow(wrap) @inline(never) priv fn carry(mut rgb: [u8], done: [u8], size: u64, k: u64) {
-    let (r, g, b, n) = (0u32, 0u32, 0u32, 0u32)
-    let mark = done[k]
-    each_around(k, size) { (o: u64) -> () =>
-        if done[o] != 0u8 && done[o] < mark {
-            r += rgb[o * 3].to_u32()
-            g += rgb[o * 3 + 1].to_u32()
-            b += rgb[o * 3 + 2].to_u32()
-            n += 1u32
-        }
+/// The empty pixels beside the painted ones, in the order they are filled, and which pixels each one takes its colour from: those
+/// from `starts[k]` to `starts[k + 1]`.
+struct Past { pixels: Vec<u32>, starts: Vec<u32>, from: Vec<u32> }
+
+@overflow(wrap) @inline(never) priv fn Past.of(mut done: Vec<u8>, size: u64) -> Past {
+    let p = Past { pixels: past_the_edge(mut done, size), starts: [0u32], from: [] }
+    for k in p.pixels {
+        let mark = done[k.to_u64()]
+        each_around(k.to_u64(), size) { (o: u64) -> () => if done[o] != 0u8 && done[o] < mark { p.from.push(o.to_u32()) } }
+        p.starts.push(p.from.len().to_u32())
     }
-    rgb[k * 3] = (r / n).to_u8()
-    rgb[k * 3 + 1] = (g / n).to_u8()
-    rgb[k * 3 + 2] = (b / n).to_u8()
+    p
+}
+
+@overflow(wrap) @inline(never) priv fn Past.carry(p: Past, mut rgb: [u8]) {
+    for i in 0..p.pixels.len() {
+        let (first, last) = (p.starts[i].to_u64(), p.starts[i + 1].to_u64())
+        let (r, g, b) = (0u32, 0u32, 0u32)
+        for q in first..last {
+            let o = p.from[q].to_u64() * 3
+            r += rgb[o].to_u32()
+            g += rgb[o + 1].to_u32()
+            b += rgb[o + 2].to_u32()
+        }
+        let n = (last - first).to_u32()
+        let k = p.pixels[i].to_u64() * 3
+        rgb[k] = (r / n).to_u8()
+        rgb[k + 1] = (g / n).to_u8()
+        rgb[k + 2] = (b / n).to_u8()
+    }
 }
 
 @overflow(wrap) @inline(never) priv fn fill_in(mut rgb: [u8], done: [u8], from: u64, to: u64, mean: [u8]) {
