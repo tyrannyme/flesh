@@ -61,3 +61,20 @@ test "more sides are cut at every other corner, or into the roundest triangles" 
     // The pointed ends stay whole, and the middle is cut from side to side.
     assert m.even_triangles() == [1, 4, 0, 5, 0, 4, 1, 2, 3, 3, 4, 1]
 }
+
+test "shade under a brim changes smoothly, without the squares of the sky's maps" {
+    let brim = box(2.0, 0.1, 2.0)
+    let sky = Sky.around(brim, brim.triangles(), Vec.filled<bool>(12, false))
+    let last = 0.0
+    let most = 0.0
+    let first = 0.0
+    // From under its middle to well outside, in steps far smaller than a square.
+    for k in 0..4001u64 {
+        let open = sky.on(v3(k.to_f64() * 0.0005, -0.4, 0.1), v3(0.0, 1.0, 0.0), 0.01)
+        if k == 0 { first = open } else { most = std.f64.max(most, (open - last).abs()) }
+        last = open
+    }
+    assert first < 0.35
+    assert last > 0.8
+    assert most < 0.004
+}

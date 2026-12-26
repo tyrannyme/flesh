@@ -60,26 +60,33 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
     }
 }
 
-/// How much of a direction reaches a point: 1 in the open, 0 behind something, with a soft edge.
-@overflow(wrap) priv fn Shade.soft(s: Shade, p: V3, slack: f64) -> f64 {
+/// How much of a direction reaches a point that faces `n`: 1 in the open, 0 behind something, with a soft edge. The six
+/// squares each way around the point count less the further they are, or the edge would show their corners.
+@overflow(wrap) priv fn Shade.soft(s: Shade, p: V3, n: V3, slack: f64) -> f64 {
     let q = s.of(p)
     let x = q.x - 0.5
     let y = q.y - 0.5
     let fx = (x - std.f64.floor(x)).to_f32()
     let fy = (y - std.f64.floor(y)).to_f32()
-    let ix = x.to_u64()
-    let iy = y.to_u64()
-    // Sixteen depths, the outer ones by how much of them the point's square covers.
-    let across = std.simd.f32x4.from_array([1.0f32 - fx, 1.0f32, 1.0f32, fx])
+    let first = (y.to_u64() - 2) * s.size + x.to_u64() - 2
+    // The surface itself comes nearer from square to square where it leans, and that is no shade.
+    let steep = -1.0 / (s.scale * greater(n.dot(s.z), 0.05))
+    let along = std.f64.clamp(n.dot(s.x) * steep, -slack, slack).to_f32()
+    let down = std.f64.clamp(n.dot(s.y) * steep, -slack, slack).to_f32()
+    let far = std.simd.f32x4.splat((q.z + slack).to_f32() - (2.0f32 + fx) * along - (2.0f32 + fy) * down)
     let zero = std.simd.f32x4.splat(0.0f32)
-    let at = std.simd.f32x4.splat((q.z + slack).to_f32())
+    let (left, right) = (std.simd.f32x4.from_array([1.0f32 - fx, 2.0f32 - fx, 3.0f32 - fx, 2.0f32 + fx]), std.simd.f32x4.from_array([1.0f32 + fx, fx, 0.0f32, 0.0f32]))
+    let (near, more) = (far + std.simd.f32x4.from_array([0.0f32, along, along * 2.0f32, along * 3.0f32]), far + std.simd.f32x4.from_array([along * 4.0f32, along * 5.0f32, 0.0f32, 0.0f32]))
+    let rows: [f32; 6] = [1.0f32 - fy, 2.0f32 - fy, 3.0f32 - fy, 2.0f32 + fy, 1.0f32 + fy, fy]
     let sum = zero
-    for j in 0..4u64 {
-        let row = std.simd.f32x4.load_slice(s.depth, (iy + j - 1) * s.size + ix - 1)
-        let down = std.simd.f32x4.splat(if j == 0 { 1.0f32 - fy } else if j == 3 { fy } else { 1.0f32 })
-        sum = sum + std.simd.f32x4.select(row <= at, across * down, zero)
+    for j in 0..6u64 {
+        let on = std.simd.f32x4.splat(j.to_f64().to_f32() * down)
+        let at = first + j * s.size
+        let a = std.simd.f32x4.select(std.simd.f32x4.load_slice(s.depth, at) <= near + on, left, zero)
+        let b = std.simd.f32x4.select(std.simd.f32x4.load_slice(s.depth, at + 4) <= more + on, right, zero)
+        sum = sum + (a + b) * std.simd.f32x4.splat(rows[j])
     }
-    std.simd.f32x4.reduce_add(sum).to_f64() / 9.0
+    std.simd.f32x4.reduce_add(sum).to_f64() / 81.0
 }
 
 @derive(Copy)
@@ -234,6 +241,8 @@ pub struct Sky {
     ux: Vec<f32>, uy: Vec<f32>, uz: Vec<f32>, u0: Vec<f32>
     vx: Vec<f32>, vy: Vec<f32>, vz: Vec<f32>, v0: Vec<f32>
     z0: Vec<f32>
+    // How wide a square of a map is, times itself.
+    across: f32
     depth: Vec<f32>
 }
 
@@ -245,7 +254,7 @@ const SKY_SHARE: f64 = 0.82
 const CELL: u64 = 16
 
 priv fn Sky.new(n: u64) -> Sky {
-    Sky { n: n, dx: [], dy: [], dz: [], weight: [], ux: [], uy: [], uz: [], u0: [], vx: [], vy: [], vz: [], v0: [], z0: [], depth: Vec.filled<f32>(n * MAP * MAP, -1.0e30f32) }
+    Sky { n: n, dx: [], dy: [], dz: [], weight: [], ux: [], uy: [], uz: [], u0: [], vx: [], vy: [], vz: [], v0: [], z0: [], across: 0.0f32, depth: Vec.filled<f32>(n * MAP * MAP, -1.0e30f32) }
 }
 
 priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
@@ -263,6 +272,7 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     s.vz.push((m.y.z * m.scale).to_f32())
     s.v0.push((half - m.mid.dot(m.y) * m.scale).to_f32())
     s.z0.push((0.0 - m.mid.dot(m.z)).to_f32())
+    s.across = (1.0 / (m.scale * m.scale)).to_f32()
 }
 
 /// Light from everywhere at once, to tell how open each place of a model is. `through` says which of its triangles light passes.
@@ -314,36 +324,55 @@ struct Landed { p: V3, x: i32, y: i32 }
 
 /// What arrives from the sky at a point that faces `n`: 1 for open ground.
 @overflow(wrap) pub fn Sky.on(s: Sky, p: V3, n: V3, slack: f64) -> f64 {
-    let px = std.simd.f32x4.splat(p.x.to_f32())
-    let py = std.simd.f32x4.splat(p.y.to_f32())
-    let pz = std.simd.f32x4.splat(p.z.to_f32())
-    let nx = std.simd.f32x4.splat(n.x.to_f32())
-    let ny = std.simd.f32x4.splat(n.y.to_f32())
-    let nz = std.simd.f32x4.splat(n.z.to_f32())
-    let zero = std.simd.f32x4.splat(0.0f32)
-    let top = std.simd.f32x4.splat((MAP - 1).to_f64().to_f32())
-    let off = slack.to_f32()
+    let (x, y, z) = (p.x.to_f32(), p.y.to_f32(), p.z.to_f32())
+    let (nx, ny, nz) = (n.x.to_f32(), n.y.to_f32(), n.z.to_f32())
     let sum = 0.0f32
-    let k = 0u64
-    while k < s.n {
-        let dx = std.simd.f32x4.load_slice(s.dx, k)
-        let dy = std.simd.f32x4.load_slice(s.dy, k)
-        let dz = std.simd.f32x4.load_slice(s.dz, k)
-        let c = std.simd.f32x4.max(dx * nx + dy * ny + dz * nz, zero) * std.simd.f32x4.load_slice(s.weight, k)
-        let u = std.simd.f32x4.load_slice(s.ux, k) * px + std.simd.f32x4.load_slice(s.uy, k) * py + std.simd.f32x4.load_slice(s.uz, k) * pz + std.simd.f32x4.load_slice(s.u0, k)
-        let v = std.simd.f32x4.load_slice(s.vx, k) * px + std.simd.f32x4.load_slice(s.vy, k) * py + std.simd.f32x4.load_slice(s.vz, k) * pz + std.simd.f32x4.load_slice(s.v0, k)
-        let z = dx * px + dy * py + dz * pz + std.simd.f32x4.load_slice(s.z0, k)
-        // A point off the edge of a map reads its rim, which is always empty.
-        let uu = floored(std.simd.f32x4.min(std.simd.f32x4.max(u, zero), top))
-        let vv = floored(std.simd.f32x4.min(std.simd.f32x4.max(v, zero), top))
-        let at = std.simd.f32x4.to_array(vv * std.simd.f32x4.splat(MAP.to_f64().to_f32()) + uu + std.simd.f32x4.splat(8388608.0f32))
-        let o = k * MAP * MAP
-        let there = std.simd.f32x4.from_array([s.depth[o + low_bits(at[0])], s.depth[o + MAP * MAP + low_bits(at[1])], s.depth[o + MAP * MAP * 2 + low_bits(at[2])], s.depth[o + MAP * MAP * 3 + low_bits(at[3])]])
-        let got = std.simd.f32x4.to_array(std.simd.f32x4.select(there <= z + std.simd.f32x4.splat(off), c, zero))
-        sum = sum + got[0] + got[1] + got[2] + got[3]
-        k += 4
-    }
+    for k in 0..s.n { sum = sum + s.of_one(k, s.depth[(k * MAP * MAP)..((k + 1) * MAP * MAP)], x, y, z, nx, ny, nz, slack.to_f32()) }
     sum.to_f64()
+}
+
+/// What arrives from direction `k`, whose map is `depth`. The edge of a shadow is as soft as three squares of the map are wide:
+/// told by one square alone, it would show them.
+@overflow(wrap) @inline(always) priv fn Sky.of_one(s: Sky, k: u64, depth: [f32], x: f32, y: f32, z: f32, nx: f32, ny: f32, nz: f32, slack: f32) -> f32 {
+    let (dx, dy, dz) = (s.dx[k], s.dy[k], s.dz[k])
+    let facing = dx * nx + dy * ny + dz * nz
+    if !(facing > 0.0f32) { return 0.0f32 }
+    let got = facing * s.weight[k]
+    let (ux, uy, uz) = (s.ux[k], s.uy[k], s.uz[k])
+    let (vx, vy, vz) = (s.vx[k], s.vy[k], s.vz[k])
+    let u = ux * x + uy * y + uz * z + s.u0[k] - 0.5f32
+    let v = vx * x + vy * y + vz * z + s.v0[k] - 0.5f32
+    // Nothing stands off the edge of a map.
+    let edge = (MAP - 3).to_f64().to_f32()
+    if !(u > 2.0f32 && v > 2.0f32 && u < edge && v < edge) { return got }
+    let much = 8388608.0f32
+    let i = u - 0.5f32 + much
+    let j = v - 0.5f32 + much
+    // The surface itself comes nearer from square to square where it leans, and that is no shade.
+    let steep = 0.0f32 - s.across / facing
+    let most = slack * 2.0f32
+    let along = std.f32.clamp((ux * nx + uy * ny + uz * nz) * steep, 0.0f32 - most, most)
+    let down = std.f32.clamp((vx * nx + vy * ny + vz * nz) * steep, 0.0f32 - most, most)
+    got * past(depth, i, j, u - (i - much), v - (j - much), along, down, dx * x + dy * y + dz * z + s.z0[k] + slack)
+}
+
+/// How much light comes past what a map holds around a place `far` along it, from 0 to 1. `i` and `j` are the square it is in,
+/// with 8388608 added, and `fu` and `fv` where in it. `along` and `down` are how much nearer its surface comes with each square.
+@overflow(wrap) @inline(always) priv fn past(depth: [f32], i: f32, j: f32, fu: f32, fv: f32, along: f32, down: f32, far: f32) -> f32 {
+    let at = std.simd.f32x4.splat(far - (1.0f32 + fu) * along - (1.0f32 + fv) * down) + std.simd.f32x4.splat(along) * std.simd.f32x4.from_array([0.0f32, 1.0f32, 2.0f32, 3.0f32])
+    let next = std.simd.f32x4.splat(down)
+    let zero = std.simd.f32x4.splat(0.0f32)
+    let one = std.simd.f32x4.splat(1.0f32)
+    let first = (low_bits(j) - 1) * MAP + low_bits(i) - 1
+    let rows = depth[first..first + MAP * 3 + 4]
+    let a = std.simd.f32x4.select(std.simd.f32x4.load_slice(rows, 0) <= at, std.simd.f32x4.splat(1.0f32 - fv), zero)
+    let two = at + next
+    let b = std.simd.f32x4.select(std.simd.f32x4.load_slice(rows, MAP) <= two, one, zero)
+    let three = two + next
+    let c = std.simd.f32x4.select(std.simd.f32x4.load_slice(rows, MAP * 2) <= three, one, zero)
+    let d = std.simd.f32x4.select(std.simd.f32x4.load_slice(rows, MAP * 3) <= three + next, std.simd.f32x4.splat(fv), zero)
+    let sum = std.simd.f32x4.to_array(a + b + c + d)
+    (sum[0] * (1.0f32 - fu) + sum[1] + sum[2] + sum[3] * fu) * 0.11111111f32
 }
 
 /// Places and the ways they face, side by side, for a question asked of all of them at once. They are measured from `from`, and
@@ -406,40 +435,47 @@ pub fn Asks.clear(mut a: Asks) {
 }
 
 @overflow(wrap) @inline(never) priv fn Sky.one_way(s: Sky, k: u64, a: Asks, from: u64, slack: f32, mut got: [f32]) {
-    let (dx, dy, dz, weight) = (std.simd.f32x4.splat(s.dx[k]), std.simd.f32x4.splat(s.dy[k]), std.simd.f32x4.splat(s.dz[k]), std.simd.f32x4.splat(s.weight[k]))
-    let (ux, uy, uz, u0) = (std.simd.f32x4.splat(s.ux[k]), std.simd.f32x4.splat(s.uy[k]), std.simd.f32x4.splat(s.uz[k]), std.simd.f32x4.splat(s.u0[k]))
-    let (vx, vy, vz, v0) = (std.simd.f32x4.splat(s.vx[k]), std.simd.f32x4.splat(s.vy[k]), std.simd.f32x4.splat(s.vz[k]), std.simd.f32x4.splat(s.v0[k]))
-    let z0 = std.simd.f32x4.splat(s.z0[k])
-    let off = std.simd.f32x4.splat(slack)
+    let (dx, dy, dz) = (std.simd.f32x4.splat(s.dx[k]), std.simd.f32x4.splat(s.dy[k]), std.simd.f32x4.splat(s.dz[k]))
+    let (ux, uy, uz, u0) = (std.simd.f32x4.splat(s.ux[k]), std.simd.f32x4.splat(s.uy[k]), std.simd.f32x4.splat(s.uz[k]), std.simd.f32x4.splat(s.u0[k] - 0.5f32))
+    let (vx, vy, vz, v0) = (std.simd.f32x4.splat(s.vx[k]), std.simd.f32x4.splat(s.vy[k]), std.simd.f32x4.splat(s.vz[k]), std.simd.f32x4.splat(s.v0[k] - 0.5f32))
+    let z0 = std.simd.f32x4.splat(s.z0[k] + slack)
     let zero = std.simd.f32x4.splat(0.0f32)
-    let top = std.simd.f32x4.splat((MAP - 1).to_f64().to_f32())
-    let wide = std.simd.f32x4.splat(MAP.to_f64().to_f32())
+    let half = std.simd.f32x4.splat(0.5f32)
     let much = std.simd.f32x4.splat(8388608.0f32)
+    // A place off the edge of a map reads its rim, which is always empty.
+    let least = std.simd.f32x4.splat(2.0f32)
+    let edge = std.simd.f32x4.splat((MAP - 4).to_f64().to_f32())
+    let most = std.simd.f32x4.splat(slack * 2.0f32)
+    let steep = std.simd.f32x4.splat(0.0f32 - s.across)
+    let weight = s.weight[k]
     let depth = s.depth[(k * MAP * MAP)..((k + 1) * MAP * MAP)]
     let n = got.len()
     let (x, y, z) = (a.x[from..from + n], a.y[from..from + n], a.z[from..from + n])
     let (nx, ny, nz) = (a.nx[from..from + n], a.ny[from..from + n], a.nz[from..from + n])
     let i = 0u64
     while i + 4 <= n {
-        let c = std.simd.f32x4.max(dx * std.simd.f32x4.load_slice(nx, i) + dy * std.simd.f32x4.load_slice(ny, i) + dz * std.simd.f32x4.load_slice(nz, i), zero) * weight
-        if std.simd.f32x4.reduce_max(c) > 0.0f32 {
+        let (qx, qy, qz) = (std.simd.f32x4.load_slice(nx, i), std.simd.f32x4.load_slice(ny, i), std.simd.f32x4.load_slice(nz, i))
+        let facing = dx * qx + dy * qy + dz * qz
+        if std.simd.f32x4.reduce_max(facing) > 0.0f32 {
             let (px, py, pz) = (std.simd.f32x4.load_slice(x, i), std.simd.f32x4.load_slice(y, i), std.simd.f32x4.load_slice(z, i))
-            // A point off the edge of a map reads its rim, which is always empty.
-            let u = floored(std.simd.f32x4.min(std.simd.f32x4.max(ux * px + uy * py + uz * pz + u0, zero), top))
-            let v = floored(std.simd.f32x4.min(std.simd.f32x4.max(vx * px + vy * py + vz * pz + v0, zero), top))
-            let at = std.simd.f32x4.to_array(v * wide + u + much)
-            let there = std.simd.f32x4.from_array([depth[low_bits(at[0])], depth[low_bits(at[1])], depth[low_bits(at[2])], depth[low_bits(at[3])]])
-            let far = dx * px + dy * py + dz * pz + z0
-            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(got, i) + std.simd.f32x4.select(there <= far + off, c, zero), mut got, i)
+            let u = std.simd.f32x4.min(std.simd.f32x4.max(ux * px + uy * py + uz * pz + u0, least), edge)
+            let v = std.simd.f32x4.min(std.simd.f32x4.max(vx * px + vy * py + vz * pz + v0, least), edge)
+            let (iu, iv) = (u - half + much, v - half + much)
+            // The surface itself comes nearer from square to square where it leans, and that is no shade.
+            let lean = steep / facing
+            let along = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max((ux * qx + uy * qy + uz * qz) * lean, zero - most), most))
+            let down = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max((vx * qx + vy * qy + vz * qz) * lean, zero - most), most))
+            let (fu, fv) = (std.simd.f32x4.to_array(u - (iu - much)), std.simd.f32x4.to_array(v - (iv - much)))
+            let far = std.simd.f32x4.to_array(dx * px + dy * py + dz * pz + z0)
+            let (iu, iv, faces) = (std.simd.f32x4.to_array(iu), std.simd.f32x4.to_array(iv), std.simd.f32x4.to_array(facing))
+            for q in 0..4u64 {
+                if faces[q] > 0.0f32 { got[i + q] = got[i + q] + faces[q] * weight * past(depth, iu[q], iv[q], fu[q], fv[q], along[q], down[q], far[q]) }
+            }
         }
         i += 4
     }
     while i < n {
-        let c = std.f32.max(s.dx[k] * nx[i] + s.dy[k] * ny[i] + s.dz[k] * nz[i], 0.0f32) * s.weight[k]
-        let edge = (MAP - 1).to_f64().to_f32()
-        let u = std.f32.min(std.f32.max(s.ux[k] * x[i] + s.uy[k] * y[i] + s.uz[k] * z[i] + s.u0[k], 0.0f32), edge).to_u64()
-        let v = std.f32.min(std.f32.max(s.vx[k] * x[i] + s.vy[k] * y[i] + s.vz[k] * z[i] + s.v0[k], 0.0f32), edge).to_u64()
-        if depth[v * MAP + u] <= s.dx[k] * x[i] + s.dy[k] * y[i] + s.dz[k] * z[i] + s.z0[k] + slack { got[i] = got[i] + c }
+        got[i] = got[i] + s.of_one(k, depth, x[i], y[i], z[i], nx[i], ny[i], nz[i], slack)
         i += 1
     }
 }
@@ -447,17 +483,17 @@ pub fn Asks.clear(mut a: Asks) {
 /// Whether anything stands near this point on its way to the sun.
 @overflow(wrap) priv fn Light.shaded(l: Light, p: V3) -> bool {
     let q = l.sun.of(p)
-    let edge = l.sun.size.to_f64() - 3.0
-    if q.x < 3.0 || q.y < 3.0 || q.x > edge || q.y > edge { return false }
+    let edge = l.sun.size.to_f64() - 5.0
+    if q.x < 5.0 || q.y < 5.0 || q.x > edge || q.y > edge { return false }
     l.busy[q.y.to_u64() / CELL * (SUN / CELL) + q.x.to_u64() / CELL]
 }
 
-@overflow(wrap) priv fn Light.sunny(l: Light, p: V3, slack: f64) -> f64 {
+@overflow(wrap) priv fn Light.sunny(l: Light, p: V3, n: V3, slack: f64) -> f64 {
     let q = l.sun.of(p)
-    let edge = l.sun.size.to_f64() - 3.0
-    if q.x < 3.0 || q.y < 3.0 || q.x > edge || q.y > edge { return 1.0 }
+    let edge = l.sun.size.to_f64() - 5.0
+    if q.x < 5.0 || q.y < 5.0 || q.x > edge || q.y > edge { return 1.0 }
     if !l.busy[q.y.to_u64() / CELL * (SUN / CELL) + q.x.to_u64() / CELL] { return 1.0 }
-    l.sun.soft(p, slack)
+    l.sun.soft(p, n, slack)
 }
 
 priv fn Light.dim(_l: Light, n: V3, sky: f64) -> f64 { sky * SKY_SHARE + (0.5 - 0.5 * n.y) * 0.26 }
@@ -466,7 +502,7 @@ priv fn Light.dim(_l: Light, n: V3, sky: f64) -> f64 { sky * SKY_SHARE + (0.5 - 
 priv fn Light.on(l: Light, p: V3, n: V3, sky: f64) -> f64 {
     let light = l.dim(n, sky)
     let s = n.dot(l.sun.z)
-    if s > 0.0 { light = light + s * SUN_SHARE * l.sunny(p.add(n.mul(l.reach * 0.004)), l.reach * 0.003) }
+    if s > 0.0 { light = light + s * SUN_SHARE * l.sunny(p.add(n.mul(l.reach * 0.004)), n, l.reach * 0.003) }
     light
 }
 
@@ -694,10 +730,10 @@ priv fn tones() -> Vec<f64> {
         let pc = sun.of(c)
         cover(mut sun.depth, 0, SUN, pa, pb, pc)
         let cell = CELL.to_f64()
-        let x0 = greater(lesser(pa.x, lesser(pb.x, pc.x)) - 3.0, 0.0) / cell
-        let x1 = (greater(pa.x, greater(pb.x, pc.x)) + 3.0) / cell
-        let y0 = greater(lesser(pa.y, lesser(pb.y, pc.y)) - 3.0, 0.0) / cell
-        let y1 = (greater(pa.y, greater(pb.y, pc.y)) + 3.0) / cell
+        let x0 = greater(lesser(pa.x, lesser(pb.x, pc.x)) - 4.0, 0.0) / cell
+        let x1 = (greater(pa.x, greater(pb.x, pc.x)) + 4.0) / cell
+        let y0 = greater(lesser(pa.y, lesser(pb.y, pc.y)) - 4.0, 0.0) / cell
+        let y1 = (greater(pa.y, greater(pb.y, pc.y)) + 4.0) / cell
         for j in y0.to_u64()..std.num.min(y1.to_u64() + 1, SUN / CELL) {
             for i in x0.to_u64()..std.num.min(x1.to_u64() + 1, SUN / CELL) { busy[j * (SUN / CELL) + i] = true }
         }
@@ -970,7 +1006,7 @@ struct Shot { size: u64, view: View, lattice: Lattice, tiles: Vec<Tile>, full: V
                 if lit {
                     let dir = view.x.mul((i.to_f64() + 0.5 - view.c0) / view.zoom + view.mx).add(rise).add(view.z)
                     let p = view.eye.add(dir.mul(far / dir.dot(up)))
-                    c = c + blend(f.lattice.sun, tile, wide, gx, gy) * std.simd.f32x4.splat(light.sunny(p.add(n.mul(light.reach * 0.004)), light.reach * 0.003).to_f32())
+                    c = c + blend(f.lattice.sun, tile, wide, gx, gy) * std.simd.f32x4.splat(light.sunny(p.add(n.mul(light.reach * 0.004)), n, light.reach * 0.003).to_f32())
                 }
                 let zero = std.simd.f32x4.splat(0.0f32)
                 let root = std.simd.f32x4.sqrt(std.simd.f32x4.min(std.simd.f32x4.max(c, zero), std.simd.f32x4.splat(3.99f32))) * std.simd.f32x4.splat(2048.0f32)
@@ -1067,7 +1103,7 @@ priv fn Tile.open(t: Tile) -> bool { t.plain && t.k > 0.999 }
     let sun = 1.0f64
     if light.shaded(p) {
         if !sure { return Tile { k: 1.0, plain: false } }
-        sun = light.sunny(p, light.reach * 0.003)
+        sun = light.sunny(p, v3(0.0, 1.0, 0.0), light.reach * 0.003)
     }
     let iu = u.to_u64()
     let iv = v.to_u64()
