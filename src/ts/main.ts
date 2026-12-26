@@ -72,7 +72,8 @@ try {
       frame = { low: [x - wide / 2, y - wide / 2, z - wide / 2] as Point, high: [x + wide / 2, y + wide / 2, z + wide / 2] as Point };
     } else if (values["--close"]) {
       const near = named(values["--close"]).map((p) => p.shape.bounds);
-      frame = { low: [0, 1, 2].map((a) => Math.min(...near.map((b) => b.low[a]!))) as Point, high: [0, 1, 2].map((a) => Math.max(...near.map((b) => b.high[a]!))) as Point };
+      const far = (end: "low" | "high", pick: (...x: number[]) => number): Point => [pick(...near.map((b) => b[end][0])), pick(...near.map((b) => b[end][1])), pick(...near.map((b) => b[end][2]))];
+      frame = { low: far("low", Math.min), high: far("high", Math.max) };
     }
     fs.writeFileSync(`${to}-close.png`, png(picture(only, frame ? { frame } : {})));
     drawn.push(`${to}-close.png`);
