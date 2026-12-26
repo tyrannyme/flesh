@@ -193,7 +193,7 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
     const strength = Math.max(1, ...m.glow);
     const base = [...m.base, 1 - m.glass].map(round);
     return {
-      name: m.name || (m.glass ? "Glass" : lit ? "Glow" : m.metal ? "Metal" : "Paint"),
+      name: m.name || (m.glass ? "Glass" : lit ? "Glow" : m.metal && !m.finish ? "Metal" : "Paint"),
       pbrMetallicRoughness: {
         ...(base.some((x) => x !== 1) ? { baseColorFactor: base } : {}),
         ...(m.image ? { baseColorTexture: texture(m.image) } : {}),

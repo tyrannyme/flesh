@@ -85,3 +85,15 @@ test("types can be imported like words, finish takes its options alone, and a sh
   const image = (s: Shape) => glb("m", [{ name: "m", shape: s, parts: [] }]).bytes;
   assert.deepEqual(image(finish(bar, { size: 64, wear: 0.2 })), image(finish(bar, 0.2, { size: 64 })));
 });
+
+test("a material nobody named is called by what it is", () => {
+  const name = (s: Shape) => {
+    const { bytes } = glb("m", [{ name: "m", shape: s, parts: [] }]);
+    const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true);
+    return JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + length))).materials[0].name;
+  };
+  const s = box(1, 1, 1);
+  assert.equal(name(s.color("#b5402a")), "Paint");
+  assert.equal(name(s.metal()), "Metal");
+  assert.equal(name(finish(s.color("#b5402a"))), "Paint");
+});
