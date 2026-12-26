@@ -84,7 +84,7 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   more(
     [...pairs.values()]
       // Less than this is a sliver along an edge.
-      .filter((p) => p.area > (half * 0.01) ** 2 * 0.2)
+      .filter((p) => p.area > (half * 0.01) ** 2 * 0.06)
       .sort((p, q) => q.area - p.area)
       .map((p) => `${p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`} lie in one plane in two colours at ${place(p.at)}, which flickers in a game. Move one ${n(Math.max(half / 400, 0.0005))} or more in or out.`),
     "pairs lie in one plane",

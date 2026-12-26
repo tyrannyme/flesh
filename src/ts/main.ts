@@ -9,7 +9,7 @@ const args = process.argv.slice(2);
 const values: Record<string, string> = {};
 const closes: string[] = [];
 for (let at = 0; (at = args.indexOf("--close")) >= 0; ) closes.push(args.splice(at, 2)[1] ?? "");
-for (const flag of ["--only", "--at"]) {
+for (const flag of ["--only", "--at", "--from"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
@@ -23,6 +23,7 @@ if (!file || args.includes("--help")) {
   --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
                        say it again for each place you want to see: one run shows them all
   --only door,frame    also a picture of these parts alone, to see what the others hide
+  --from front,left,30 the extra picture from these sides: front, back, left, right, top, below, or degrees around, where 90 is right
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
 `);
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
@@ -99,12 +100,19 @@ try {
       const far = (end: "low" | "high", pick: (...x: number[]) => number): Point => [pick(...near.map((b) => b[end][0])), pick(...near.map((b) => b[end][1])), pick(...near.map((b) => b[end][2]))];
       return { low: far("low", Math.min), high: far("high", Math.max) };
     };
+    const sides: Record<string, Point> = { front: [0, 0.12, 1], back: [0, 0.12, -1], right: [1, 0.12, 0], left: [-1, 0.12, 0], top: [0, 1, 0.001], below: [0, -1, 0.001] };
+    const from = values["--from"]?.split(",").map((side): Point => {
+      const turn = (Number(side) * Math.PI) / 180;
+      if (!sides[side] && (!side || !Number.isFinite(turn))) throw new Error(`--from ${side}: it takes front, back, left, right, top, below, or degrees around: --from front,30.`);
+      return sides[side] ?? [Math.sin(turn), 0.3, Math.cos(turn)];
+    });
     // One row for each close-up.
-    const rows = closes.length ? closes.map((c) => picture(only, { frame: framed(c) })) : [picture(only)];
+    const seen = from ? { from } : {};
+    const rows = closes.length ? closes.map((c) => picture(only, { ...seen, frame: framed(c) })) : [picture(only, seen)];
     const { width } = rows[0]!;
     const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
     rows.reduce((at, r) => (rgb.set(r.rgb, at), rgb.fill(255, at, at && at + width * 4 * 3), at + r.rgb.length), 0);
-    const extra = `${to}-${closes.length || values["--only"] ? "close" : "at"}.png`;
+    const extra = `${to}-${values["--at"] && !closes.length && !values["--only"] ? "at" : "close"}.png`;
     fs.writeFileSync(extra, png({ width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
     drawn.push(rows.length > 1 ? `${extra}  rows from the top: ${closes.join("; ")}` : extra);
   }
