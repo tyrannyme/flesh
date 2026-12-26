@@ -21,22 +21,33 @@ namespace flesh
         let flat = std.f64.sqrt(r)
         ways.push(v3(flat * cos, flat * sin, std.f64.sqrt(1.0 - r)))
     }
+    // What stopped a ray often stops the ray beside it, from the next place too.
+    let last = Vec.filled<u64>(rays, NONE)
     for i in 0..(at.len() / 6) {
         let up = v3(at[i * 6 + 3], at[i * 6 + 4], at[i * 6 + 5]).unit()
         let p = v3(at[i * 6], at[i * 6 + 1], at[i * 6 + 2]).add(up.mul(reach * 1.0e-6))
         let x = up.square()
         let y = up.cross(x)
         let free = 0.0f64
-        for w in ways {
-            if !blocked(m, tri, boxes, p, x.mul(w.x).add(y.mul(w.y)).add(up.mul(w.z)), reach) { free = free + 1.0 }
+        for k in 0..rays {
+            let w = ways[k]
+            let d = x.mul(w.x).add(y.mul(w.y)).add(up.mul(w.z))
+            if last[k] != NONE && stops(m, tri, last[k], p, d, reach) { continue }
+            last[k] = blocked(m, tri, boxes, p, d, reach)
+            if last[k] == NONE { free = free + 1.0 }
         }
         out.push(free / rays.to_f64())
     }
 }
 
-/// Whether anything stands within `reach` of `p` in the direction `d`.
-@overflow(wrap) priv fn blocked(m: Mesh, tri: [u64], boxes: Boxes, p: V3, d: V3, reach: f64) -> bool {
-    if boxes.nodes.len() == 0 { return false }
+@inline(always) priv fn stops(m: Mesh, tri: [u64], t: u64, p: V3, d: V3, reach: f64) -> bool {
+    let (det, far) = pass(m, tri, t, p, d)
+    det != 0.0 && far > 0.0 && far < reach
+}
+
+/// A triangle that stands within `reach` of `p` in the direction `d`, or `NONE`.
+@overflow(wrap) priv fn blocked(m: Mesh, tri: [u64], boxes: Boxes, p: V3, d: V3, reach: f64) -> u64 {
+    if boxes.nodes.len() == 0 { return NONE }
     // Never by nothing: a direction square to an axis only skips that axis when it starts outside.
     let over = v3(1.0 / (if d.x == 0.0 { 1.0e-300 } else { d.x }), 1.0 / (if d.y == 0.0 { 1.0e-300 } else { d.y }), 1.0 / (if d.z == 0.0 { 1.0e-300 } else { d.z }))
     let left: [u64; 64] = [0u64; 64]
@@ -47,17 +58,14 @@ namespace flesh
         let x = boxes.nodes[k]
         if !struck(x.low, x.high, p, over, reach) { continue }
         if x.right == 0 {
-            for i in x.from..x.to {
-                let (det, far) = pass(m, tri, boxes.order[i], p, d)
-                if det != 0.0 && far > 0.0 && far < reach { return true }
-            }
+            for i in x.from..x.to { if stops(m, tri, boxes.order[i], p, d, reach) { return boxes.order[i] } }
         } else {
             left[count] = x.right
             left[count + 1] = k + 1
             count += 2
         }
     }
-    false
+    NONE
 }
 
 @inline(always) priv fn struck(low: V3, high: V3, p: V3, over: V3, reach: f64) -> bool {

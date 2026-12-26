@@ -259,7 +259,7 @@ pub fn prism(outline: [f64], depth: f64) -> Mesh {
 /// The vertex k steps of n from a to b, made once for both triangles at that edge.
 @overflow(wrap) priv fn between(mut m: Mesh, mut known: Map<u64, u64>, a: u64, b: u64, k: u64, n: u64, radius: f64) -> u64 {
     if a > b { return between(mut m, mut known, b, a, n - k, n, radius) }
-    let key = (a * 16777216 + b) * 64 + k
+    let key = (a * 67108864 + b) * 4096 + k
     if known.lookup(key) is .Some(v) { return v }
     let v = m.vert(m.at(a).mul((n - k).to_f64()).add(m.at(b).mul(k.to_f64())).unit().mul(radius))
     known.insert(key, v)
