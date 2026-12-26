@@ -17,7 +17,20 @@ export const read = (file: Uint8Array): Part[] => unpack(file, true).parts;
 /** A binary glTF file as parts with places of their own, its skeletons and its clips. */
 export const open = (file: Uint8Array): Model => unpack(file, false);
 
-function unpack(file: Uint8Array, still: boolean): Model {
+/** A file opened: what it says, its numbers, and where every node stands when nothing moves. */
+interface Opened {
+  json: any;
+  view(at: number): { bytes: Uint8Array; stride: number | undefined };
+  numbers(at: number): Float64Array;
+  roots: number[];
+  stands: Matrix[];
+  /** Where each bone of a skin takes a point of the shape in the pose the parts stand in. */
+  pose(skin: any): Matrix[];
+  /** How much each bone moves each of the points of a surface, one number for every bone. */
+  pull(attributes: any, points: number, bones: number): Float64Array;
+}
+
+function opened(file: Uint8Array): Opened {
   const head = new DataView(file.buffer, file.byteOffset, file.byteLength);
   if (file.length < 20 || head.getUint32(0, true) !== 0x46546c67) throw new Error("This is not a GLB file.");
   const size = head.getUint32(12, true);
@@ -56,6 +69,56 @@ function unpack(file: Uint8Array, still: boolean): Model {
       }
     return out;
   };
+  // Everywhere a part stands when nothing moves, for the shapes that bones bend.
+  const stands: Matrix[] = [];
+  const stand = (at: number, above: Matrix): void => {
+    const n = json.nodes[at];
+    stands[at] = times(above, n.matrix ? turned(n.matrix) : placed(own(n)));
+    for (const c of n.children ?? []) stand(c, stands[at]!);
+  };
+  const roots: number[] = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
+  for (const n of roots) stand(n, NOWHERE);
+  const pose = (skin: any): Matrix[] => {
+    const inverse = skin?.inverseBindMatrices === undefined ? undefined : numbers(skin.inverseBindMatrices);
+    return (skin?.joints ?? []).map((j: number, k: number) => {
+      const rest = stands[j] ?? NOWHERE;
+      return inverse ? times(rest, turned(inverse.subarray(k * 16, k * 16 + 16))) : rest;
+    });
+  };
+  const pull = (attributes: any, points: number, bones: number): Float64Array => {
+    const out = new Float64Array(points * bones);
+    for (let set = 0; bones && attributes[`JOINTS_${set}`] !== undefined; set++) {
+      const [joints, much] = [numbers(attributes[`JOINTS_${set}`]), numbers(attributes[`WEIGHTS_${set}`])];
+      for (let k = 0; k < joints.length; k++) if (much[k]) out[(k >> 2) * bones + joints[k]!]! += much[k]!;
+    }
+    return out;
+  };
+  return { json, view, numbers, roots, stands, pose, pull };
+}
+
+/** Where the bones hold point `i`: their matrices mixed by how much each moves it. Nothing where none does. */
+function held(pose: Matrix[], pull: Float64Array, i: number): Matrix | undefined {
+  const m = new Array<number>(12).fill(0);
+  let all = 0;
+  for (let b = 0; b < pose.length; b++) {
+    const w = pull[i * pose.length + b]!;
+    all += w;
+    if (w) for (let k = 0; k < 12; k++) m[k] = m[k]! + pose[b]![k]! * w;
+  }
+  return all ? m.map((x) => x / all) : undefined;
+}
+
+/** Moves point `i` of a list. With `one` as 0 it is a way, not a place. */
+function move(a: Float64Array, i: number, m: Matrix, one = 1): void {
+  const [x, y, z] = [a[i * 3]!, a[i * 3 + 1]!, a[i * 3 + 2]!];
+  for (let r = 0; r < 3; r++) a[i * 3 + r] = m[r * 4]! * x + m[r * 4 + 1]! * y + m[r * 4 + 2]! * z + one * m[r * 4 + 3]!;
+}
+
+/** The place a node gives itself. */
+const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
+
+function unpack(file: Uint8Array, still: boolean): Model {
+  const { json, view, numbers, roots, stands, pose: posed, pull: pulled } = opened(file);
   const kept = new Map<string, Texture>();
   const texture = (t: { index: number } | undefined, what: string): { [k: string]: Texture } => {
     if (!t) return {};
@@ -85,17 +148,6 @@ function unpack(file: Uint8Array, still: boolean): Model {
     });
   });
 
-  // Everywhere a part stands when nothing moves, for the shapes that bones bend.
-  const stands: Matrix[] = [];
-  const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
-  const matrix = (n: any): Matrix => (n.matrix ? turned(n.matrix) : placed(own(n)));
-  const stand = (at: number, above: Matrix): void => {
-    stands[at] = times(above, matrix(json.nodes[at]));
-    for (const c of json.nodes[at].children ?? []) stand(c, stands[at]!);
-  };
-  const roots: number[] = json.scenes[json.scene ?? 0].nodes ?? [];
-  for (const n of roots) stand(n, NOWHERE);
-
   const shape = (at: number, skin?: any): Shape => {
     const co: number[] = [];
     const corners: number[] = [];
@@ -109,12 +161,7 @@ function unpack(file: Uint8Array, still: boolean): Model {
     const morphs: number = json.meshes[at].primitives[0]?.targets?.length ?? 0;
     const moves: number[] = [];
     const weights: number[] = [];
-    // Where each bone takes a point of the shape in the pose the parts stand in.
-    const inverse = skin?.inverseBindMatrices === undefined ? undefined : numbers(skin.inverseBindMatrices);
-    const pose: Matrix[] = (skin?.joints ?? []).map((j: number, k: number) => {
-      const rest = stands[j] ?? NOWHERE;
-      return inverse ? times(rest, turned(inverse.subarray(k * 16, k * 16 + 16))) : rest;
-    });
+    const pose = posed(skin);
     const seen = new Map<string, number>();
     for (const p of json.meshes[at].primitives) {
       if ((p.mode ?? 4) !== 4) continue;
@@ -132,29 +179,14 @@ function unpack(file: Uint8Array, still: boolean): Model {
         const at = p.targets?.[k]?.POSITION;
         return at === undefined ? new Float64Array(pos.length) : numbers(at);
       });
-      const pull = new Float64Array((pos.length / 3) * pose.length);
-      if (skin)
-        for (let set = 0; p.attributes[`JOINTS_${set}`] !== undefined; set++) {
-          const [joints, much] = [numbers(p.attributes[`JOINTS_${set}`]), numbers(p.attributes[`WEIGHTS_${set}`])];
-          for (let k = 0; k < joints.length; k++) if (much[k]) pull[(k >> 2) * pose.length + joints[k]!]! += much[k]!;
-        }
+      const pull = pulled(p.attributes, pos.length / 3, pose.length);
       // Put every point where its bones hold it, and turn its normal and morphs along.
       if (skin)
         for (let i = 0; i < pos.length / 3; i++) {
-          const m = new Array<number>(12).fill(0);
-          let all = 0;
-          for (let b = 0; b < pose.length; b++) {
-            const w = pull[i * pose.length + b]!;
-            all += w;
-            if (w) for (let k = 0; k < 12; k++) m[k] = m[k]! + pose[b]![k]! * w;
-          }
-          if (!all) continue;
-          const to = (a: Float64Array, one: number) => {
-            const [x, y, z] = [a[i * 3]!, a[i * 3 + 1]!, a[i * 3 + 2]!];
-            for (let r = 0; r < 3; r++) a[i * 3 + r] = (m[r * 4]! * x + m[r * 4 + 1]! * y + m[r * 4 + 2]! * z + one * m[r * 4 + 3]!) / all;
-          };
-          to(pos, 1);
-          for (const t of targets) to(t, 0);
+          const m = held(pose, pull, i);
+          if (!m) continue;
+          move(pos, i, m);
+          for (const t of targets) move(t, i, m, 0);
           const way = nor && back(m);
           if (way) {
             const [x, y, z] = [nor[i * 3]!, nor[i * 3 + 1]!, nor[i * 3 + 2]!];
@@ -236,6 +268,91 @@ function unpack(file: Uint8Array, still: boolean): Model {
     return { name, ...(a.extras?.loop === undefined ? {} : { loop: Boolean(a.extras.loop) }), tracks };
   });
   return { name: json.scenes[json.scene ?? 0].name ?? "", parts: roots.map(node), skeletons, clips };
+}
+
+/** One object of a file as it lies there: nothing put together, nothing left out. */
+export interface Surface {
+  name: string;
+  /** Points where they stand in the model. */
+  co: Float64Array;
+  /** Three points for each triangle, counter-clockwise from its front. */
+  corners: number[];
+  /** The material of each triangle by its place in the file, or -1. */
+  looks: number[];
+  /** Two numbers for each corner, from the bottom left of the picture, for the picture that gives the material its colour. */
+  uvs: number[];
+  /** Red, green and blue for each corner, as light, and 1 where the file paints the points: that times what tints the material's picture.
+   * Only where there is any. */
+  colors?: number[];
+}
+
+/** The objects of a binary glTF file, the names of its nodes that hold none, and all it says. */
+export function surfaces(file: Uint8Array): { objects: Surface[]; empties: string[]; json: any; bytes(view: number): Uint8Array } {
+  const { json, view, numbers, roots, stands, pose: posed, pull: pulled } = opened(file);
+  const bones = new Set<number>((json.skins ?? []).flatMap((s: any) => s.joints));
+  // The node that holds the bones of a skeleton is the skeleton.
+  const rigs = new Set<number>();
+  const above: number[] = [];
+  for (const [at, n] of (json.nodes ?? []).entries()) for (const c of n.children ?? []) above[c] = at;
+  for (const b of bones) if (above[b] !== undefined && !bones.has(above[b]!)) rigs.add(above[b]!);
+  const taken = new Set<string>();
+  // Two things of one name get numbers, as they do in Blender.
+  const named = (name: string) => {
+    let one = name;
+    for (let k = 1; taken.has(one); k++) one = `${name}.${String(k).padStart(3, "0")}`;
+    taken.add(one);
+    return one;
+  };
+  const objects: Surface[] = [];
+  const empties: string[] = [];
+  const visit = (at: number): void => {
+    const n = json.nodes[at];
+    if (n.mesh !== undefined) {
+      const out: Surface = { name: named(n.name ?? json.meshes[n.mesh].name ?? `Mesh_${n.mesh}`), co: new Float64Array(), corners: [], looks: [], uvs: [] };
+      const lists: Float64Array[] = [];
+      let from = 0;
+      const pose = posed(json.skins?.[n.skin]);
+      const [a, b, c, , d, e, f, , g, h, i] = stands[at] as unknown as number[] as [number, number, number, number, number, number, number, number, number, number, number];
+      // A mirrored node turns the order of the corners round.
+      const mirrored = !pose.length && a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) < 0;
+      for (const p of json.meshes[n.mesh].primitives) {
+        if (p.attributes.POSITION === undefined) continue;
+        const pos = numbers(p.attributes.POSITION);
+        const points = pos.length / 3;
+        const pull = pulled(p.attributes, points, pose.length);
+        for (let k = 0; k < points; k++) move(pos, k, pose.length ? held(pose, pull, k) ?? NOWHERE : stands[at]!);
+        const color = json.materials?.[p.material]?.pbrMetallicRoughness?.baseColorTexture;
+        const set = p.attributes[`TEXCOORD_${color?.extensions?.KHR_texture_transform?.texCoord ?? color?.texCoord ?? 0}`];
+        const uv = set === undefined ? undefined : numbers(set);
+        const painted = p.attributes.COLOR_0 === undefined ? undefined : numbers(p.attributes.COLOR_0);
+        const wide = painted ? painted.length / points : 0;
+        const tint: number[] = json.materials?.[p.material]?.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1];
+        if ((painted || (color && tint.slice(0, 3).some((x) => x !== 1))) && !out.colors) out.colors = Array.from({ length: out.corners.length * 4 }, (_, k) => (k % 4 < 3 ? 1 : 0));
+        const order = p.indices === undefined ? Float64Array.from({ length: points }, (_, k) => k) : numbers(p.indices);
+        // Strips and fans become triangles. Lines and points have no surface.
+        const mode = p.mode ?? 4;
+        const count = mode === 4 ? Math.floor(order.length / 3) : mode === 5 || mode === 6 ? order.length - 2 : 0;
+        for (let t = 0; t < count; t++) {
+          const three = mode === 4 ? [t * 3, t * 3 + 1, t * 3 + 2] : mode === 6 ? [0, t + 1, t + 2] : t % 2 ? [t + 1, t, t + 2] : [t, t + 1, t + 2];
+          if (mirrored) three.reverse();
+          for (const k of three.map((k) => order[k]!)) {
+            out.corners.push(from + k);
+            out.uvs.push(uv ? uv[k * 2]! : 0, uv ? 1 - uv[k * 2 + 1]! : 0);
+            out.colors?.push(...[0, 1, 2].map((q) => tint[q]! * (painted ? painted[k * wide + q]! : 1)), painted ? 1 : 0);
+          }
+          out.looks.push(p.material ?? -1);
+        }
+        lists.push(pos);
+        from += points;
+      }
+      out.co = new Float64Array(from * 3);
+      lists.reduce((to, l) => (out.co.set(l, to), to + l.length), 0);
+      if (from) objects.push(out);
+    } else if (!bones.has(at) && !rigs.has(at) && n.camera === undefined && !n.extensions?.KHR_lights_punctual) empties.push(named(n.name ?? `Node_${at}`));
+    for (const c of n.children ?? []) visit(c);
+  };
+  for (const r of roots) visit(r);
+  return { objects, empties, json, bytes: (at) => view(at).bytes };
 }
 
 /** Four columns of four, as files have them. */

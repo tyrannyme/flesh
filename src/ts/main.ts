@@ -19,6 +19,7 @@ if (!file || args.includes("--help")) {
 
   flesh chair.ts     writes chair.glb, and chair.png with the model from four sides
   flesh old.glb      shows and measures a finished model. Its picture goes into the folder you are in
+  flesh old.glb --facts  what CatKit's automatic checks need to know of a finished model, as JSON
   flesh guide        every word a script can use
   flesh guide moving how to move a Blender script
 
@@ -39,6 +40,18 @@ if (file === "guide") {
   }
   process.stdout.write(fs.readFileSync(new URL(`../../docs/${which}.md`, import.meta.url), "utf8"));
   process.exit(0);
+}
+if (args.includes("--facts")) {
+  const { facts } = await import("./facts.ts");
+  try {
+    if (!/\.glb$/i.test(file) || !fs.existsSync(file)) throw new Error("--facts takes a finished model, a file that ends in .glb.");
+    const said = `${JSON.stringify(facts(fs.readFileSync(file)))}\n`;
+    await new Promise((done) => process.stdout.write(said, done));
+    process.exit(0);
+  } catch (error) {
+    console.error(`${path.basename(file)}  ${(error as Error).message}`);
+    process.exit(1);
+  }
 }
 const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");

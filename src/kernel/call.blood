@@ -98,6 +98,7 @@ const SIMPLIFY: i32 = 46
 const SHELTER: i32 = 47
 const SUBDIVIDE: i32 = 48
 const CROSSING: i32 = 49
+const FACTS: i32 = 50
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -204,6 +205,7 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             judge(r.mesh(), clear, mut out)
         }
         DRAW => draw(mut r, mut out)
+        FACTS => read_facts(mut r, mut out)
         NORMALS => {
             let m = r.mesh()
             out.mesh(shaded(m))

@@ -195,3 +195,122 @@ pub struct Pair { a: u64, b: u64 }
         }
     }
 }
+
+/// The place nearest to a point, or first on a line: which triangle, where, and how far.
+@derive(Copy)
+pub struct Found { tri: u64, at: V3, far: f64 }
+
+/// The place on these triangles, whose boxes the tree holds, nearest to `p` and no further than `most`.
+@overflow(wrap) pub fn Boxes.nearest(b: Boxes, corners: [[V3; 3]], p: V3, most: f64) -> Option<Found> {
+    if b.nodes.len() == 0 || b.nodes[0].low.off(b.nodes[0].high, p) > most { return .None }
+    b.nearest_of(corners, p, most)
+}
+
+@overflow(wrap) @inline(never) priv fn Boxes.nearest_of(b: Boxes, corners: [[V3; 3]], p: V3, most: f64) -> Option<Found> {
+    let best = Found { tri: NONE, at: p, far: most }
+    // No tree is deeper than 64 halvings.
+    let left: [(u64, f64); 72] = [(0u64, 0.0f64); 72]
+    left[0] = (0u64, b.nodes[0].low.off(b.nodes[0].high, p))
+    let n = 1u64
+    while n > 0 {
+        n -= 1
+        let (at, off) = left[n]
+        if off > best.far { continue }
+        let x = b.nodes[at]
+        if x.right == 0 {
+            for i in x.from..x.to {
+                let t = b.order[i]
+                if b.low[t].off(b.high[t], p) > best.far { continue }
+                let q = nearest(corners[t], p)
+                let d = q.sub(p).length()
+                if d < best.far || d == best.far && (best.tri == NONE || t < best.tri) { best = Found { tri: t, at: q, far: d } }
+            }
+            continue
+        }
+        let one = (at + 1, b.nodes[at + 1].low.off(b.nodes[at + 1].high, p))
+        let two = (x.right, b.nodes[x.right].low.off(b.nodes[x.right].high, p))
+        left[n] = if one.1 <= two.1 { two } else { one }
+        left[n + 1] = if one.1 <= two.1 { one } else { two }
+        n += 2
+    }
+    if best.tri == NONE { .None } else { .Some(best) }
+}
+
+/// How far a point is from a box.
+@inline(always) priv fn V3.off(low: V3, high: V3, p: V3) -> f64 {
+    v3(greater(0.0, greater(low.x - p.x, p.x - high.x)), greater(0.0, greater(low.y - p.y, p.y - high.y)), greater(0.0, greater(low.z - p.z, p.z - high.z))).length()
+}
+
+/// Where a line from `p` along `d` meets one triangle, from either side (Möller and Trumbore, 1997).
+@inline(always) priv fn along(c: [V3; 3], p: V3, d: V3) -> Option<f64> {
+    let e = c[1].sub(c[0])
+    let g = c[2].sub(c[0])
+    let h = d.cross(g)
+    let det = e.dot(h)
+    if det.abs() < 1.0e-300 { return .None }
+    let s = p.sub(c[0])
+    let u = s.dot(h) / det
+    if u < -SEAM || u > 1.0 + SEAM { return .None }
+    let q = s.cross(e)
+    let v = d.dot(q) / det
+    if v < -SEAM || u + v > 1.0 + SEAM { return .None }
+    .Some(g.dot(q) / det)
+}
+/// Lets no line slip between two triangles that share an edge.
+const SEAM: f64 = 1.0e-9
+
+/// The first triangle on the line from `p` along the unit direction `d`, less than `most` away.
+pub fn Boxes.ray(b: Boxes, corners: [[V3; 3]], p: V3, d: V3, most: f64) -> Option<Found> {
+    let none = Vec.new<f64>()
+    b.line(corners, p, d, most, false, mut none)
+}
+
+/// How far along the line from `p` it meets each triangle, in no order.
+pub fn Boxes.hits(b: Boxes, corners: [[V3; 3]], p: V3, d: V3, mut out: Vec<f64>) {
+    out.clear()
+    let _last = b.line(corners, p, d, 1.0e300, true, mut out)
+}
+
+@overflow(wrap) priv fn Boxes.line(b: Boxes, corners: [[V3; 3]], p: V3, d: V3, most: f64, all: bool, mut out: Vec<f64>) -> Option<Found> {
+    if b.nodes.len() == 0 { return .None }
+    let best = Found { tri: NONE, at: p, far: most }
+    let left: [u64; 72] = [0u64; 72]
+    let n = 1u64
+    while n > 0 {
+        n -= 1
+        let at = left[n]
+        let x = b.nodes[at]
+        if !passes(x.low, x.high, p, d, best.far) { continue }
+        if x.right == 0 {
+            for i in x.from..x.to {
+                let t = b.order[i]
+                if along(corners[t], p, d) is .Some(far) {
+                    if far <= 0.0 || far > best.far { continue }
+                    if all { out.push(far) } else if far < best.far || t < best.tri && best.tri != NONE { best = Found { tri: t, at: p.add(d.mul(far)), far: far } }
+                }
+            }
+            continue
+        }
+        left[n] = x.right
+        left[n + 1] = at + 1
+        n += 2
+    }
+    if best.tri == NONE { .None } else { .Some(best) }
+}
+
+/// Whether a line goes through a box before `most`.
+@inline(always) priv fn passes(low: V3, high: V3, p: V3, d: V3, most: f64) -> bool {
+    let (from, to) = (0.0f64, most)
+    for (l, h, o, w) in [(low.x, high.x, p.x, d.x), (low.y, high.y, p.y, d.y), (low.z, high.z, p.z, d.z)] {
+        // A hair wider, so that rounding never hides a triangle that lies in a side of its box.
+        let slack = 1.0e-12 * (h - l + o.abs())
+        if w == 0.0 {
+            if o < l - slack || o > h + slack { return false }
+            continue
+        }
+        let (a, b) = ((l - slack - o) / w, (h + slack - o) / w)
+        from = greater(from, lesser(a, b))
+        to = lesser(to, greater(a, b))
+    }
+    from <= to
+}

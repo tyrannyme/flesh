@@ -4,7 +4,11 @@ namespace flesh
 ///
 /// Two triangles pass through each other exactly when a side of one goes through the other. Where it goes through the line between two
 /// triangles, neither has it inside: then it goes through the surface if it passes both the same way, and only grazes a ridge if not.
-@overflow(wrap) pub fn Mesh.crossed(m: Mesh, tris: [u64]) -> Vec<Pair> {
+pub fn Mesh.crossed(m: Mesh, tris: [u64]) -> Vec<Pair> { m.crossed_between(tris, Vec.filled<u64>(m.faces(), NONE), 1.0e-9) }
+
+/// The same, but not of two faces with the same number in `part`, unless that is `NONE`. Less than `least` of the mesh's size is
+/// touching.
+@overflow(wrap) pub fn Mesh.crossed_between(m: Mesh, tris: [u64], part: [u64], least: f64) -> Vec<Pair> {
     let out = Vec.new<Pair>()
     let n = tris.len() / 3
     if n == 0 { return out }
@@ -26,9 +30,8 @@ namespace flesh
         high.push(h)
         face.push(owner[tris[t * 3]])
     }
-    // Closer than this is touching.
-    let slack = to.sub(from).length() * 1.0e-9
-    let tree = Boxes.new(move low, move high, Vec.filled<u64>(n, NONE))
+    let slack = to.sub(from).length() * least
+    let tree = Boxes.new(move low, move high, [part[f] for f in face])
     let last = Pair { a: NONE, b: NONE }
     let grazes = Vec.new<Graze>()
     let meets = Vec.new<Meet>()
