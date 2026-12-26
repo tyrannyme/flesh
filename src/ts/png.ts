@@ -7,7 +7,10 @@ export interface Pixels {
   rgba: Uint8Array;
 }
 
-/** Pixels as a PNG: three numbers each, or four with clear ones. */
+/** The pixels of the files written here, for as long as anyone holds the file. */
+const written = new WeakMap<Uint8Array, { width: number; height: number; rgb: Uint8Array }>();
+
+/** Pixels as a PNG: three numbers each, or four with clear ones. The pixels may not be changed after. */
 export function png(p: { width: number; height: number; rgb: Uint8Array }): Uint8Array {
   const each = p.rgb.length / (p.width * p.height);
   const line = p.width * each;
@@ -30,16 +33,30 @@ export function png(p: { width: number; height: number; rgb: Uint8Array }): Uint
   head.writeUInt32BE(p.width, 0);
   head.writeUInt32BE(p.height, 4);
   head.set([8, each === 4 ? 6 : 2, 0, 0, 0], 8);
-  return Buffer.concat([
+  const file = Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", head),
     chunk("IDAT", zlib.deflateSync(raw, { level: 3 })),
     chunk("IEND", new Uint8Array()),
   ]);
+  written.set(file, p);
+  return file;
 }
 
 /** The pixels of a PNG, 8 or 16 bits deep. */
 export function unpng(file: Uint8Array): Pixels {
+  const known = written.get(file);
+  if (known) {
+    const { width, height, rgb } = known;
+    if (rgb.length === width * height * 4) return { width, height, rgba: rgb };
+    const rgba = new Uint8Array(width * height * 4).fill(255);
+    for (let from = 0, to = 0; from < rgb.length; from += 3, to += 4) {
+      rgba[to] = rgb[from]!;
+      rgba[to + 1] = rgb[from + 1]!;
+      rgba[to + 2] = rgb[from + 2]!;
+    }
+    return { width, height, rgba };
+  }
   const head = new DataView(file.buffer, file.byteOffset, file.byteLength);
   if (head.getUint32(0) !== 0x89504e47) throw new Error("This picture is not a PNG.");
   let [width, height, depth, kind] = [0, 0, 0, 0];

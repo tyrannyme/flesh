@@ -478,8 +478,9 @@ export class Shape {
       const to = places[k]! * 3;
       for (let q = 0; q < 3; q++) colors[to + q] = stored(full[q]! ? inks[to + q]! / full[q]! : 1);
     }
+    const past = rim(done, size);
     const picture = (name: string, rgb: Uint8Array): Texture => {
-      spread(rgb, done.slice(), size);
+      spread(rgb, done, past, size);
       return { name, png: png({ width: size, height: size, rgb }), ...(hard ? { hard } : {}) };
     };
     const relief = (): Texture => {
@@ -823,52 +824,67 @@ const STORED = Uint8Array.from({ length: 4097 }, (_, k) => Math.round(255 * (k /
 const stored = (x: number): number =>
   x >= 1 ? 255 : x <= 0 ? 0 : x < 0.02 ? Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055)) : STORED[Math.round(x * 4096)]!;
 
+/** Marks the empty pixels beside the filled ones, which are 1 in `done`: 2 for those next to one, then 3, up to 5. Gives them in
+ * that order. */
+function rim(done: Uint8Array, size: number): number[] {
+  const all: number[] = [];
+  const beside = (k: number, mark: number) => {
+    const [x, y] = [k % size, (k / size) | 0];
+    for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
+      for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) if (done[j * size + i] === mark) return true;
+    return false;
+  };
+  for (let k = 0; k < done.length; k++) if (!done[k] && beside(k, 1)) all.push(k);
+  for (const k of all) done[k] = 2;
+  for (let mark = 3, from = 0; mark < 6; mark++) {
+    const to = all.length;
+    for (; from < to; from++) {
+      const [x, y] = [all[from]! % size, (all[from]! / size) | 0];
+      for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
+        for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) {
+          const o = j * size + i;
+          if (done[o]) continue;
+          done[o] = mark;
+          all.push(o);
+        }
+    }
+  }
+  return all;
+}
+
 /** Carries colours a few pixels past the edge of what is painted, and their average everywhere else, so no seam shows. */
-function spread(rgb: Uint8Array, done: Uint8Array, size: number): void {
-  const sum = [0, 0, 0];
-  let count = 0;
+function spread(rgb: Uint8Array, done: Uint8Array, past: number[], size: number): void {
+  let [red, green, blue, count] = [0, 0, 0, 0];
   for (let k = 0; k < done.length; k++) {
-    if (!done[k]) continue;
+    if (done[k] !== 1) continue;
     count++;
-    for (let q = 0; q < 3; q++) sum[q]! += rgb[k * 3 + q]!;
+    red += rgb[k * 3]!;
+    green += rgb[k * 3 + 1]!;
+    blue += rgb[k * 3 + 2]!;
   }
-  // The empty pixels beside the ones filled last, pass by pass.
-  let rim: number[] = [];
-  for (let k = 0; k < done.length; k++) if (done[k]) rim.push(k);
-  const asked = new Uint8Array(size * size);
-  for (let pass = 1; pass < 5; pass++) {
-    const next: number[] = [];
-    for (const k of rim) {
-      const [x, y] = [k % size, Math.floor(k / size)];
-      for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
-        for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) {
-          const o = j * size + i;
-          if (done[o] || asked[o]) continue;
-          asked[o] = 1;
-          next.push(o);
-        }
-    }
-    for (const k of next) {
-      const [x, y] = [k % size, Math.floor(k / size)];
-      let [r, g, b, n] = [0, 0, 0, 0];
-      for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
-        for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) {
-          const o = j * size + i;
-          if (!done[o] || done[o]! > pass) continue;
-          r += rgb[o * 3]!;
-          g += rgb[o * 3 + 1]!;
-          b += rgb[o * 3 + 2]!;
-          n++;
-        }
-      rgb[k * 3] = r / n;
-      rgb[k * 3 + 1] = g / n;
-      rgb[k * 3 + 2] = b / n;
-      done[k] = pass + 1;
-    }
-    rim = next;
+  for (const k of past) {
+    const [x, y] = [k % size, (k / size) | 0];
+    let [r, g, b, n] = [0, 0, 0, 0];
+    for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, size - 1); j++)
+      for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, size - 1); i++) {
+        const o = j * size + i;
+        if (!done[o] || done[o]! >= done[k]!) continue;
+        r += rgb[o * 3]!;
+        g += rgb[o * 3 + 1]!;
+        b += rgb[o * 3 + 2]!;
+        n++;
+      }
+    rgb[k * 3] = r / n;
+    rgb[k * 3 + 1] = g / n;
+    rgb[k * 3 + 2] = b / n;
   }
-  const mean = sum.map((s) => s / Math.max(count, 1));
-  for (let k = 0; k < done.length; k++) if (!done[k]) rgb.set(mean, k * 3);
+  count ||= 1;
+  for (let k = 0; k < done.length; k++) {
+    if (done[k]) continue;
+    rgb[k * 3] = red / count;
+    rgb[k * 3 + 1] = green / count;
+    rgb[k * 3 + 2] = blue / count;
+  }
 }
 
 /** Between two colours: 0 is all `a`, 1 is all `b`. */
