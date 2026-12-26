@@ -1111,6 +1111,21 @@ priv fn place_of(l: [u64], v: u64) -> u64 {
             if !gone[e] && (k.vert[next[e]] == w || k.vert[prev[e]] == w) { taken = true }
             e = chain[e]
         }
+        // A thin face may be nothing but a line without this point.
+        for x in [c, d] {
+            let sum = v3(0.0, 0.0, 0.0)
+            let long = 0.0f64
+            let e = next[x]
+            let from = k.at[k.from[k.vert[e]]]
+            while next[e] != x {
+                let one = k.at[k.from[k.vert[e]]].sub(from)
+                sum = sum.add(one.cross(k.at[k.from[k.vert[next[e]]]].sub(from)))
+                long = std.f64.max(long, one.length())
+                e = next[e]
+            }
+            long = std.f64.max(long, k.at[k.from[k.vert[e]]].sub(from).length())
+            if sum.length() <= 4.0 * long * k.hair[k.from[v]] { taken = true }
+        }
         if taken { continue }
         for x in [c, d] {
             gone[x] = true

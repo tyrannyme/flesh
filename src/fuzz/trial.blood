@@ -304,6 +304,16 @@ fn needless(m: flesh.Mesh, shapes: [flesh.Mesh], size: f64) -> str {
         let a = m.at(one[v]).sub(p)
         let b = m.at(two[v]).sub(p)
         if a.unit().cross(b.unit()).length() > 1.0e-8 { continue }
+        // Without this point, two parts that touch here would share an edge between four faces.
+        let joined_ = false
+        for f in 0..m.faces() {
+            for c in m.starts[f]..m.starts[f + 1] {
+                let x = m.corners[c]
+                let y = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
+                if (x == one[v] && y == two[v]) || (x == two[v] && y == one[v]) { joined_ = true }
+            }
+        }
+        if joined_ { continue }
         let came = false
         for s in shapes { for x in 0..s.verts() { if s.at(x).sub(p).length() < 1.0e-6 * size { came = true } } }
         if !came { return "point $v at ${p.x} ${p.y} ${p.z} is on a straight edge" }

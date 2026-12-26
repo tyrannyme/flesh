@@ -18,6 +18,8 @@ test "corners of a face at one place, without an edge between them, become one" 
 test "data on a thin face comes from the nearest point of the old one" { hold([1025751, 1353692, 1537971, 1616791])? }
 test "a bridge to a hole that touches itself starts on the right side" { hold([5364223, 5896031])? }
 test "a flat triangle does not claim points far from it" { hold([1092226])? }
+test "a thin face keeps a point it would be a line without" { hold([20883703])? }
+test "a point stays when two touching parts would share an edge without it" { hold([20891311])? }
 test "data on a face without any area" { hold([10399083])? }
 test "a neck that rounding turned over does not cut its face in two" { hold([10104649])? }
 test "straightening an edge does not move it past a corner beside it" { hold([10865405])? }
