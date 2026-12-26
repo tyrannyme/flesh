@@ -282,6 +282,80 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     sum.to_f64()
 }
 
+/// Places and the ways they face, side by side, for a question asked of all of them at once. They are measured from `from`, and
+/// lifted off the surface by `lift`.
+pub struct Asks { from: V3, lift: f64, x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, nx: Vec<f32>, ny: Vec<f32>, nz: Vec<f32> }
+
+pub fn Asks.new(from: V3, lift: f64) -> Asks { Asks { from: from, lift: lift, x: [], y: [], z: [], nx: [], ny: [], nz: [] } }
+
+@inline pub fn Asks.push(mut a: Asks, p: V3, n: V3) {
+    let q = p.add(n.mul(a.lift)).sub(a.from)
+    a.x.push(q.x.to_f32())
+    a.y.push(q.y.to_f32())
+    a.z.push(q.z.to_f32())
+    a.nx.push(n.x.to_f32())
+    a.ny.push(n.y.to_f32())
+    a.nz.push(n.z.to_f32())
+}
+
+pub fn Asks.clear(mut a: Asks) {
+    a.x.clear()
+    a.y.clear()
+    a.z.clear()
+    a.nx.clear()
+    a.ny.clear()
+    a.nz.clear()
+}
+
+/// What arrives from the sky at each place, as `Sky.on` gives it. One map is read for many places before the next one, since
+/// places beside each other look at the same part of it.
+@overflow(wrap) pub fn Sky.each(s: Sky, a: Asks, slack: f64) -> Vec<f32> {
+    let n = a.x.len()
+    let got = Vec.filled<f32>(n, 0.0f32)
+    let from = 0u64
+    while from < n {
+        let to = std.num.min(from + 1024, n)
+        for k in 0..s.n { s.one_way(k, a, from, to, slack.to_f32(), mut got) }
+        from = to
+    }
+    got
+}
+
+@overflow(wrap) @inline(never) priv fn Sky.one_way(s: Sky, k: u64, a: Asks, from: u64, to: u64, slack: f32, mut got: [f32]) {
+    let (dx, dy, dz, weight) = (std.simd.f32x4.splat(s.dx[k]), std.simd.f32x4.splat(s.dy[k]), std.simd.f32x4.splat(s.dz[k]), std.simd.f32x4.splat(s.weight[k]))
+    let (ux, uy, uz, u0) = (std.simd.f32x4.splat(s.ux[k]), std.simd.f32x4.splat(s.uy[k]), std.simd.f32x4.splat(s.uz[k]), std.simd.f32x4.splat(s.u0[k]))
+    let (vx, vy, vz, v0) = (std.simd.f32x4.splat(s.vx[k]), std.simd.f32x4.splat(s.vy[k]), std.simd.f32x4.splat(s.vz[k]), std.simd.f32x4.splat(s.v0[k]))
+    let z0 = std.simd.f32x4.splat(s.z0[k])
+    let off = std.simd.f32x4.splat(slack)
+    let zero = std.simd.f32x4.splat(0.0f32)
+    let top = std.simd.f32x4.splat((MAP - 1).to_f64().to_f32())
+    let wide = std.simd.i32x4.splat(MAP.to_i32())
+    let depth = s.depth[(k * MAP * MAP)..((k + 1) * MAP * MAP)]
+    let i = from
+    while i + 4 <= to {
+        let c = std.simd.f32x4.max(dx * std.simd.f32x4.load_slice(a.nx, i) + dy * std.simd.f32x4.load_slice(a.ny, i) + dz * std.simd.f32x4.load_slice(a.nz, i), zero) * weight
+        if std.simd.f32x4.reduce_max(c) > 0.0f32 {
+            let (px, py, pz) = (std.simd.f32x4.load_slice(a.x, i), std.simd.f32x4.load_slice(a.y, i), std.simd.f32x4.load_slice(a.z, i))
+            // A point off the edge of a map reads its rim, which is always empty.
+            let u = std.simd.f32x4.to_i32(std.simd.f32x4.min(std.simd.f32x4.max(ux * px + uy * py + uz * pz + u0, zero), top))
+            let v = std.simd.f32x4.to_i32(std.simd.f32x4.min(std.simd.f32x4.max(vx * px + vy * py + vz * pz + v0, zero), top))
+            let at = std.simd.i32x4.to_array(v * wide + u)
+            let there = std.simd.f32x4.from_array([depth[at[0].to_u64()], depth[at[1].to_u64()], depth[at[2].to_u64()], depth[at[3].to_u64()]])
+            let z = dx * px + dy * py + dz * pz + z0
+            std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(got, i) + std.simd.f32x4.select(there <= z + off, c, zero), mut got, i)
+        }
+        i += 4
+    }
+    while i < to {
+        let c = std.f32.max(s.dx[k] * a.nx[i] + s.dy[k] * a.ny[i] + s.dz[k] * a.nz[i], 0.0f32) * s.weight[k]
+        let edge = (MAP - 1).to_f64().to_f32()
+        let u = std.f32.min(std.f32.max(s.ux[k] * a.x[i] + s.uy[k] * a.y[i] + s.uz[k] * a.z[i] + s.u0[k], 0.0f32), edge).to_u64()
+        let v = std.f32.min(std.f32.max(s.vx[k] * a.x[i] + s.vy[k] * a.y[i] + s.vz[k] * a.z[i] + s.v0[k], 0.0f32), edge).to_u64()
+        if depth[v * MAP + u] <= s.dx[k] * a.x[i] + s.dy[k] * a.y[i] + s.dz[k] * a.z[i] + s.z0[k] + slack { got[i] = got[i] + c }
+        i += 1
+    }
+}
+
 /// Whether anything stands near this point on its way to the sun.
 @overflow(wrap) priv fn Light.shaded(l: Light, p: V3) -> bool {
     let q = l.sun.of(p)
