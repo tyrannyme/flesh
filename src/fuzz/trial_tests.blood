@@ -50,10 +50,10 @@ test "open, turned over and torn shapes" {
 }
 
 test "rounding edges marked by hand leaves these solids whole" {
-    for seed in [1222u64, 409, 2044, 940] { assert judge_marked(seed) == "" }
+    for seed in [1222u64, 409, 2044, 940, 2000017944] { assert judge_marked(seed) == "" }
 }
 
 test "rounding leaves these solids whole" {
     // Each once came out crossing itself or inside out, in a way that was not noticed.
-    for seed in [9001243u64, 11002768, 62003866, 94000213, 101011547, 111007641, 112011359] { assert judge_round(seed) == "" }
+    for seed in [9001243u64, 11002768, 62003866, 94000213, 101011547, 111007641, 112011359, 1000120983] { assert judge_round(seed) == "" }
 }

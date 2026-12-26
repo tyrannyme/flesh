@@ -31,7 +31,7 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
         let less = crowded(m, g, width)
         if less.verts() == 0 { break }
         let tris = less.triangles()
-        if less.crossed(tris).len() > 0 || less.pinched(tris).len() > 0 || hollow(less) > hollow(m) { break }
+        if less.crossed(tris).len() > 0 || less.pinched(tris).len() > 0 || hollow(less) > hollow(m) || less.doubled(tris).len() > m.doubled(m.triangles()).len() { break }
         m = less
         g = Rings.of(m, over)
     }
@@ -63,10 +63,12 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
             let before_ = m.pinched(m.triangles())
             folded.retain { v => !before_.contains(made.out.from_vert[v]) }
         }
+        if bad.len() == 0 && turned.len() == 0 && folded.len() == 0 { bad = made.out.mesh.doubled(tris) }
         if bad.len() == 0 && turned.len() == 0 && folded.len() == 0 { return made.out.done() }
         if piece.len() == 0 {
             piece = m.pieces()
             already = m.crossed(m.triangles())
+            already.append_copy(m.doubled(m.triangles()))
         }
         let less = Vec.filled<bool>(room.len(), false)
         let found = false
@@ -514,6 +516,8 @@ priv fn Rings.of(m: Mesh, over: f64) -> Rings {
         let sharp = flat[owner[c]].dot(flat[owner[t]]) < bend
         // Either side may say so: where a triangle closed up, its two edges are one now, and only one may have been marked.
         if hard is .Some(l) { if m.layers[l].data[c] != 0.0 || m.layers[l].data[t] != 0.0 { sharp = true } }
+        // Two faces that lie on each other have nothing between them to round.
+        if sharp && flat[owner[c]].add(flat[owner[t]]).length() < 1.0e-6 { sharp = false }
         if sharp && m.corner(c).sub(m.corner(t)).length() > 0.0 {
             cut[c] = true
             any = true
