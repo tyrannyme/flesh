@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ball, box, curve, drum, tube } from "../src/ts/index.ts";
+import { glb } from "../src/ts/glb.ts";
 
 test("a curve goes through its points, and a smooth tube keeps its thickness", () => {
   const points = [[0, 0, 0], [1, 1, 0], [2, 0, 0]] as const;
@@ -24,4 +25,18 @@ test("onto takes what faces the front to a place on the surface", () => {
 test("a shape turns about a point", () => {
   const arm = box(0.1, 1, 0.1).at(0, -0.5, 0).at(1, 2, 0).turn("z", 90, [1, 2, 0]);
   assert.ok(Math.abs(arm.middle[0] - 1.5) < 1e-9 && Math.abs(arm.middle[1] - 2) < 1e-9);
+});
+
+test("a function that takes only the place paints what one that also takes here paints, and here is there however it is asked for", () => {
+  const shape = ball(0.5, 12).color("#3377aa");
+  const drawn = (f: Parameters<typeof shape.paint>[0]) => {
+    const { bytes } = glb("one", [{ name: "one", shape: shape.paint(f, 128), parts: [] }]);
+    return Buffer.from(bytes).toString("base64");
+  };
+  const by = (x: number) => (Math.sin(x * 20) > 0 ? "#ffcc00" : undefined);
+  assert.equal(drawn(([x]) => by(x)), drawn(([x], _here) => by(x)));
+  const open = drawn((_p, here) => [here.edge, here.open, here.normal[1]]);
+  assert.equal(drawn((...all) => [all[1].edge, all[1].open, all[1].normal[1]]), open);
+  assert.equal(drawn(function () { return [arguments[1].edge, arguments[1].open, arguments[1].normal[1]]; }), open);
+  assert.equal(drawn((_p, here = undefined as never) => [here.edge, here.open, here.normal[1]]), open);
 });

@@ -3,7 +3,7 @@ namespace flesh
 /// Lays it out and checks that every pixel belongs to one place: the faces' areas in the picture add up to what is covered.
 priv fn lies_flat(m: Mesh, size: u64) -> bool {
     let out = Block.new()
-    unwrap(m, size, 0.02, false, [], mut out)
+    unwrap(m, size, 0.02, false, true, [], mut out)
     let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
     let made = r.mesh()
     let covered = ((out.i.len() - r.iat) / 2).to_f64()
@@ -48,7 +48,7 @@ test "a picture covers a box, a ball, a ring and a spiral, no place twice" {
 /// The pixels that show each of two parts: the faces below `split`, and the rest.
 priv fn room(m: Mesh, split: u64, even: bool) -> (u64, u64) {
     let out = Block.new()
-    unwrap(m, 256, 0.02, even, [], mut out)
+    unwrap(m, 256, 0.02, even, true, [], mut out)
     let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
     let _made = r.mesh()
     let got = (0u64, 0u64)
@@ -74,7 +74,7 @@ test "a part buried in another gets next to no room" {
 }
 
 test "the lines between the facets of a round body are no edges, and its rims are" {
-    let sheet = Sheet.of(lathe([0.0, 0.0, 0.3, 0.0, 0.3, 1.0, 0.0, 1.0], 12, false), 256, 0.03, false, [])
+    let sheet = Sheet.of(lathe([0.0, 0.0, 0.3, 0.0, 0.3, 1.0, 0.0, 1.0], 12, false), 256, 0.03, false, true, [])
     let most = 0.0f64
     let rim = 0.0f64
     for k in 0..(256 * 256u64) {

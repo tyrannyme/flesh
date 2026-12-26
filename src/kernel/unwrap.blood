@@ -41,15 +41,23 @@ pub struct Sheet {
 /// The mesh with its places in a picture of `size` pixels as UV, and every pixel it covers: which one and the face there, then where it is, the way
 /// it faces, its colour, how much the surface falls away or closes in around it within `reach`, its place in
 /// the picture it had, and how open it is: 1 where nothing stands before it, 0 deep inside. Light passes the materials in `clear`.
-/// With `even`, a pixel is as large everywhere, seen or not.
-@overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, even: bool, clear: [u64], mut out: Block) {
-    let sheet = Sheet.of(m, size, reach, even, clear)
+/// With `even`, a pixel is as large everywhere, seen or not. Without `bends`, the way it faces and how much it bends are left out.
+@overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, even: bool, bends: bool, clear: [u64], mut out: Block) {
+    let sheet = Sheet.of(m, size, reach, even, bends, clear)
     out.mesh(sheet.mesh)
+    let count = 0u64
+    for t in sheet.seen { if t != 0u32 { count += 1 } }
+    out.i.reserve(count * 2)
+    out.f.reserve(count * (if bends { 14 } else { 9 }))
     for k in 0..(size * size) {
         if sheet.seen[k] == 0u32 { continue }
         out.i.push(k.to_i32())
         out.i.push(sheet.face(k).to_i32())
         let u = sheet.at(k)
+        if !bends {
+            for x in [u.p.x, u.p.y, u.p.z, u.c.x, u.c.y, u.c.z, u.old.u, u.old.v, u.open] { out.f.push(x) }
+            continue
+        }
         for x in [u.p.x, u.p.y, u.p.z, u.n.x, u.n.y, u.n.z, u.c.x, u.c.y, u.c.z, u.edge, u.hollow, u.old.u, u.old.v, u.open] { out.f.push(x) }
     }
 }
@@ -70,11 +78,12 @@ pub struct Sheet {
     let (s, q) = laid_at(sh.place, sh.tri, t, k % sh.size, k / sh.size)
     let w = 1.0 - s - q
     let (a, b, c) = (sh.tri[t * 3], sh.tri[t * 3 + 1], sh.tri[t * 3 + 2])
+    let bent = if sh.bend.len() > 0 { sh.bend[k] } else { 0.0 }
     Under {
         p: sh.mesh.corner(a).mul(w).add(sh.mesh.corner(b).mul(s)).add(sh.mesh.corner(c).mul(q)), n: sh.way[k],
         c: sh.ink[a].mul(w).add(sh.ink[b].mul(s)).add(sh.ink[c].mul(q)),
         old: Laid { u: sh.was[a].u * w + sh.was[b].u * s + sh.was[c].u * q, v: sh.was[a].v * w + sh.was[b].v * s + sh.was[c].v * q },
-        edge: greater(-sh.bend[k], 0.0), hollow: greater(sh.bend[k], 0.0), open: sh.open[k],
+        edge: greater(-bent, 0.0), hollow: greater(bent, 0.0), open: sh.open[k],
     }
 }
 
@@ -180,7 +189,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     clash
 }
 
-@overflow(wrap) pub fn Sheet.of(m: Mesh, size: u64, reach: f64, even: bool, clear: [u64]) -> Sheet {
+@overflow(wrap) pub fn Sheet.of(m: Mesh, size: u64, reach: f64, even: bool, bends: bool, clear: [u64]) -> Sheet {
     let flat = m.normals()
     let tri = m.triangles()
     let owner = m.owners()
@@ -253,12 +262,14 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     }
     for y in 0..size { sheet.face_row(y, chart_of) }
     for y in 0..size { sheet.even_row(y) }
-    let arch = arches(m, sheet.tri, sheet.normals)
-    let field = Field.of(m, sheet.tri, flat, arch, sheet.owner, reach)
-    // Over many pixels, half of them are blended.
-    let bend = felt(sheet, reach * finest > 8.0, arch, false, field.low, 0.0) { (at: Asks) -> Vec<f64> => field.bends(at) }
+    if bends {
+        let arch = arches(m, sheet.tri, sheet.normals)
+        let field = Field.of(m, sheet.tri, flat, arch, sheet.owner, reach)
+        // Over many pixels, half of them are blended.
+        let bend = felt(sheet, reach * finest > 8.0, arch, false, field.low, 0.0) { (at: Asks) -> Vec<f64> => field.bends(at) }
+        sheet.bend = move bend
+    }
     let open = felt(sheet, true, [], true, v3(0.0, 0.0, 0.0), off) { (at: Asks) -> Vec<f64> => [lesser(x.to_f64(), 1.0) for x in sky.each(at, off)] }
-    sheet.bend = move bend
     sheet.open = move open
     sheet
 }
