@@ -1,11 +1,11 @@
-// Forms made anew: remesh, relax and simplify. Run with `node --test tests/form.test.ts`.
+// Forms made anew: subdivide, remesh, relax and simplify. Run with `node --test tests/form.test.ts`.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { ball, box, join, material, mesh, rock } from "../src/ts/index.ts";
+import { ball, box, join, loft, material, mesh, plate, rock, star, type Point } from "../src/ts/index.ts";
 import { carried, materials, type Shape } from "../src/ts/shape.ts";
-import { load, COLOR, MATERIAL } from "../src/ts/kernel.ts";
+import { load, COLOR, MATERIAL, SHARP, UV } from "../src/ts/kernel.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
@@ -83,4 +83,64 @@ test("what can't be done is refused, with what to write instead", () => {
   assert.throws(() => box(1, 1, 1).relax(0), /whole number/);
   const small = box(1, 1, 1);
   assert.equal(small.simplify(12), small);
+});
+
+/** A post of four rings, gold below and red above, held by two bones, with a morph that lifts its top and a picture on it. */
+const post = () => {
+  const ring = (y: number, w: number): Point[] => [[w, y, w], [w, y, -w], [-w, y, -w], [-w, y, w]];
+  return loft([ring(0, 0.3), ring(0.4, 0.5), ring(0.8, 0.4), ring(1.2, 0.3)]);
+};
+
+test("subdivide keeps colours, materials, bones, morphs and pictures in their places", () => {
+  const s = join(post().of(gold), post().scale(0.5).up(1.4).color("#ff0000"))
+    .follow((p) => ({ hip: p[1] < 1.3 ? 1 : 0, head: p[1] < 1.3 ? 0 : 1 }))
+    .morph("stretch", ([x, y, z]) => [x, y > 1.3 ? y + 0.4 : y, z]);
+  keeps(s.subdivide(2));
+  assert.equal(triangles(s.subdivide(2)), 2 * 4 * s.mesh.corners.length);
+  const painted = post().paint(([, y]) => (y > 0.6 ? "#ff0000" : "#0000ff"), 128);
+  const soft = painted.subdivide(1);
+  const uv = (of: Shape) => of.mesh.layers.find((l) => l.id === UV)!.data;
+  // Each corner of the cage is the same corner of its first piece, and stays where it was in the picture.
+  const { starts } = painted.mesh;
+  for (let f = 0; f + 1 < starts.length; f++)
+    for (let c = starts[f]!; c < starts[f + 1]!; c++) for (const k of [0, 1]) assert.equal(uv(soft)[(c * 4 + (c - starts[f]!)) * 2 + k], uv(painted)[c * 2 + k]);
+});
+
+test("a morph of a subdivided shape goes to the subdivided form of where it went", () => {
+  const turn = ([x, y, z]: readonly [number, number, number]) => [x * 2, y + x, z] as const;
+  const sharp = (p: Point) => (p[1] > 1.1 ? 1 : 0.4);
+  const a = post().morph("lean", turn).subdivide(2, sharp);
+  const b = post().move(turn).subdivide(2, ([x, y, z]) => sharp([x / 2, y - x / 2, z])).points;
+  const d = layer(a, "lean");
+  a.points.forEach((p, v) => p.forEach((x, k) => assert.ok(Math.abs(x + d[v * 3 + k]! - b[v]![k]!) < 1e-12)));
+});
+
+test("edges stay sharp where a script says so", () => {
+  const cube = box(1, 1, 1);
+  const free = cube.subdivide(3);
+  const foot = cube.subdivide(3, ([, y]) => (y < -0.49 ? 1 : 0));
+  const half = cube.subdivide(3, () => 0.5);
+  assert.ok(free.bounds.low[1] > -0.43 && Math.abs(foot.bounds.low[1] + 0.5) < 1e-12);
+  assert.ok(Math.abs(foot.bounds.high[1] - free.bounds.high[1]) < 0.01);
+  assert.equal(foot.mesh.layers.find((l) => l.id === SHARP)!.data.reduce((a, b) => a + b), 2 * 4 * 8);
+  assert.ok(!half.mesh.layers.some((l) => l.id === SHARP));
+  const corner = (s: Shape) => Math.max(...s.points.map((p) => p[0] + p[1] + p[2]));
+  assert.ok(corner(free) < 0.8 && corner(half) > 1 && corner(half) < 1.4, `${corner(free)} ${corner(half)}`);
+  // Both ends lie in the place, and the middle doesn't: the edges from left to right stay soft.
+  assert.equal(cube.subdivide(1, ([x]) => (Math.abs(x) > 0.4 ? 1 : 0)).mesh.layers.find((l) => l.id === SHARP)!.data.reduce((a, b) => a + b), 2 * 8 * 2);
+});
+
+test("subdivide refuses what nobody wants, with the number", () => {
+  assert.throws(() => box(1, 1, 1).subdivide(8), /8 times make 786,432 triangles, and 200,000 is the most. Write .subdivide\(7\) for 196,608/);
+  assert.throws(() => ball(1, 400).subdivide(1), /1 time makes .* few faces/);
+  assert.throws(() => box(1, 1, 1).subdivide(0), /whole number from 1 to 8/);
+  assert.throws(() => box(1, 1, 1).subdivide(1, () => 2), /sharp gave 2 at .* from 0 to 1/);
+});
+
+test("plate refuses an outline that crosses itself, and says where", () => {
+  assert.throws(() => plate([[0, 0], [2, 2], [2, 0], [0, 2]], 1), /near \(1, 1\): the side from point 1 to 2 and the one from 3 to 4/);
+  assert.throws(() => plate([[0, 0], [2, 0], [0, 1], [2, 1]], 1), /2 to 3 and the one from 4 to 1/);
+  // Sides that touch, turn back or lie on each other are no crossing.
+  assert.ok(plate([[0, 0], [1, 1], [2, 0], [2, 2], [1, 1], [0, 2]], 1));
+  assert.ok(star(5, 1, 0.4, 0.1));
 });

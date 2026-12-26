@@ -1,57 +1,125 @@
 namespace flesh
 
-/// The edges of a mesh, how many faces each has, and the edge that starts at each corner.
-struct Edges { ends: Vec<(u64, u64)>, faces: Vec<u64>, of: Vec<u64> }
+/// On corners, inside a subdivision only: for how many more steps the edge that starts here stays sharp.
+const HELD: i32 = -1
+const FOREVER: f64 = 1e9
+
+/// The edges of a mesh, whether each has another number of faces than two, for how many steps it stays sharp, and the edge that starts at
+/// each corner. An open edge is sharp for ever.
+struct Edges { ends: Vec<(u64, u64)>, open: Vec<bool>, held: Vec<f64>, of: Vec<u64> }
 
 @overflow(wrap) priv fn edges_of(m: Mesh) -> Edges {
     let (ends, of) = m.edges()
     let faces = Vec.filled<u64>(ends.len(), 0u64)
     for k in of { faces[k] = faces[k] + 1 }
-    Edges { ends: move ends, faces: move faces, of: move of }
+    let held = Vec.filled<f64>(ends.len(), 0.0)
+    if m.find(HELD) is .Some(at) {
+        for c in 0..of.len() { held[of[c]] = std.num.max(held[of[c]], m.layers[at].data[c]) }
+    }
+    let open = Vec.with_capacity<bool>(ends.len())
+    for k in 0..ends.len() {
+        open.push(faces[k] != 2)
+        if open[k] { held[k] = FOREVER }
+    }
+    Edges { ends: move ends, open: move open, held: move held, of: move of }
+}
+
+/// How each point moves: by how much along the sharp line through it, by how much not at all, and the rest with the surface.
+struct Rules { along: Vec<f64>, still: Vec<f64>, open: Vec<u64> }
+
+/// DeRose, Kass and Truong, 1998: two sharp edges make a line, more make a corner, and one ends in the surface. What is sharp for less
+/// than a step is that much of it.
+@overflow(wrap) priv fn rules_of(e: Edges, verts: u64) -> Rules {
+    let out = Rules { along: Vec.filled<f64>(verts, 0.0), still: Vec.filled<f64>(verts, 0.0), open: Vec.filled<u64>(verts, 0u64) }
+    let count = Vec.filled<f64>(verts, 0.0)
+    let sum = Vec.filled<f64>(verts, 0.0)
+    for k in 0..e.ends.len() {
+        if e.held[k] == 0.0 { continue }
+        for v in [e.ends[k].0, e.ends[k].1] {
+            if e.open[k] {
+                out.open[v] = out.open[v] + 1
+            } else {
+                count[v] = count[v] + 1.0
+                sum[v] = sum[v] + e.held[k]
+            }
+        }
+    }
+    for v in 0..verts {
+        let much = if count[v] == 0.0 { 0.0 } else { std.num.min(sum[v] / count[v], 1.0) }
+        if out.open[v] == 0 {
+            if count[v] == 2.0 { out.along[v] = much } else if count[v] > 2.0 { out.still[v] = much }
+        } else {
+            // The rim of a sheet is a line of its own, and a sharp edge that meets it makes a corner there.
+            out.still[v] = if out.open[v] == 2 { much } else { 1.0 }
+            out.along[v] = 1.0 - out.still[v]
+        }
+    }
+    out
 }
 
 /// The smooth surface that a mesh is the cage of (Catmull and Clark, 1978): every face in four, `times` over, and then every point where
 /// it would end up if that never stopped (Halstead, Kass and DeRose, 1993). An open edge becomes a smooth curve of its own.
-/// What the points and corners carry is spread the same way. A point where more than two open edges meet stays where it is.
-pub fn subdivide(m: Mesh, times: u64) -> Mesh {
+/// `held` has for each corner how many steps the edge that starts there stays sharp, `FOREVER` for always, or is empty. An edge that is
+/// sharp to the end is shaded so. What the points and corners carry is spread the same way.
+pub fn subdivide(m: Mesh, times: u64, held: [f64]) -> Mesh {
     if times == 0 { return m.clone() }
-    let out = cut_finer(m)
-    for _i in 1..times { out = cut_finer(out) }
-    let e = edges_of(out)
-    let rims = rims_of(e, out.verts())
-    to_the_limit(mut out.co, 3, out.corners, e, rims)
+    let out = m.clone()
+    if held.len() == m.corners.len() && held.len() > 0 {
+        out.layers.push(Layer { id: HELD, on: ON_CORNER, width: 1, mixes: false, data: held.to_vec() })
+    }
+    for _i in 0..times { out = cut_finer(out) }
+    // Edges that stay sharp for longer than that are followed until they aren't. The points there are now keep their numbers.
+    let far = out.clone()
+    while half_sharp(far) { far = cut_finer(far) }
+    let e = edges_of(far)
+    let rules = rules_of(e, far.verts())
+    let count = out.verts()
+    to_the_limit(mut far.co, 3, far.corners, e, rules)
+    out.co = far.co[0..(count * 3)].to_vec()
     let layers = Vec.new<Layer>()
-    for l in out.layers {
+    let sharp = Vec.filled<f64>(out.corners.len(), 0.0)
+    let any = false
+    for i in 0..out.layers.len() {
+        let l = out.layers[i].clone()
         // Normals set by hand are no longer true.
         if l.id == NORMAL { continue }
-        let kept = l.clone()
-        if l.on == ON_VERTEX && l.mixes { to_the_limit(mut kept.data, l.width, out.corners, e, rims) }
-        layers.push(kept)
+        if l.id == HELD || l.id == SHARP {
+            for c in 0..sharp.len() {
+                if l.data[c] >= (if l.id == HELD { FOREVER } else { 1.0 }) {
+                    sharp[c] = 1.0
+                    any = true
+                }
+            }
+            continue
+        }
+        if l.on == ON_VERTEX && l.mixes {
+            let all = far.layers[i].data.clone()
+            to_the_limit(mut all, l.width, far.corners, e, rules)
+            l.data = all[0..(count * l.width)].to_vec()
+        }
+        layers.push(l)
     }
+    if any { layers.push(Layer { id: SHARP, on: ON_CORNER, width: 1, mixes: false, data: move sharp }) }
     out.layers = move layers
     out
 }
 
-/// How many edges at each point have another number of faces than two.
-@overflow(wrap) priv fn rims_of(e: Edges, verts: u64) -> Vec<u64> {
-    let out = Vec.filled<u64>(verts, 0u64)
-    for k in 0..e.faces.len() {
-        if e.faces[k] == 2 { continue }
-        let (a, b) = e.ends[k]
-        out[a] = out[a] + 1
-        out[b] = out[b] + 1
+/// Whether an edge is still sharp, but not for ever.
+priv fn half_sharp(m: Mesh) -> bool {
+    if m.find(HELD) is .Some(at) {
+        for x in m.layers[at].data { if x > 0.0 && x < FOREVER { return true } }
     }
-    out
+    false
 }
 
 /// Each face in as many squares as it has sides: the corner, the middle of the side after it, the middle of the face, and the middle of
 /// the side before it. A square's own four keep the way it is turned: corner `k` of it is corner `k` of its piece.
 @overflow(wrap) priv fn cut_finer(m: Mesh) -> Mesh {
     let e = edges_of(m)
-    let (nv, ne, nf) = (m.verts(), e.faces.len(), m.faces())
-    let rims = rims_of(e, nv)
+    let (nv, ne, nf) = (m.verts(), e.ends.len(), m.faces())
+    let rules = rules_of(e, nv)
     let n = m.corners.len()
-    let out = Mesh { co: smoothed(m.co, 3, m, e, rims), starts: Vec.with_capacity<u64>(n + 1), corners: Vec.filled<u64>(n * 4, 0u64), layers: [] }
+    let out = Mesh { co: smoothed(m.co, 3, m, e, rules), starts: Vec.with_capacity<u64>(n + 1), corners: Vec.filled<u64>(n * 4, 0u64), layers: [] }
     for c in 0..(n + 1) { out.starts.push(c * 4) }
     // The four corners that corner `c` of the old mesh turned into: itself, side, middle, side.
     let to = Vec.filled<u64>(n * 4, 0u64)
@@ -71,7 +139,7 @@ pub fn subdivide(m: Mesh, times: u64) -> Mesh {
     for l in m.layers {
         let w = l.width
         if l.on == ON_VERTEX {
-            let data = if l.mixes { smoothed(l.data, w, m, e, rims) } else { taken_whole(l.data, w, m, e) }
+            let data = if l.mixes { smoothed(l.data, w, m, e, rules) } else { taken_whole(l.data, w, m, e) }
             out.layers.push(Layer { id: l.id, on: l.on, width: w, mixes: l.mixes, data: move data })
             continue
         }
@@ -92,10 +160,10 @@ pub fn subdivide(m: Mesh, times: u64) -> Mesh {
                         data[to[c * 4 + 1] * w + x] = (here + l.data[after * w + x]) / 2.0
                         data[to[c * 4 + 2] * w + x] = sum / (end - from).to_f64()
                         data[to[c * 4 + 3] * w + x] = (here + l.data[before * w + x]) / 2.0
-                    } else if l.id == SHARP {
+                    } else if l.id == SHARP || l.id == HELD {
                         // It is about the edge that starts here, and the two in the middle of the face are new.
-                        data[to[c * 4] * w + x] = l.data[c * w + x]
-                        data[to[c * 4 + 3] * w + x] = l.data[before * w + x]
+                        data[to[c * 4] * w + x] = left(l.id, l.data[c * w + x])
+                        data[to[c * 4 + 3] * w + x] = left(l.id, l.data[before * w + x])
                     } else {
                         for k in 0..4u64 { data[to[c * 4 + k] * w + x] = l.data[c * w + x] }
                     }
@@ -107,17 +175,22 @@ pub fn subdivide(m: Mesh, times: u64) -> Mesh {
     out
 }
 
+/// What is left of a sharp edge after a step.
+@inline priv fn left(id: i32, sharp: f64) -> f64 {
+    if id != HELD || sharp >= FOREVER { sharp } else { std.num.max(sharp - 1.0, 0.0) }
+}
+
 /// What the points of the finer mesh carry, taken whole: from the point itself, or from the first point of the side or the face.
 @overflow(wrap) priv fn taken_whole(data: [f64], w: u64, m: Mesh, e: Edges) -> Vec<f64> {
     let out = data.to_vec()
-    for k in 0..e.faces.len() { for x in 0..w { out.push(data[e.ends[k].0 * w + x]) } }
+    for k in 0..e.ends.len() { for x in 0..w { out.push(data[e.ends[k].0 * w + x]) } }
     for f in 0..m.faces() { for x in 0..w { out.push(data[m.corners[m.starts[f]] * w + x]) } }
     out
 }
 
 /// `w` numbers for each point of the finer mesh: the old points, then one for each edge, then one for each face.
-@overflow(wrap) priv fn smoothed(data: [f64], w: u64, m: Mesh, e: Edges, rims: [u64]) -> Vec<f64> {
-    let (nv, ne, nf) = (m.verts(), e.faces.len(), m.faces())
+@overflow(wrap) priv fn smoothed(data: [f64], w: u64, m: Mesh, e: Edges, rules: Rules) -> Vec<f64> {
+    let (nv, ne, nf) = (m.verts(), e.ends.len(), m.faces())
     let out = Vec.filled<f64>((nv + ne + nf) * w, 0.0)
     let (sides, middles) = (nv * w, (nv + ne) * w)
     let count = Vec.filled<f64>(nv, 0.0)
@@ -131,59 +204,65 @@ pub fn subdivide(m: Mesh, times: u64) -> Mesh {
             let (v, k) = (m.corners[c], e.of[c])
             for x in 0..w {
                 let middle = out[middles + f * w + x]
-                if rims[v] == 0 { out[v * w + x] = out[v * w + x] + middle }
-                if e.faces[k] == 2 { out[sides + k * w + x] = out[sides + k * w + x] + middle / 4.0 }
+                out[v * w + x] = out[v * w + x] + middle
+                if e.held[k] < 1.0 { out[sides + k * w + x] = out[sides + k * w + x] + middle / 4.0 }
             }
         }
     }
+    let line = Vec.filled<f64>(nv * w, 0.0)
     for k in 0..ne {
         let (a, b) = e.ends[k]
-        let open = e.faces[k] != 2
+        let sharp = std.num.min(e.held[k], 1.0)
         for x in 0..w {
             let (p, q) = (data[a * w + x], data[b * w + x])
-            out[sides + k * w + x] = if open { (p + q) / 2.0 } else { out[sides + k * w + x] + (p + q) / 4.0 }
+            out[sides + k * w + x] = sharp * (p + q) / 2.0 + (1.0 - sharp) * (out[sides + k * w + x] + (p + q) / 4.0)
             // The sum of twice the middles of the edges: 2 * (p + q) / 2.
-            if rims[a] == 0 || (open && rims[a] == 2) { out[a * w + x] = out[a * w + x] + p + q }
-            if rims[b] == 0 || (open && rims[b] == 2) { out[b * w + x] = out[b * w + x] + p + q }
+            out[a * w + x] = out[a * w + x] + p + q
+            out[b * w + x] = out[b * w + x] + p + q
+            if sharp > 0.0 && (e.open[k] || rules.open[a] == 0) { line[a * w + x] = line[a * w + x] + q }
+            if sharp > 0.0 && (e.open[k] || rules.open[b] == 0) { line[b * w + x] = line[b * w + x] + p }
         }
     }
     for v in 0..nv {
         let n = count[v]
+        let (along, still) = (rules.along[v], rules.still[v])
         for x in (v * w)..(v * w + w) {
-            out[x] = if n == 0.0 || (rims[v] != 0 && rims[v] != 2) { data[x] }
-                else if rims[v] == 2 { (out[x] + 4.0 * data[x]) / 8.0 }
-                else { (out[x] / n + (n - 3.0) * data[x]) / n }
+            if n == 0.0 || still == 1.0 {
+                out[x] = data[x]
+                continue
+            }
+            let free = (out[x] / n + (n - 3.0) * data[x]) / n
+            out[x] = along * (line[x] + 6.0 * data[x]) / 8.0 + still * data[x] + (1.0 - along - still) * free
         }
     }
     out
 }
 
-/// Moves `w` numbers for each point of a mesh of squares to where they would end up.
-@overflow(wrap) priv fn to_the_limit(mut data: Vec<f64>, w: u64, corners: [u64], e: Edges, rims: [u64]) {
-    let nv = rims.len()
+/// Moves `w` numbers for each point of a mesh of squares to where they would end up. Every edge is sharp for ever or not at all.
+@overflow(wrap) priv fn to_the_limit(mut data: Vec<f64>, w: u64, corners: [u64], e: Edges, rules: Rules) {
+    let nv = rules.open.len()
     let near = Vec.filled<f64>(nv * w, 0.0)
     let count = Vec.filled<f64>(nv, 0.0)
-    for k in 0..e.faces.len() {
-        let (a, b) = e.ends[k]
-        let open = e.faces[k] != 2
-        for x in 0..w {
-            let (p, q) = (data[a * w + x], data[b * w + x])
-            if rims[a] == 0 { near[a * w + x] = near[a * w + x] + 4.0 * q } else if open { near[a * w + x] = near[a * w + x] + q }
-            if rims[b] == 0 { near[b * w + x] = near[b * w + x] + 4.0 * p } else if open { near[b * w + x] = near[b * w + x] + p }
+    for k in 0..e.ends.len() {
+        for (v, other) in [e.ends[k], (e.ends[k].1, e.ends[k].0)] {
+            let line = e.held[k] > 0.0 && (e.open[k] || rules.open[v] == 0)
+            if rules.along[v] == 1.0 && !line { continue }
+            let much = if rules.along[v] == 1.0 { 1.0 } else { 4.0 }
+            for x in 0..w { near[v * w + x] = near[v * w + x] + much * data[other * w + x] }
         }
     }
     for c in 0..corners.len() {
         let v = corners[c]
         count[v] = count[v] + 1.0
-        if rims[v] != 0 { continue }
+        if rules.along[v] == 1.0 { continue }
         let across = corners[(c & ~3u64) | ((c + 2) & 3)]
         for x in 0..w { near[v * w + x] = near[v * w + x] + data[across * w + x] }
     }
     for v in 0..nv {
         let n = count[v]
-        if n == 0.0 || (rims[v] != 0 && rims[v] != 2) { continue }
+        if n == 0.0 || rules.still[v] == 1.0 { continue }
         for x in (v * w)..(v * w + w) {
-            data[x] = if rims[v] == 2 { (near[x] + 4.0 * data[x]) / 6.0 } else { (n * n * data[x] + near[x]) / (n * (n + 5.0)) }
+            data[x] = if rules.along[v] == 1.0 { (near[x] + 4.0 * data[x]) / 6.0 } else { (n * n * data[x] + near[x]) / (n * (n + 5.0)) }
         }
     }
 }

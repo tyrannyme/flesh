@@ -33,6 +33,7 @@ Blender's cylinders stand along Z, so they are `drum` or `rod`, upright here too
 | a mesh from vertices and faces | first ask what it is: mostly a `plate`, a `lathe` or a `loft`. Else `mesh(points, faces)` |
 | Bevel modifier, `catkit_soften` | `.round(radius)` |
 | Boolean modifier: difference, union, intersect | `.cut`, `.union`, `.keep` |
+| Subdivision; crease | `.subdivide(times, sharp)`, where `sharp` says by place which edges stay |
 | Remesh, voxel; Smooth; Decimate | `.remesh(size)`, `.relax(times)`, `.simplify(triangles)` |
 | Mirror, Array | `.mirror("x")`, `.row`, `.around`, `.corners` |
 | join, parenting to an empty | `join`, or a list of parts: `{ body: { hull, mast } }` |

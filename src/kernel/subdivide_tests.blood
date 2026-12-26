@@ -1,7 +1,7 @@
 namespace flesh
 
 test "a box becomes the smooth body it is the cage of" {
-    let made = subdivide(box(2.0, 2.0, 2.0), 2)
+    let made = subdivide(box(2.0, 2.0, 2.0), 2, [])
     assert made.verts() == 98 && made.faces() == 96
     assert whole(made)
     // Its corners end up half way, and the middles of its sides further out: known from the limit rule by hand.
@@ -16,7 +16,7 @@ test "a box becomes the smooth body it is the cage of" {
 
 test "where each point ends up doesn't depend on how often the faces were cut" {
     let m = lathe([0.0, 0.0, 0.5, 0.1, 0.3, 0.8, 0.0, 1.0], 5, false)
-    let (once, thrice) = (subdivide(m, 1), subdivide(m, 3))
+    let (once, thrice) = (subdivide(m, 1, []), subdivide(m, 3, []))
     for x in 0..once.co.len() { assert (once.co[x] - thrice.co[x]).abs() < 1e-12 }
 }
 
@@ -24,9 +24,56 @@ test "a flat open sheet stays flat, and its straight sides stay straight" {
     let m = Mesh.empty()
     for i in 0..4u64 { for k in 0..4u64 { let _v = m.vert(v3(i.to_f64(), k.to_f64(), 0.0)) } }
     for i in 0..3u64 { for k in 0..3u64 { m.face([i * 4 + k, i * 4 + 4 + k, i * 4 + 5 + k, i * 4 + 1 + k]) } }
-    let made = subdivide(m, 2)
+    let made = subdivide(m, 2, [])
     for v in 0..made.verts() { assert made.at(v).z == 0.0 }
     // The point in the middle of a side lies on it.
     assert made.at(4).y.abs() < 1e-12 && (made.at(4).x - 1.0).abs() < 1e-12
     assert (made.at(0).x - 1.0 / 6.0).abs() < 1e-12
+}
+
+test "a box whose edges all stay sharp stays that box, and is shaded sharp" {
+    let m = box(2.0, 2.0, 2.0)
+    let made = subdivide(m, 2, Vec.filled<f64>(m.corners.len(), 1e9))
+    assert whole(made)
+    assert (made.volume() - 8.0).abs() < 1e-12
+    if made.find(SHARP) is .Some(at) {
+        let sum = 0.0
+        for x in made.layers[at].data { sum += x }
+        // Twelve edges in four pieces, each with two sides.
+        assert sum == 96.0
+    } else { assert false }
+}
+
+test "an edge that is sharp for longer keeps more, and where points end up doesn't depend on the cuts" {
+    let m = box(2.0, 2.0, 2.0)
+    let last = subdivide(m, 2, []).volume()
+    for steps in [0.5f64, 1.0, 1.7, 3.0] {
+        let held = Vec.filled<f64>(m.corners.len(), steps)
+        let made = subdivide(m, 2, held)
+        assert whole(made)
+        assert made.volume() > last && made.volume() < 8.0
+        last = made.volume()
+        let (once, thrice) = (subdivide(m, 1, held), subdivide(m, 3, held))
+        for x in 0..once.co.len() { assert (once.co[x] - thrice.co[x]).abs() < 1e-12 }
+    }
+}
+
+test "a sharp ring around a box is a round line in its plane" {
+    let m = box(2.0, 2.0, 2.0)
+    let held = Vec.new<f64>()
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            let next = if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }
+            held.push(if m.corner(c).y > 0.0 && m.corner(next).y > 0.0 { 1e9 } else { 0.0 })
+        }
+    }
+    let made = subdivide(m, 3, held)
+    assert whole(made)
+    let on = 0u64
+    for v in 0..made.verts() {
+        let p = made.at(v)
+        assert p.y < 1.0 + 1e-12
+        if p.y > 1.0 - 1e-12 && (p.x.abs() > 0.6 || p.z.abs() > 0.6) { on += 1 }
+    }
+    assert on >= 32
 }

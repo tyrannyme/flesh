@@ -475,6 +475,40 @@ export class Shape {
     });
     return new Shape({ ...mesh, co, layers }, this.origin);
   }
+  /** The smooth body that these faces are the cage of. Each time cuts every face in four; the form is the same after one, only finer.
+   * It lies inside the cage. `sharp` says by place how sharp the edges stay: 1 for always, 0.5 for half, 0 or nothing for not at all. An
+   * edge counts when both its ends and its middle do. */
+  subdivide(times = 2, sharp?: (p: Point) => number | undefined | void): Shape {
+    if (!Number.isInteger(times) || times < 1 || times > 8) throw new Error(`subdivide: times is ${times}. It must be a whole number from 1 to 8.`);
+    if (sharp !== undefined && typeof sharp !== "function") throw new Error("subdivide: say which edges stay sharp by place: .subdivide(2, ([x, y, z]) => (y < 0 ? 1 : 0)).");
+    const { corners, starts } = this.mesh;
+    const makes = (n: number) => corners.length * 2 * 4 ** (n - 1);
+    if (makes(times) > MANY) {
+      let fits = times;
+      while (fits && makes(fits) > MANY) fits--;
+      throw new Error(`subdivide: ${times} ${times > 1 ? "times make" : "time makes"} ${makes(times).toLocaleString("en")} triangles, and ${MANY.toLocaleString("en")} is the most. ${fits ? `Write .subdivide(${fits}) for ${makes(fits).toLocaleString("en")}.` : "It is meant for shapes of few faces, and this one is fine enough. For softer bumps use .relax(times)."}`);
+    }
+    const held: number[] = [];
+    if (sharp) {
+      const at = this.points;
+      const ask = (p: Point) => {
+        const s = sharp(p) ?? 0;
+        if (!(s >= 0 && s <= 1)) throw new Error(`subdivide: sharp gave ${s} at ${p.map((x) => +x.toPrecision(3)).join(", ")}. Give a number from 0 to 1.`);
+        return s;
+      };
+      const ends = at.map(ask);
+      for (let f = 0; f + 1 < starts.length; f++) {
+        for (let c = starts[f]!; c < starts[f + 1]!; c++) {
+          const [a, b] = [corners[c]!, corners[c + 1 === starts[f + 1] ? starts[f]! : c + 1]!];
+          const [p, q] = [at[a]!, at[b]!];
+          const s = Math.min(ends[a]!, ends[b]!, ask([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2]));
+          // Sharp for so many steps, and then smooth. After three, no more than a thin rim is left to see.
+          held.push(s === 1 ? 1e9 : s * 3);
+        }
+      }
+    }
+    return new Shape(call(op.subdivide, held, [times, held.length], [this.mesh]).mesh(), this.origin).smooth();
+  }
   /** At most this many triangles, taken away where it shows least. Edges between colours and materials hold longest. */
   simplify(triangles: number): Shape {
     if (!Number.isInteger(triangles) || triangles < 1) throw new Error(`simplify: triangles is ${triangles}. It must be a whole number of 1 or more.`);
@@ -889,6 +923,8 @@ export class Shape {
   flat = () => this.smooth(0);
 }
 
+/** Triangles that no model of a game needs in one shape. */
+const MANY = 200_000;
 const DEFAULTS: Record<number, readonly number[]> = { [COLOR]: WHITE, [CREASE]: [40], [MATERIAL]: [0], [UV]: [0, 0] };
 
 /** Puts shapes together as one, each as it is. Where they overlap, both stay: use `union` to cut the inside away. */
@@ -1120,8 +1156,17 @@ export function rod(a: number | Point, b: number | Point, c?: number, d?: number
 /** A flat outline seen from the front, given depth, centred on Z. */
 export function plate(outline: readonly Flat[], depth: number): Shape {
   if (outline.length < 3) throw new Error("plate: the outline needs at least 3 points.");
-  return made(op.prism, [need("plate", "depth", depth, 0), ...outline.flat()], [outline.length]);
+  need("plate", "depth", depth, 0);
+  const { f, i } = call(op.crossing, outline.flat(), [outline.length]);
+  if (i.length) {
+    const n = outline.length;
+    const side = (k: number) => `${k + 1} to ${((k + 1) % n) + 1}`;
+    throw new Error(`plate: the outline crosses itself near (${[...f].map((x) => +x.toPrecision(3)).join(", ")}): the side from point ${side(i[0]!)} and the one from ${side(i[1]!)}. Give the points in order, once around the edge. For two forms that overlap, use join(plate(a, depth), plate(b, depth)).`);
+  }
+  return slab(outline, depth);
 }
+/** The same for an outline that is known to be good. */
+export const slab = (outline: readonly Flat[], depth: number): Shape => made(op.prism, [depth, ...outline.flat()], [outline.length]);
 
 /** Half an outline, up its right side, with its mirror image down the left. */
 export const mirrored = (half: readonly Flat[]): Flat[] => [

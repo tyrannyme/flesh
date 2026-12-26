@@ -10,3 +10,11 @@ test "a profile or rings given the other way round still face outward" {
     assert (loft(square, 4, false, true, true).volume() - 8.0).abs() < 1.0e-12
     assert (loft(other, 4, false, true, true).volume() - 8.0).abs() < 1.0e-12
 }
+
+test "sides of an outline that cross are found, and sides that touch are left alone" {
+    if self_crossing([0.0, 0.0, 2.0, 2.0, 2.0, 0.0, 0.0, 2.0]) is .Some((a, b, x, y)) {
+        assert a == 0 && b == 2 && (x - 1.0).abs() < 1e-12 && (y - 1.0).abs() < 1e-12
+    } else { assert false }
+    assert self_crossing([0.0, 0.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0]) is .None
+    assert self_crossing([0.0, 0.0, 1.0, 1.0, 2.0, 0.0, 2.0, 2.0, 1.0, 1.0, 0.0, 2.0]) is .None
+}

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { type Flat, join, plate, type Shape } from "./shape.ts";
+import { type Flat, join, slab, type Shape } from "./shape.ts";
 
 // Reads the outlines out of a TrueType font, as the public OpenType specification lays them out: `cmap` for which glyph a letter
 // is, `glyf` and `loca` for its curves, `hmtx` and `kern` for how far apart letters stand.
@@ -202,8 +202,8 @@ export function text(words: string, height: number, depth: number, options: { fo
       const holes = all.filter((_, j) => Math.sign(sizes[j]!) === -way);
       all.forEach((o, j) => {
         if (Math.sign(sizes[j]!) !== way) return;
-        const solid = plate(way > 0 ? o : [...o].reverse(), depth);
-        const cuts = holes.filter((h) => inside(h[0]!, o)).map((h) => plate(way > 0 ? [...h].reverse() : h, depth * 2));
+        const solid = slab(way > 0 ? o : [...o].reverse(), depth);
+        const cuts = holes.filter((h) => inside(h[0]!, o)).map((h) => slab(way > 0 ? [...h].reverse() : h, depth * 2));
         letters.push(cuts.length ? solid.cut(...cuts) : solid);
       });
     });

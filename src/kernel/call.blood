@@ -97,6 +97,7 @@ const RELAX: i32 = 45
 const SIMPLIFY: i32 = 46
 const SHELTER: i32 = 47
 const SUBDIVIDE: i32 = 48
+const CROSSING: i32 = 49
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -251,8 +252,18 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         }
         SUBDIVIDE => {
             let times = r.count()
-            let m = r.mesh()
-            out.mesh(subdivide(m, times))
+            let n = r.count()
+            let held = r.nums(n)
+            out.mesh(subdivide(r.mesh(), times, held))
+        }
+        CROSSING => {
+            let n = r.count()
+            if self_crossing(r.nums(n * 2)) is .Some((a, b, x, y)) {
+                out.i.push(a.to_i32())
+                out.i.push(b.to_i32())
+                out.f.push(x)
+                out.f.push(y)
+            }
         }
         SHELTER => {
             let rays = r.count()

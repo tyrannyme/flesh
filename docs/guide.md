@@ -14,7 +14,7 @@ export default finish({ seat, legs, back }, 0.4);
 
 `flesh chair.ts` writes `chair.glb` and `chair.png`: the model from the front, the side, the back and above. It prints
 the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
-every time.** A run takes about a second.
+every time.**
 
 Parts that all stand apart are a kit. Its picture shows each piece on its own, from the front and then from the back.
 
@@ -108,13 +108,14 @@ row with that step. `join(a, b, …)` puts shapes together as one. `each(parts, 
 | `a.union(b, …)` | one closed solid, without the walls inside |
 | `a.keep(b, …)` | only where both are |
 | `.taper(top)` | narrower toward the top, to that share of its width |
-| `.twist(degrees)` | the top turned against the bottom. Needs rings along its height |
+| `.twist(degrees)` | the top turned. Needs rings along its height |
 | `.move(([x, y, z]) => [x, y, z])` | any bend you can write |
-| `.remesh(size)` | one new skin of even squares: overlapping parts grow together. For soft bodies. Do it before pictures |
-| `.relax(times?)` | bumps and corners evened out, a little smaller each time. Needs many points, as `.remesh` gives |
+| `.subdivide(times?, sharp?)` | a soft body from a few coarse rings or a pushed box, a little smaller. `([x, y, z]) => (y < 0 ? 1 : 0)` keeps the edges there sharp, 0.5 half |
+| `.remesh(size)` | one new skin of even squares: overlapping parts grow together. Do it before pictures |
+| `.relax(times?)` | bumps evened out. Needs many points, as `.remesh` gives |
 | `.simplify(triangles)` | the same form with at most so many triangles |
 
-Round before you cut, or cut before you round: a rounded cut edge needs the cut first.
+To round a cut edge, cut first.
 
 ## Colour and material
 

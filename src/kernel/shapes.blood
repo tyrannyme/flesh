@@ -152,6 +152,34 @@ pub fn sweep(path: [f64], scale: [f64], outline: [f64], up: V3, looped: bool) ->
     skin(rows, n, true, looped, true, true)
 }
 
+/// The first two sides of a flat outline that cross each other, and where. Sides that only touch don't.
+@overflow(wrap) pub fn self_crossing(outline: [f64]) -> Option<(u64, u64, f64, f64)> {
+    let n = outline.len() / 2
+    let size = 0.0
+    for i in 1..n { size = std.num.max(size, std.num.max((outline[i * 2] - outline[0]).abs(), (outline[i * 2 + 1] - outline[1]).abs())) }
+    let least = size * size * 1e-12
+    for i in 0..n {
+        let (ax, ay) = (outline[i * 2], outline[i * 2 + 1])
+        let ni = if i + 1 == n { 0 } else { i + 1 }
+        let (dx, dy) = (outline[ni * 2] - ax, outline[ni * 2 + 1] - ay)
+        for k in (i + 2)..n {
+            let nk = if k + 1 == n { 0 } else { k + 1 }
+            if nk == i { continue }
+            let (px, py) = (outline[k * 2] - ax, outline[k * 2 + 1] - ay)
+            let (qx, qy) = (outline[nk * 2] - ax, outline[nk * 2 + 1] - ay)
+            // On which side of side `i` the ends of side `k` are, and the other way round.
+            let (p, q) = (dx * py - dy * px, dx * qy - dy * qx)
+            if !((p > least && q < -least) || (p < -least && q > least)) { continue }
+            let (ex, ey) = (qx - px, qy - py)
+            let (s, t) = (py * ex - px * ey, (dx - px) * ey - (dy - py) * ex)
+            if !((s > least && t < -least) || (s < -least && t > least)) { continue }
+            let far = p / (p - q)
+            return .Some((i, k, ax + px + ex * far, ay + py + ey * far))
+        }
+    }
+    .None
+}
+
 /// A flat outline (pairs, counter-clockwise from the front) given depth along Z.
 pub fn prism(outline: [f64], depth: f64) -> Mesh {
     let n = outline.len() / 2
