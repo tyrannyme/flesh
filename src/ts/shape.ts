@@ -378,12 +378,16 @@ export class Shape {
    * wide, laid over the whole shape: then `here` also tells where its edges and hollows are. Return nothing to leave the colour. */
   paint(f: (p: Point, here: Here) => Ink, size?: number | { size: number; reach?: number; hard?: boolean }): Shape {
     if (size !== undefined) return this.#picture(f, typeof size === "number" ? { size } : size);
-    return this.#paint((p, had, face) => {
+    // Corner points hold a colour. More than that needs a picture.
+    let more = false;
+    const colored = this.#paint((p, had, face) => {
+      if (more) return had;
       const material = this.#made(face);
       const c = f(p, { color: had, normal: [0, 0, 0], edge: 0, hollow: 0, open: 1, rough: material.rough, metal: material.metal, material });
-      if (typeof c === "object" && !Array.isArray(c)) throw new Error("paint: rough, metal, glow and bump by place need a picture. Add its size: .paint(f, 512).");
-      return c ? linear(c as Color) : had;
+      more = typeof c === "object" && !Array.isArray(c);
+      return c && !more ? linear(c as Color) : had;
     });
+    return more ? this.#picture(f, { size: 1024 }) : colored;
   }
   #picture(f: (p: Point, here: Here) => Ink, { size, reach, hard }: { size: number; reach?: number; hard?: boolean }): Shape {
     if (![16, 32, 64, 128, 256, 512, 1024, 2048].includes(size)) throw new Error(`paint: a picture of ${size} pixels doesn't work everywhere. Use 256, 512 or 1024.`);
@@ -552,7 +556,7 @@ export class Shape {
   /** 0 is a mirror and 1 is chalk. Shapes start at 0.6. */
   rough = (amount: number) => this.#material({ rough: need("rough", "amount", amount, 0) });
   metal = (rough = 0.35) => this.#material({ metal: 1, rough });
-  /** Gives off light. Strength 1 is a lit sign, 5 is a lamp. A list of colours fades from the bottom to the top. */
+  /** Gives off light. Strength 1 shows the colour as it is. Past 2 it burns out to white, unless the game darkens the scene. A list of colours fades from the bottom to the top. */
   glow(color: Color | readonly Color[], strength = 1): Shape {
     if (typeof color === "string" || typeof color[0] === "number") {
       const [r, g, b] = linear(color as Color);

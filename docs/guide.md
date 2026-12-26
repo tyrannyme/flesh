@@ -97,11 +97,14 @@ box(1, 1, 1).color("#3a2a22", "#c65b3a", "#f0b070"); // a fade from the bottom t
 ball(1, 32).paint(([x, y, z]) => (y > 0.5 ? "#ffffff" : undefined));      // by place, blending
 rock(1, 6).paintFaces(([x, y, z]) => (x > 0 ? "#ffffff" : "#222222"));    // by face, with clean edges
 drum(1, 2).color("#777777").metal(0.3);              // .rough(0 to 1), .metal(rough), .glow(color, strength), .glass(clear)
-ball(0.1).glow(["#d9571a", "#ffe08a", "#f4701c"], 2); // a fade of light from the bottom to the top: a flame, a neon tube
+ball(0.1).glow(["#d9571a", "#ffe08a", "#f4701c"]); // a fade of light from the bottom to the top: a flame, a neon tube
 
 const gold = material("gold", "#e0a83c", { metal: 1, rough: 0.35 });
 ring(0.3, 0.05).of(gold);
 ```
+
+A `glow` of strength 1 shows its colour as it is, and one past 2 burns out to white. Give a flame `.color("#000")` under its glow,
+so that daylight doesn't wash it out.
 
 A `material` has a name, and a game finds it by that name: use one for whatever may be recoloured or animated. Paint and wear
 on it are a share of its own colour, so they stay when a game changes that. For everything else, `.color()` is enough, and one material for the whole model draws fastest.
@@ -125,7 +128,7 @@ paint first, then `worn` last. Leave it out only where the brief wants clean, fl
 
 ### Painted pictures
 
-`.paint(f)` colours corner points, so it is as fine as the mesh. `.paint(f, 512)` lays a picture of 512 pixels over the whole
+`.paint(f)` colours corner points, so it is as fine as the mesh. `.paint(f, 1024)` lays a picture of 1024 pixels over the whole
 shape and calls `f` for each of them. `here` says what the surface is like there, for wear, dirt, moss, grain and stripes:
 
 ```ts
