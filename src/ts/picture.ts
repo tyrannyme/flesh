@@ -71,3 +71,19 @@ export function moments(each: Part[][], size = 480): { width: number; height: nu
   });
   return { width, height: size, rgb };
 }
+
+/** The pieces of a kit, each as large as its picture allows, four in a row or six when there are many: all from the front three-quarter view, and then all from
+ * the back one. */
+export function pieces(parts: Part[]): { width: number; height: number; rgb: Uint8Array } {
+  const [size, most] = parts.length > 8 ? [320, 6] : [480, 4];
+  const across = Math.min(most, parts.length);
+  const down = Math.ceil(parts.length / across);
+  const width = size * across;
+  const rgb = new Uint8Array(width * size * down * 2 * 3).fill(255);
+  parts.forEach((part, k) => {
+    const both = picture([part], { size, from: [FOUR[0]!, FOUR[2]!] });
+    for (const [side, first] of [0, down].entries())
+      for (let y = 0; y < size; y++) rgb.set(both.rgb.subarray((y * 2 + side) * size * 3, (y * 2 + side + 1) * size * 3), (((first + Math.floor(k / across)) * size + y) * width + (k % across) * size) * 3);
+  });
+  return { width, height: size * down * 2, rgb };
+}

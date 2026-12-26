@@ -16,6 +16,8 @@ export default finish({ seat, legs, back }, 0.4);
 the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.** A run takes about a second.
 
+Parts that all stand apart are a kit. Its picture shows each piece on its own, from the front and then from the back.
+
 A `!` is a fault that shows in a game: a piece that hangs in the air, two surfaces in one place, a shell that is inside out.
 Each says where. The model is finished when none is left, or when it is meant.
 

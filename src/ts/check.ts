@@ -22,6 +22,23 @@ export interface Report {
   ideas: string[];
 }
 
+type Box = { low: Point; high: Point };
+
+/** How far apart two boxes are. Ones that stay apart are certain to leave a gap. Ones that meet may still. */
+const between = (a: Box, b: Box): number => Math.hypot(...[0, 1, 2].map((k) => Math.max(0, a.low[k]! - b.high[k]!, b.low[k]! - a.high[k]!)));
+
+/** If its parts, each with all it holds, stand apart from each other: a kit laid out, not a model with something loose. */
+export function isKit(parts: Part[]): boolean {
+  if (parts.length < 2) return false;
+  const each = parts.map((p) => {
+    const all = flat([p]).map((q) => q.shape.bounds);
+    const far = (end: "low" | "high", pick: (...x: number[]) => number) => [0, 1, 2].map((a) => pick(...all.map((b) => b[end][a]!))) as unknown as Point;
+    return { low: far("low", Math.min), high: far("high", Math.max) };
+  });
+  const big = Math.max(...[0, 1, 2].map((a) => Math.max(...each.map((b) => b.high[a]!)) - Math.min(...each.map((b) => b.low[a]!))));
+  return each.every((a, i) => each.every((b, j) => i === j || between(a, b) > big * 0.002));
+}
+
 /** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
 function faults(all: { name: string; shape: Shape }[], n: (x: number) => string): string[] {
   const { mesh } = join(...all.map((p) => p.shape));
@@ -137,27 +154,16 @@ export function check(parts: Part[]): Report {
   const facts: { triangles: number; pieces: number; closed: boolean }[] = [];
   const n = (x: number) => `${metres(x, big)} m`;
   if (Math.abs(low[1]!) > big * 0.005) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
-  const alone: string[] = [];
-  for (const [i, { name, shape }] of all.entries()) {
+  for (const { shape } of all) {
     const r = call(op.measure, [], [], [shape.mesh]);
-    const open = r.i[0]!;
-    facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !open });
-    if (all.length > 1) {
-      // Boxes that stay apart are certain to leave a gap. Ones that meet may still.
-      const gap = Math.min(
-        ...all.map(({ shape: other }, j) => {
-          if (i === j) return Infinity;
-          let sum = 0;
-          for (let a = 0; a < 3; a++) sum += Math.max(0, shape.bounds.low[a]! - other.bounds.high[a]!, other.bounds.low[a]! - shape.bounds.high[a]!) ** 2;
-          return Math.sqrt(sum);
-        }),
-      );
-      if (gap > big * 0.002) alone.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
-    }
+    facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
   }
-  // Every part on its own is a kit laid out, not a model with something loose.
-  if (alone.length === all.length && all.length > 1) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
-  else notes.push(...alone);
+  if (isKit(parts)) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
+  else if (all.length > 1)
+    for (const [i, { name, shape }] of all.entries()) {
+      const gap = Math.min(...all.map(({ shape: other }, j) => (i === j ? Infinity : between(shape.bounds, other.bounds))));
+      if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
+    }
   notes.push(...faults(all, n));
   const ideas: string[] = [];
   const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));

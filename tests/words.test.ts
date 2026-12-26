@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ball, box, curve, drum, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
+import { check, isKit } from "../src/ts/check.ts";
+import { pieces } from "../src/ts/picture.ts";
+import { partsOf } from "../src/ts/script.ts";
 
 test("a curve goes through its points, and a smooth tube keeps its thickness", () => {
   const points = [[0, 0, 0], [1, 1, 0], [2, 0, 0]] as const;
@@ -39,4 +42,19 @@ test("a function that takes only the place paints what one that also takes here 
   assert.equal(drawn((...all) => [all[1].edge, all[1].open, all[1].normal[1]]), open);
   assert.equal(drawn(function () { return [arguments[1].edge, arguments[1].open, arguments[1].normal[1]]; }), open);
   assert.equal(drawn((_p, here = undefined as never) => [here.edge, here.open, here.normal[1]]), open);
+});
+
+test("a kit is known by its pieces, whatever parts they hold, and each piece fills a picture of its own", () => {
+  const post = box(0.1, 0.4, 0.1).up(0.2);
+  const gate = { base: post, bar: box(0.4, 0.05, 0.05).at(0.2, 0.3, 0) };
+  const parts = (model: Parameters<typeof partsOf>[0]) => partsOf(model, "kit");
+  const kit = parts({ post: post.left(2), gate });
+  assert.ok(isKit(kit));
+  assert.equal(check(kit).notes.filter((n) => /touches nothing/.test(n)).length, 0);
+  assert.ok(!isKit(parts({ post, gate })), "they meet");
+  assert.ok(!isKit(parts({ gate })), "one piece");
+  const { width, height, rgb } = pieces(kit);
+  assert.deepEqual([width, height], [960, 960]);
+  const tall = (from: number) => Array.from({ length: 480 }, (_, y) => y).filter((y) => Array.from({ length: 480 }, (_, x) => (y * width + x + from) * 3).some((k) => Math.abs(rgb[k]! - rgb[0]!) > 60)).length;
+  assert.ok(tall(0) > 240 && tall(480) > 160, `${tall(0)} and ${tall(480)} pixels high`);
 });
