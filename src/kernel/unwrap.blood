@@ -85,6 +85,55 @@ pub struct Sheet {
     sh.mesh.corner(sh.tri[t * 3]).mul(1.0 - s - q).add(sh.mesh.corner(sh.tri[t * 3 + 1]).mul(s)).add(sh.mesh.corner(sh.tri[t * 3 + 2]).mul(q))
 }
 
+/// How far the round surface that the shading shows stands out from flat triangles, where facets stand for one: three vectors for
+/// each, for its sides ab, bc and ca, that count by the shares of the two corners they join. Halfway to the planes that the normals of the
+/// corners stand on (Phong tessellation, Boubekeur and Alexa, 2008), which makes an arc of a circle from a chord.
+///
+/// The long strip of a cut edge is not an arch from end to end, so an arc stands out by no more than the facets around its ends are
+/// wide. Its ends decide, so the facets on both sides of it agree.
+@overflow(wrap) priv fn arches(m: Mesh, tri: [u64], normals: [V3]) -> Vec<V3> {
+    let wide = Vec.filled<f64>(m.verts(), 1.0e30)
+    for f in 0..m.faces() {
+        let (from, to) = (m.starts[f], m.starts[f + 1])
+        let around = 0.0f64
+        let area = v3(0.0, 0.0, 0.0)
+        let a = m.corner(from)
+        for c in from..to {
+            let p = m.corner(c)
+            let q = m.corner(if c + 1 == to { from } else { c + 1 })
+            around = around + q.sub(p).length()
+            area = area.add(p.sub(a).cross(q.sub(a)))
+        }
+        let w = area.length() / greater(around, 1.0e-300)
+        for c in from..to { wide[m.corners[c]] = lesser(wide[m.corners[c]], w) }
+    }
+    let out = Vec.with_capacity<V3>(tri.len())
+    for t in 0..(tri.len() / 3) {
+        for k in 0..3u64 {
+            let (i, j) = (tri[t * 3 + k], tri[t * 3 + (k + 1) % 3])
+            let along = m.corner(j).sub(m.corner(i))
+            let far = normals[j].mul(along.dot(normals[j])).sub(normals[i].mul(along.dot(normals[i]))).mul(0.5)
+            // In the middle of the side it stands out by a quarter of this.
+            let most = 1.2 * lesser(wide[m.corners[i]], wide[m.corners[j]])
+            let long = far.length()
+            out.push(if long > most { far.mul(most / long) } else { far })
+        }
+    }
+    out
+}
+
+/// What the arches of triangle `t` add, with this much of its second and third corner.
+@overflow(wrap) @inline(always) priv fn arch_at(arch: [V3], t: u64, s: f64, q: f64) -> V3 {
+    let w = 1.0 - s - q
+    arch[t * 3].mul(w * s).add(arch[t * 3 + 1].mul(s * q)).add(arch[t * 3 + 2].mul(q * w))
+}
+
+@overflow(wrap) priv fn Sheet.arched_point(sh: Sheet, arch: [V3], k: u64) -> V3 {
+    let t = sh.seen[k].to_u64() - 1
+    let (s, q) = laid_at(sh.place, sh.tri, t, k % sh.size, k / sh.size)
+    sh.mesh.corner(sh.tri[t * 3]).mul(1.0 - s - q).add(sh.mesh.corner(sh.tri[t * 3 + 1]).mul(s)).add(sh.mesh.corner(sh.tri[t * 3 + 2]).mul(q)).add(arch_at(arch, t, s, q))
+}
+
 /// The numbers of a corner layer, a face layer or a point layer at every corner, or `other` without one.
 priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     let out = Vec.with_capacity<V3>(m.corners.len())
@@ -204,10 +253,11 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     }
     for y in 0..size { sheet.face_row(y, chart_of) }
     for y in 0..size { sheet.even_row(y) }
-    let field = Field.of(m, sheet.tri, flat, sheet.owner, reach)
+    let arch = arches(m, sheet.tri, sheet.normals)
+    let field = Field.of(m, sheet.tri, flat, arch, sheet.owner, reach)
     // Over many pixels, half of them are blended.
-    let bend = felt(sheet, reach * finest > 8.0, false, field.low, 0.0) { (at: Asks) -> Vec<f64> => field.bends(at) }
-    let open = felt(sheet, true, true, v3(0.0, 0.0, 0.0), off) { (at: Asks) -> Vec<f64> => [lesser(x.to_f64(), 1.0) for x in sky.each(at, off)] }
+    let bend = felt(sheet, reach * finest > 8.0, arch, false, field.low, 0.0) { (at: Asks) -> Vec<f64> => field.bends(at) }
+    let open = felt(sheet, true, [], true, v3(0.0, 0.0, 0.0), off) { (at: Asks) -> Vec<f64> => [lesser(x.to_f64(), 1.0) for x in sky.each(at, off)] }
     sheet.bend = move bend
     sheet.open = move open
     sheet
@@ -487,10 +537,12 @@ priv fn Mesh.across(m: Mesh) -> f64 {
 /// closing in makes a hollow: the integral measure of curvature (Pottmann and others, 2009), which works the same on a sharp edge,
 /// a round one and two parts that only meet.
 ///
+/// Where flat faces stand for something round, it feels the round: the lines between them are nothing that rubs or holds dirt.
+///
 /// Kept as `f32`, measured from `low`, for four at a time.
 struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec<f32>, nz_: Vec<f32>, start: Vec<u32>, low: V3, reach: f64, cell: f64, nx: u64, ny: u64, nz: u64 }
 
-@overflow(wrap) priv fn Field.of(m: Mesh, tri: [u64], flat: [V3], owner: [u64], reach: f64) -> Field {
+@overflow(wrap) priv fn Field.of(m: Mesh, tri: [u64], flat: [V3], arch: [V3], owner: [u64], reach: f64) -> Field {
     let area = 0.0f64
     let low = v3(1.0e30, 1.0e30, 1.0e30)
     let high = v3(-1.0e30, -1.0e30, -1.0e30)
@@ -528,7 +580,7 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
                 s = 1.0 - s
                 q = 1.0 - q
             }
-            raw.push(a.add(ab.mul(s)).add(ac.mul(q)))
+            raw.push(a.add(ab.mul(s)).add(ac.mul(q)).add(arch_at(arch, t, s, q)))
             way.push(flat[owner[tri[t * 3]]])
         }
     }
@@ -659,8 +711,9 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
 }
 
 /// A number for every pixel. With `some`, every other pixel is worked out and the ones between are blended, where they lie on the
-/// same smooth stretch. `soft` smooths what was worked out first.
-@overflow(wrap) priv fn felt(sh: Sheet, some: bool, soft: bool, from: V3, lift: f64, how: (Asks) -> Vec<f64>) -> Vec<f64> {
+/// same smooth stretch. With `arch`, it asks on the round surface. `soft` smooths what
+/// was worked out first.
+@overflow(wrap) priv fn felt(sh: Sheet, some: bool, arch: [V3], soft: bool, from: V3, lift: f64, how: (Asks) -> Vec<f64>) -> Vec<f64> {
     let size = sh.size
     let out = Vec.filled<f64>(size * size, 0.0)
     let asks = Asks.new(from, lift)
@@ -668,14 +721,14 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
     let skip = if some { 1u64 } else { 0u64 }
     // In small squares, because places near each other read the same memory.
     each_square(size) { (y: u64, x0: u64, x1: u64) -> () => if y & skip == 0 { sh.under_row(y, x0, x1, skip, mut who) } }
-    sh.ask(who, mut asks)
+    sh.ask(who, arch, mut asks)
     settle_in(mut out, who, how(asks))
     if !some { return out }
     if soft { calm(mut out, sh) }
     who.clear()
     asks.clear()
     each_square(size) { (y: u64, x0: u64, x1: u64) -> () => blend_row(mut out, sh, y, x0, x1, mut who) }
-    sh.ask(who, mut asks)
+    sh.ask(who, arch, mut asks)
     settle_in(mut out, who, how(asks))
     out
 }
@@ -703,8 +756,12 @@ priv fn Field.bends(f: Field, a: Asks) -> Vec<f64> { [f.bend(v3(a.x[i].to_f64(),
     }
 }
 
-@overflow(wrap) @inline(never) priv fn Sheet.ask(sh: Sheet, who: [u32], mut asks: Asks) {
+@overflow(wrap) @inline(never) priv fn Sheet.ask(sh: Sheet, who: [u32], arch: [V3], mut asks: Asks) {
     asks.room(who.len())
+    if arch.len() > 0 {
+        for k in who { asks.push(sh.arched_point(arch, k.to_u64()), sh.way[k.to_u64()]) }
+        return
+    }
     for k in who { asks.push(sh.point(k.to_u64()), sh.way[k.to_u64()]) }
 }
 

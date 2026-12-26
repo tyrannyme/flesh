@@ -32,7 +32,8 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
   one leg and two moved copies.
 - Export the parts by name. Names become the parts of the file, and `{ arm: { hand, sleeve } }` puts parts inside a part.
   Give a part of its own to whatever a game moves, hides or swaps. Everything else can be joined.
-- A part turns around the place it was made at. `.pivot(x, y, z)` puts that somewhere else, such as a hinge.
+- `.pivot(x, y, z)` says where a game or a clip turns a part: a lid at its hinge. It moves nothing in the script. Without it, that is
+  where the part was made. To pose a part in the script, use `.turn(axis, degrees, about)`: `join(sleeve, hand).turn("z", 25, shoulder)`.
 - The same script always gives the same file. `Math.random` is refused: `const chance = random(7)`, then `chance()` gives
   numbers from 0 to 1.
 
@@ -55,6 +56,19 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `loft([ring, ring, …], { open, closed, colors })` | a skin over rings of points with the same count: hulls, bodies, anything whose cross-section changes |
 | `rock(radius, split?)` | a ball of even triangles. `.move()` its points for stones and gems |
 | `mesh(points, faces)` | your own. Faces list their points counter-clockwise from outside |
+
+For a `loft`, build every ring with the same function, so that point 5 of one ring lies next to point 5 of the next: a skin twists where
+they don't match. Which way around they go doesn't matter. The ends are closed; `{ open: true }` leaves them out, for a sleeve or a
+sail, and `{ closed: true }` joins the last ring to the first, for a tyre.
+
+```ts
+const rib = (z: number, wide: number, keel: number, side: number): Point[] =>
+  curve([[-wide, side, z], [-wide * 0.7, keel + 0.1, z], [0, keel, z], [wide * 0.7, keel + 0.1, z], [wide, side, z]], 3);
+const hull = loft([ // a boat, solid
+  rib(-1, 0.28, 0.06, 0.5), rib(-0.5, 0.38, 0, 0.45), rib(0, 0.4, 0, 0.44),
+  rib(0.5, 0.31, 0.02, 0.48), rib(0.85, 0.15, 0.1, 0.56), rib(1.05, 0.02, 0.24, 0.64),
+]);
+```
 
 `mirrored([[x, y], …])` turns the right half of an outline, from the bottom up, into the whole one. `curve(points, steps?)` gives a
 smooth line through a few points, for the outline of a `plate`, a `lathe` or a `loft`.
@@ -150,6 +164,9 @@ how much wear: 0 is new, 0.3 looked after, 0.5 used, 0.8 old. Wear is grime in c
 the ground, and dull spots on metal. Glass and what glows stay clean. `{ size: 512 }` makes a smaller picture for a small prop,
 and `{ seed: 3 }` moves the blotches. It comes last, after colour and paint. Leave it out only where the brief wants flat colour,
 such as a sign.
+
+All parts share that one picture, so what `.paint(f, 1024)` drew on one part is drawn again with the pixels that part gets. Where small
+drawing goes soft, use `{ size: 2048 }`, or make it from shapes.
 
 ### Painted pictures
 

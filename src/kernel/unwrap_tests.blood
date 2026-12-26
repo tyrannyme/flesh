@@ -72,3 +72,16 @@ test "a part buried in another gets next to no room" {
     let (inside, outside) = room(m, split, true)
     assert inside * 2 > outside
 }
+
+test "the lines between the facets of a round body are no edges, and its rims are" {
+    let sheet = Sheet.of(lathe([0.0, 0.0, 0.3, 0.0, 0.3, 1.0, 0.0, 1.0], 12, false), 256, 0.03, false, [])
+    let most = 0.0f64
+    let rim = 0.0f64
+    for k in 0..(256 * 256u64) {
+        if sheet.seen[k] == 0u32 { continue }
+        let u = sheet.at(k)
+        if u.p.y > 0.1 && u.p.y < 0.9 { most = greater(most, u.edge + u.hollow) } else { rim = greater(rim, u.edge) }
+    }
+    assert most < 0.02
+    assert rim > 0.6
+}
