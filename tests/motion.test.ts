@@ -7,6 +7,7 @@ import { glb, type Part } from "../src/ts/glb.ts";
 import { load, WEIGHT } from "../src/ts/kernel.ts";
 import { moving, type Moving } from "../src/ts/motion.ts";
 import { ball, box, join, rod, tube, type Shape } from "../src/ts/shape.ts";
+import { strays } from "../src/ts/check.ts";
 import { finish } from "../src/ts/finish.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
@@ -89,4 +90,16 @@ test("what can't move says why, and what to write", () => {
   no(() => moving({ leg }, { bones, clips: { go: { toe: { 0: {} } } } }), /"toe", which is no part and no bone/);
   no(() => moving({ leg }, { bones, clips: { go: { leg: { 0: { smile: 1 } } } } }), /has "smile"/, /leg\.morph\("smile"/);
   no(() => leg.morph("turn", (p) => p), /means something else in a clip/);
+});
+
+test("a clip that sinks a part or pulls one off says so, and a hop does not", () => {
+  const body = box(0.4, 1, 0.3).up(0.5);
+  const arm = rod([0.1, 0.8, 0], [0.7, 0.8, 0], 0.05).pivot(0.2, 0.8, 0);
+  const foot = box(0.2, 0.1, 0.5).up(0.05);
+  const there = (x: number, y: number) => ({ 0: {}, 0.5: { move: [x, y, 0] as const }, 1: {} });
+  const said = (clip: object) => strays(moving({ body, arm, foot }, { clips: { clip: clip as never } }));
+  assert.deepEqual(said({ arm: { 0: {}, 0.5: { turn: [0, 0, 40] }, 1: {} } }), []);
+  assert.deepEqual(said({ body: there(0, 0.3), arm: there(0, 0.3), foot: there(0, 0.3) }), []);
+  assert.deepEqual(said({ foot: there(0, -0.08) }), ["In the clip clip, foot goes 0.08 m into the ground, at 0.5 s."]);
+  assert.deepEqual(said({ arm: there(0.3, 0) }), ["In the clip clip, arm comes off body, by 0.2 m at 0.5 s."]);
 });

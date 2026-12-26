@@ -44,7 +44,7 @@ const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
 const { moments, picture } = await import("./picture.ts");
 const { png } = await import("./png.ts");
-const { check, flat, metres } = await import("./check.ts");
+const { check, flat, metres, strays } = await import("./check.ts");
 const { open, read } = await import("./read.ts");
 const clock = performance.now.bind(performance);
 steady();
@@ -137,7 +137,7 @@ try {
     drawn.push(`${to}-beside.png  yours above, ${path.basename(other)} below`);
     for (const line of differs(still, theirs, path.basename(other))) console.log(line);
   }
-  for (const note of [...notes, ...(motion?.notes ?? [])]) console.log(`! ${note}`);
+  for (const note of [...notes, ...(motion ? [...motion.notes, ...strays(motion)] : [])]) console.log(`! ${note}`);
   if (!done) for (const idea of ideas) console.log(`? ${idea}`);
   console.log(`${done ? "" : `${to}.glb\n`}${drawn.join("\n")}`);
 } catch (error) {

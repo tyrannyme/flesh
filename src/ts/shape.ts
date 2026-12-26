@@ -129,7 +129,7 @@ function need(call: string, name: string, x: number, least = -Infinity): number 
 }
 
 function sized(size: number): void {
-  if (![16, 32, 64, 128, 256, 512, 1024, 2048].includes(size)) throw new Error(`paint: a picture of ${size} pixels doesn't work everywhere. Use 256, 512 or 1024.`);
+  if (![16, 32, 64, 128, 256, 512, 1024, 2048].includes(size)) throw new Error(`paint: a picture of ${size} pixels doesn't work everywhere. Use 256, 512, 1024 or 2048.`);
 }
 
 function flatten<T extends Float64Array | Int32Array>(Kind: new (n: number) => T, parts: ArrayLike<number>[]): T {

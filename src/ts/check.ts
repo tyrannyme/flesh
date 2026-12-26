@@ -1,5 +1,6 @@
 import { call, MATERIAL, op } from "./kernel.ts";
 import type { Part } from "./glb.ts";
+import type { Moving } from "./motion.ts";
 import { type Pixels, unpng } from "./png.ts";
 import { join, materials, type Point, type Shape, type Texture } from "./shape.ts";
 
@@ -102,6 +103,24 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   return said;
 }
 
+/** The groups of pieces that hang in the air though something is near, and how far off that is. */
+function apart(all: { name: string; shape: Shape }[]): { part: string; from: string; gap: number }[] {
+  const { mesh } = join(...all.map((p) => p.shape));
+  const ends: number[] = [];
+  for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
+  const part = (face: number) => all[ends.findIndex((e) => face < e)]!.name;
+  const r = call(op.judge, [], [0], [mesh]);
+  const [loose] = [r.int(), r.int(), r.int()];
+  const out: { part: string; from: string; gap: number }[] = [];
+  for (let k = 0; k < loose; k++) {
+    const [, of, near] = [r.int(), part(r.int()), r.int()];
+    const gap = r.num();
+    for (let q = 0; q < 10; q++) r.num();
+    if (near >= 0) out.push({ part: of, from: part(near) === of ? "the rest of it" : part(near), gap });
+  }
+  return out;
+}
+
 /** Measures a finished model, and names what looks like a mistake. */
 export function check(parts: Part[]): Report {
   const all = flat(parts);
@@ -155,4 +174,41 @@ export function check(parts: Part[]): Report {
     })),
     notes,
   };
+}
+
+/** Moments of each clip that are looked at. */
+const LOOKS = 8;
+
+/** What only goes wrong while a model moves: what sinks into the ground, and what comes off the rest. */
+export function strays(motion: Moving): string[] {
+  const rest = flat(motion.still);
+  const size = Math.hypot(...[0, 1, 2].map((a) => Math.max(...rest.map((p) => p.shape.bounds.high[a]!)) - Math.min(...rest.map((p) => p.shape.bounds.low[a]!))));
+  const n = (x: number) => `${metres(x, size)} m`;
+  const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(" and "));
+  const before = new Set(apart(rest).map((l) => l.part));
+  const said: string[] = [];
+  for (const { name } of motion.clips) {
+    const long = motion.long(name);
+    const low = new Map<string, { by: number; at: number }>();
+    const off = new Map<string, { by: number; at: number; from: string }>();
+    for (let k = 0; k < LOOKS; k++) {
+      const at = (long * k) / LOOKS;
+      const now = flat(motion.at(name, at));
+      now.forEach(({ name: part, shape }, i) => {
+        const by = Math.min(0, rest[i]!.shape.bounds.low[1]) - shape.bounds.low[1];
+        if (by > size * 0.01 && by > (low.get(part)?.by ?? 0)) low.set(part, { by, at });
+      });
+      for (const { part, from, gap } of apart(now)) if (gap > size * 0.01 && !before.has(part) && gap > (off.get(part)?.by ?? 0)) off.set(part, { by: gap, at, from });
+    }
+    const worst = <T extends { by: number }>(all: Map<string, T>) => [...all.values()].reduce((a, b) => (b.by > a.by ? b : a));
+    if (low.size) {
+      const { by, at } = worst(low);
+      said.push(`In the clip ${name}, ${list([...low.keys()])} go${low.size > 1 ? "" : "es"} ${n(by)} into the ground, at ${+at.toFixed(2)} s.`);
+    }
+    if (off.size) {
+      const { by, at, from } = worst(off);
+      said.push(`In the clip ${name}, ${list([...off.keys()])} come${off.size > 1 ? "" : "s"} off ${from}, by ${n(by)} at ${+at.toFixed(2)} s.`);
+    }
+  }
+  return said;
 }
