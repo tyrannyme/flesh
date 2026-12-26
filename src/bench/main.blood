@@ -18,7 +18,7 @@ pub fn main() fails { std.sys.IoError } {
         let from = std.perf.now_ns()
         let ask = modeler.Block.new()
         for k in [480i32, 4, 1, 1, 0] { ask.i.push(k) }
-        for x in [0.8f64, 0.0, 0.0, 0.0, 0.0, 0.6, 0.6, 0.6, 0.0, 0.8, 0.8, 0.8, 0.62, 0.38, 1.0, 1.0, 0.12, 0.001, -0.62, 0.38, -1.0, -0.35, 1.5, 0.75] { ask.f.push(x) }
+        for x in [0.8f64, 0.0, 0.0, 0.0, 0.0, 0.6, 0.6, 0.6, 0.0, 0.0, 0.8, 0.8, 0.8, 0.62, 0.38, 1.0, 1.0, 0.12, 0.001, -0.62, 0.38, -1.0, -0.35, 1.5, 0.75] { ask.f.push(x) }
         ask.mesh(block)
         let out = modeler.Block.new()
         let r = modeler.Reader { f: ask.f.view_of(), i: ask.i.view_of(), fat: 0, iat: 0 }

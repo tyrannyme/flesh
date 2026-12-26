@@ -36,7 +36,7 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   });
   const { bytes } = call(
     op.draw,
-    [...looks.flatMap(({ m, image }) => [m.rough, m.metal, ...m.glow, ...m.base, image]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat()],
+    [...looks.flatMap(({ m, image }) => [m.rough, m.metal, ...m.glow, ...m.base, m.glass, image]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat()],
     [size, from.length, options.fitted === false ? 0 : 1, looks.length, textures.length, ...textures.flatMap(pixels)],
     [whole.mesh],
   );

@@ -81,7 +81,7 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
 }
 
 @derive(Copy)
-struct Look { rough: f64, metal: f64, glow: V3, base: V3, picture: u64 }
+struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64 }
 
 struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: V3, look: u64, uv: [f64; 6] }
 
@@ -387,7 +387,9 @@ priv fn tones() -> Vec<f64> {
         let rough = r.num()
         let metal = r.num()
         let glow = r.point()
-        looks.push(Look { rough: rough, metal: metal, glow: glow, base: r.point(), picture: r.num().to_u64() })
+        let base = r.point()
+        let clear = r.num()
+        looks.push(Look { rough: rough, metal: metal, glow: glow, base: base, clear: clear, picture: r.num().to_u64() })
     }
     let pictures = Vec.new<Picture>()
     let textures = r.count()
@@ -461,7 +463,13 @@ priv fn tones() -> Vec<f64> {
     for t in m.twins() { if t == NONE { solid = false } }
     if m.volume() <= 0.0 { solid = false }
     let busy = Vec.filled<bool>((SUN / CELL) * (SUN / CELL), false)
+    let glass = false
     for t in tris {
+        // Light goes through glass.
+        if looks[t.look].clear > 0.0 {
+            glass = true
+            continue
+        }
         let b = t.a.add(t.ab)
         let c = t.a.add(t.ac)
         let up = t.ab.cross(t.ac)
@@ -535,6 +543,8 @@ priv fn tones() -> Vec<f64> {
     }
     let depth = Vec.filled<f32>(size * size * 4, 0.0f32)
     let seen = Vec.filled<u32>(size * size * 4, 0u32)
+    let pane_depth = Vec.filled<f32>(if glass { size * size * 4 } else { 0 }, 0.0f32)
+    let pane = Vec.filled<u32>(if glass { size * size * 4 } else { 0 }, 0u32)
     for eye_dir in eyes {
         let eye = mid.add(eye_dir.mul(far))
         let z = eye_dir.mul(-1.0)
@@ -569,6 +579,11 @@ priv fn tones() -> Vec<f64> {
             depth[k] = 0.0f32
             seen[k] = 0u32
         }
+        for k in 0..pane.len() {
+            pane_depth[k] = 0.0f32
+            pane[k] = 0u32
+        }
+        let page = to
         for k in 0..tris.len() {
             let t = tris[k]
             let pa = t.a.sub(eye)
@@ -581,7 +596,7 @@ priv fn tones() -> Vec<f64> {
             let a = v3(c0 + (pa.dot(x) * wa - mx) * zoom, c0 - (pa.dot(y) * wa - my) * zoom, wa)
             let b = v3(c0 + (pb.dot(x) * wb - mx) * zoom, c0 - (pb.dot(y) * wb - my) * zoom, wb)
             let c = v3(c0 + (pc.dot(x) * wc - mx) * zoom, c0 - (pc.dot(y) * wc - my) * zoom, wc)
-            mark(mut depth, mut seen, size, a, b, c, (k + 1).to_u32())
+            if looks[t.look].clear > 0.0 { mark(mut pane_depth, mut pane, size, a, b, c, (k + 1).to_u32()) } else { mark(mut depth, mut seen, size, a, b, c, (k + 1).to_u32()) }
         }
         let wide_ = size / STEP + 2
         let lattice = Lattice { wide: wide_, id: Vec.filled<u32>(wide_ * wide_, 0u32), at: Vec.filled<Hit>(wide_ * wide_, Hit { p: eye, n: eye, base: eye, u: 0.0, v: 0.0 }), sky: Vec.filled<f64>(wide_ * wide_, 0.0), shade: Vec.filled<f32>(wide_ * wide_ * 4, 0.0f32), sun: Vec.filled<f32>(wide_ * wide_ * 4, 0.0f32) }
@@ -726,6 +741,29 @@ priv fn tones() -> Vec<f64> {
                 image[to + 2] = (sum.z * 63.75 + 0.5).to_u8()
                 to += 3
             }
+        }
+        if !glass { continue }
+        // The nearest glass, over what was drawn behind it.
+        for k in 0..(size * size) {
+            let id = 0u32
+            let much = 0.0f64
+            for q in 0..4u64 {
+                if pane[k * 4 + q] == 0u32 || pane_depth[k * 4 + q] <= depth[k * 4 + q] { continue }
+                id = pane[k * 4 + q]
+                much = much + 0.25
+            }
+            if id == 0 { continue }
+            let t = tris[(id - 1).to_u64()]
+            let look = looks[t.look]
+            let dir = x.mul(((k % size).to_f64() + 0.5 - c0) / zoom + mx).add(y.mul((c0 - (k / size).to_f64() - 0.5) / zoom + my)).add(z).unit()
+            let h = meet(t, eye, dir)
+            let got = toned(table, shade(h, look, light.on(h.p, h.n, light.sky.on(h.p.add(h.n.mul(reach * 0.012)), h.n, reach * 0.012)), dir))
+            // Glass mirrors more and shows less of what is behind it the flatter it is seen.
+            let away = 1.0 - std.f64.clamp(-h.n.dot(dir), 0.0, 1.0)
+            let cover = much * std.f64.min(1.0 - look.clear + away * away * away * 0.6, 1.0)
+            let at = page + k * 3
+            let ink: [f64; 3] = [got.x, got.y, got.z]
+            for q in 0..3u64 { image[at + q] = (image[at + q].to_f64() * (1.0 - cover) + ink[q] * 255.0 * cover + 0.5).to_u8() }
         }
     }
     out.b.push_bytes(image)
