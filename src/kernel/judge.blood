@@ -1,0 +1,421 @@
+namespace flesh
+
+// What a finished model must not have, and no script means: pieces that nothing holds up, two surfaces in one place that flicker
+// where a game draws them, and shells whose faces look inward.
+
+/// Pieces that hang together but neither stand on the ground nor touch what does.
+priv struct Loose { pieces: u64, face: u64, near: u64, gap: f64, at: V3, above: f64, low: V3, high: V3 }
+/// A point where two faces that look the same way share a place, on the outside, and how much of that place it stands for.
+@derive(Copy)
+priv struct Shared { a: u64, b: u64, ta: u64, tb: u64, area: f64, at: V3 }
+
+/// How close two surfaces must be to touch, and to flicker, in shares of half the model's diagonal. A pixel in a review picture is
+/// about the first. A game's depth buffer can't tell the second apart.
+const TOUCH: f64 = 0.01
+const FLICKER: f64 = 0.0005
+
+/// Everything wrong with a whole model. Light passes the materials in `clear`. Replies with how many loose groups, shared places
+/// and wrong shells there are, then each: its numbers, and its places.
+@overflow(wrap) pub fn judge(m: Mesh, clear: [u64], mut out: Block) {
+    let tri = m.triangles()
+    let n = tri.len() / 3
+    let owner = m.owners()
+    // Pieces, counted from 0.
+    let root = m.pieces()
+    let number = Vec.filled<u64>(m.verts(), NONE)
+    let count = 0u64
+    let piece = Vec.with_capacity<u64>(m.faces())
+    for f in 0..m.faces() {
+        if number[root[f]] == NONE {
+            number[root[f]] = count
+            count += 1
+        }
+        piece.push(number[root[f]])
+    }
+    let low = v3(1.0e300, 1.0e300, 1.0e300)
+    let high = low.mul(-1.0)
+    let piece_low = Vec.filled<V3>(count, low)
+    let piece_high = Vec.filled<V3>(count, high)
+    let corners = Vec.with_capacity<[V3; 3]>(n)
+    let of = Vec.with_capacity<u64>(n)
+    for t in 0..n {
+        let c = [m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2])]
+        let k = piece[owner[tri[t * 3]]]
+        let l = c[0].least(c[1]).least(c[2])
+        let h = c[0].most(c[1]).most(c[2])
+        piece_low[k] = piece_low[k].least(l)
+        piece_high[k] = piece_high[k].most(h)
+        low = low.least(l)
+        high = high.most(h)
+        corners.push(c)
+        of.push(k)
+    }
+    if n == 0 {
+        for _k in 0..3u64 { out.i.push(0) }
+        return
+    }
+    let half = std.f64.max(high.sub(low).length() / 2.0, 1.0e-9)
+    let touch = half * TOUCH
+    let thin = half * FLICKER
+    let grow = v3(thin / 2.0, thin / 2.0, thin / 2.0)
+    let tree = Boxes.new([c[0].least(c[1]).least(c[2]).sub(grow) for c in corners], [c[0].most(c[1]).most(c[2]).add(grow) for c in corners], of)
+    let way = [c[1].sub(c[0]).cross(c[2].sub(c[0])).unit() for c in corners]
+
+    let hold = Vec.with_capacity<u64>(count)
+    for k in 0..count { hold.push(k) }
+    let shared = Vec.new<Shared>()
+    for p in tree.pairs() {
+        // Exactly one way within half a degree. Surfaces that cross at more flicker in a line too thin to see.
+        if way[p.a].dot(way[p.b]) > 0.99996 {
+            if common(corners[p.a], corners[p.b], way[p.b], thin) is .Some(s) {
+                // The middle, and near each end of what they share: paint and what hides it may change on the way.
+                let each = s.0 / (s.1.len() + 1).to_f64()
+                let mid = v3(0.0, 0.0, 0.0)
+                for q in s.1 { mid = mid.add(q.mul(1.0 / s.1.len().to_f64())) }
+                shared.push(Shared { a: owner[tri[p.a * 3]], b: owner[tri[p.b * 3]], ta: p.a, tb: p.b, area: each, at: mid })
+                for q in s.1 { shared.push(Shared { a: owner[tri[p.a * 3]], b: owner[tri[p.b * 3]], ta: p.a, tb: p.b, area: each, at: mid.add(q.sub(mid).mul(0.7)) }) }
+            }
+        }
+        let a = top_of(mut hold, of[p.a])
+        let b = top_of(mut hold, of[p.b])
+        if a != b && close(corners[p.a], corners[p.b], thin) { hold[b] = a }
+    }
+    let loose = loose_of(tree, corners, of, owner, tri, mut hold, piece_low, piece_high, low.y, touch)
+
+    let blocks = Vec.filled<bool>(n, true)
+    if m.find(MATERIAL) is .Some(l) {
+        for t in 0..n { for c in clear { if m.layers[l].data[owner[tri[t * 3]]].to_u64() == c { blocks[t] = false } } }
+    }
+    let far = half * 2.1
+    let seen = Vec.new<Shared>()
+    for s in shared {
+        // What lies buried in a third part never shows.
+        if in_sight(tree, corners, blocks, s.at.add(way[s.ta].mul(thin * 2.0)), way[s.ta], far) { seen.push(s) }
+    }
+    let wrong = wrong_of(m, piece, count)
+
+    out.i.push(loose.len().to_i32())
+    out.i.push(seen.len().to_i32())
+    out.i.push((wrong.len() / 3).to_i32())
+    for l in loose {
+        out.i.push(l.pieces.to_i32())
+        out.i.push(l.face.to_i32())
+        out.i.push(if l.near == NONE { -1 } else { l.near.to_i32() })
+        for x in [l.gap, l.at.x, l.at.y, l.at.z, l.above, l.low.x, l.low.y, l.low.z, l.high.x, l.high.y, l.high.z] { out.f.push(x) }
+    }
+    let color = m.find(COLOR)
+    let uv = m.find(UV)
+    for s in seen {
+        out.i.push(s.a.to_i32())
+        out.i.push(s.b.to_i32())
+        for x in [s.at.x, s.at.y, s.at.z, s.area] { out.f.push(x) }
+        for t in [s.ta, s.tb] {
+            let share = shares(corners[t], s.at)
+            let c = v3(0.0, 0.0, 0.0)
+            let (u, v) = (0.0f64, 0.0f64)
+            for k in 0..3u64 {
+                let at = tri[t * 3 + k]
+                if color is .Some(l) {
+                    let d = spot(m, l, at, owner)
+                    c = c.add(v3(m.layers[l].data[d], m.layers[l].data[d + 1], m.layers[l].data[d + 2]).mul(share[k]))
+                } else { c = c.add(v3(share[k], share[k], share[k])) }
+                if uv is .Some(l) {
+                    let d = spot(m, l, at, owner)
+                    u = u + m.layers[l].data[d] * share[k]
+                    v = v + m.layers[l].data[d + 1] * share[k]
+                }
+            }
+            for x in [c.x, c.y, c.z, u, v] { out.f.push(x) }
+        }
+    }
+    for k in 0..(wrong.len() / 3) {
+        out.i.push(wrong[k * 3].to_i32())
+        out.i.push(wrong[k * 3 + 1].to_i32())
+        out.i.push(wrong[k * 3 + 2].to_i32())
+    }
+}
+
+/// The groups of pieces that hang in the air. A piece buried in another is held by it.
+@overflow(wrap) priv fn loose_of(tree: Boxes, corners: [[V3; 3]], of: [u64], owner: [u64], tri: [u64], mut hold: Vec<u64>, low: [V3], high: [V3], floor: f64, touch: f64) -> Vec<Loose> {
+    let count = hold.len()
+    let held = Vec.filled<bool>(count, false)
+    for k in 0..count { if low[k].y <= floor + touch { held[top_of(mut hold, k)] = true } }
+    // Close is good enough, but only what hangs is worth asking.
+    let near = Vec.new<u64>()
+    let reach = v3(touch, touch, touch)
+    for t in 0..of.len() {
+        let a = top_of(mut hold, of[t])
+        if held[a] { continue }
+        let c = corners[t]
+        tree.touching(c[0].least(c[1]).least(c[2]).sub(reach), c[0].most(c[1]).most(c[2]).add(reach), mut near)
+        for o in near {
+            let now = top_of(mut hold, a)
+            let b = top_of(mut hold, of[o])
+            if now == b || !close(c, corners[o], touch) { continue }
+            if held[now] { held[b] = true }
+            hold[now] = b
+        }
+    }
+    let first = Vec.filled<u64>(count, NONE)
+    for t in 0..of.len() { if first[of[t]] == NONE { first[of[t]] = t } }
+    for k in 0..count {
+        let mine = top_of(mut hold, k)
+        if held[mine] || first[k] == NONE { continue }
+        let p = corners[first[k]][0]
+        let around = Vec.filled<f64>(count, 0.0)
+        for t in 0..of.len() {
+            let j = of[t]
+            if p.x < low[j].x || p.y < low[j].y || p.z < low[j].z || p.x > high[j].x || p.y > high[j].y || p.z > high[j].z { continue }
+            around[j] = around[j] + angle(corners[t], p)
+        }
+        for j in 0..count {
+            // All around is 4 pi. Half of it tells in from out.
+            if around[j].abs() < TURN { continue }
+            let other = top_of(mut hold, j)
+            let now = top_of(mut hold, k)
+            if other == now { continue }
+            if held[now] { held[other] = true }
+            hold[now] = other
+        }
+    }
+    let out = Vec.new<Loose>()
+    for g in 0..count {
+        if top_of(mut hold, g) != g || held[g] { continue }
+        let l = Loose { pieces: 0, face: 0, near: NONE, gap: 1.0e300, at: v3(0.0, 0.0, 0.0), above: 0.0, low: v3(1.0e300, 1.0e300, 1.0e300), high: v3(-1.0e300, -1.0e300, -1.0e300) }
+        let mine = Vec.new<bool>()
+        for k in 0..count {
+            let same = top_of(mut hold, k) == g
+            mine.push(same)
+            if same && first[k] != NONE {
+                l.pieces += 1
+                l.face = owner[tri[first[k] * 3]]
+                l.low = l.low.least(low[k])
+                l.high = l.high.most(high[k])
+            }
+        }
+        l.above = l.low.y - floor
+        // About how far the rest is: from a few hundred of its corners.
+        let own = Vec.new<u64>()
+        for t in 0..of.len() { if mine[of[t]] { own.push(t) } }
+        let step = own.len() / 200 + 1
+        let i = 0u64
+        while i < own.len() {
+            let p = corners[own[i]][i % 3]
+            for t in 0..of.len() {
+                if mine[of[t]] { continue }
+                let q = nearest(corners[t], p)
+                let d = q.sub(p).length()
+                if d < l.gap {
+                    l.gap = d
+                    l.at = p
+                    l.near = owner[tri[t * 3]]
+                }
+            }
+            i += step
+        }
+        out.push(move l)
+    }
+    out
+}
+
+/// Closed shells that look inward, and edges whose two faces disagree about which side is out: for each piece a face of it, how
+/// many edges disagree, and whether it is closed but for those.
+@overflow(wrap) priv fn wrong_of(m: Mesh, piece: [u64], count: u64) -> Vec<u64> {
+    let twin = m.twins()
+    let owner = m.owners()
+    let n = m.corners.len()
+    let open = Vec.filled<u64>(count, 0u64)
+    let odd = Vec.filled<u64>(count, 0u64)
+    let place = Vec.filled<u64>(count, NONE)
+    let volume = Vec.filled<f64>(count, 0.0)
+    let origin = Vec.filled<u64>(count, NONE)
+    for f in 0..m.faces() {
+        let k = piece[f]
+        if origin[k] == NONE { origin[k] = f }
+        volume[k] = volume[k] + m.corner(m.starts[f]).sub(m.corner(m.starts[origin[k]])).dot(m.area2(f))
+    }
+    // The edges without a twin, by the corner they leave.
+    let head = Vec.filled<u64>(m.verts(), NONE)
+    let next = Vec.filled<u64>(n, NONE)
+    let tip = Vec.filled<u64>(n, NONE)
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            if twin[c] != NONE { continue }
+            tip[c] = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
+            next[c] = head[m.corners[c]]
+            head[m.corners[c]] = c
+        }
+    }
+    for c in 0..n {
+        if tip[c] == NONE { continue }
+        let (same, back) = (0u64, 0u64)
+        let k = head[m.corners[c]]
+        while k != NONE {
+            if tip[k] == tip[c] { same += 1 }
+            k = next[k]
+        }
+        k = head[tip[c]]
+        while k != NONE {
+            if tip[k] == m.corners[c] { back += 1 }
+            k = next[k]
+        }
+        let p = piece[owner[c]]
+        if same == 2 && back == 0 {
+            odd[p] = odd[p] + 1
+            if place[p] == NONE { place[p] = owner[c] }
+        } else { open[p] = open[p] + 1 }
+    }
+    let out = Vec.new<u64>()
+    for k in 0..count {
+        if odd[k] > 0 {
+            out.push(place[k])
+            out.push(odd[k] / 2)
+            out.push(if open[k] == 0 { 1 } else { 0 })
+        } else if open[k] == 0 && volume[k] < 0.0 {
+            out.push(origin[k])
+            out.push(0)
+            out.push(1)
+        }
+    }
+    out
+}
+
+/// Whether nothing solid stands in the way from `p` along `d`.
+@overflow(wrap) priv fn in_sight(tree: Boxes, corners: [[V3; 3]], blocks: [bool], p: V3, d: V3, far: f64) -> bool {
+    let near = Vec.new<u64>()
+    // In steps, so the box around a slanted line stays small.
+    for k in 0..8u64 {
+        let a = p.add(d.mul(far * k.to_f64() / 8.0))
+        let b = p.add(d.mul(far * (k + 1).to_f64() / 8.0))
+        tree.touching(a.least(b), a.most(b), mut near)
+        for t in near {
+            if !blocks[t] { continue }
+            let c = corners[t]
+            let e = c[1].sub(c[0])
+            let g = c[2].sub(c[0])
+            // Möller and Trumbore, 1997.
+            let h = d.cross(g)
+            let det = e.dot(h)
+            if det.abs() < 1.0e-300 { continue }
+            let s = p.sub(c[0])
+            let u = s.dot(h) / det
+            let q = s.cross(e)
+            let v = d.dot(q) / det
+            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && g.dot(q) / det > 0.0 { return false }
+        }
+    }
+    true
+}
+
+/// What two triangles that look one way share, seen along `up`, where they are no further apart than `thin`: the area and its
+/// corners.
+@overflow(wrap) priv fn common(x: [V3; 3], y: [V3; 3], up: V3, thin: f64) -> Option<(f64, Vec<V3>)> {
+    let part: Vec<V3> = [x[0], x[1], x[2]]
+    for k in 0..5u64 {
+        let next = Vec.with_capacity<V3>(part.len() + 1)
+        for i in 0..part.len() {
+            let p = part[i]
+            let q = part[if i + 1 == part.len() { 0 } else { i + 1 }]
+            let (dp, dq) = (within(y, up, thin, k, p), within(y, up, thin, k, q))
+            if dp >= 0.0 { next.push(p) }
+            if dp > 0.0 && dq < 0.0 || dp < 0.0 && dq > 0.0 { next.push(p.add(q.sub(p).mul(dp / (dp - dq)))) }
+        }
+        part = next
+        if part.len() < 3 { return .None }
+    }
+    let area = 0.0f64
+    for i in 1..part.len() - 1 { area = area + part[i].sub(part[0]).cross(part[i + 1].sub(part[0])).dot(up) / 2.0 }
+    if area <= thin * thin { return .None }
+    .Some((area, move part))
+}
+
+/// How far inside `p` is, of one of the five sides of the thin prism around `y`.
+@inline priv fn within(y: [V3; 3], up: V3, thin: f64, k: u64, p: V3) -> f64 {
+    if k == 3 { return thin - p.sub(y[0]).dot(up) }
+    if k == 4 { return thin + p.sub(y[0]).dot(up) }
+    let along = y[if k == 2 { 0u64 } else { k + 1 }].sub(y[k])
+    up.cross(along).dot(p.sub(y[k]))
+}
+
+/// Whether two triangles come within `most` of each other.
+@overflow(wrap) priv fn close(x: [V3; 3], y: [V3; 3], most: f64) -> bool {
+    if beyond(x, y, most) || beyond(y, x, most) { return false }
+    for k in 0..3u64 {
+        if nearest(y, x[k]).sub(x[k]).length() <= most || nearest(x, y[k]).sub(y[k]).length() <= most { return true }
+    }
+    for i in 0..3u64 {
+        for k in 0..3u64 {
+            if sides_near(x[i], x[if i == 2 { 0u64 } else { i + 1 }], y[k], y[if k == 2 { 0u64 } else { k + 1 }]) <= most { return true }
+        }
+    }
+    goes_through(x, y, 0.0) || goes_through(y, x, 0.0)
+}
+
+/// Whether all of `x` lies further than `most` on one side of the plane of `y`.
+@inline priv fn beyond(x: [V3; 3], y: [V3; 3], most: f64) -> bool {
+    let up = y[1].sub(y[0]).cross(y[2].sub(y[0])).unit()
+    let (a, b, c) = (x[0].sub(y[0]).dot(up), x[1].sub(y[0]).dot(up), x[2].sub(y[0]).dot(up))
+    a > most && b > most && c > most || a < -most && b < -most && c < -most
+}
+
+/// How far apart two stretches are, at their closest (Ericson, Real-Time Collision Detection, 2005, 5.1.9).
+@overflow(wrap) priv fn sides_near(p: V3, p2: V3, q: V3, q2: V3) -> f64 {
+    let (d, e, r) = (p2.sub(p), q2.sub(q), p.sub(q))
+    let (a, b, c) = (d.dot(d), d.dot(e), d.dot(r))
+    let (g, f) = (e.dot(e), e.dot(r))
+    let s = 0.0f64
+    let t = 0.0f64
+    if a <= 1.0e-300 { t = if g <= 1.0e-300 { 0.0 } else { std.f64.clamp(f / g, 0.0, 1.0) } } else if g <= 1.0e-300 { s = std.f64.clamp(-c / a, 0.0, 1.0) } else {
+        let bottom = a * g - b * b
+        if bottom > 0.0 { s = std.f64.clamp((b * f - c * g) / bottom, 0.0, 1.0) }
+        t = (b * s + f) / g
+        if t < 0.0 {
+            t = 0.0
+            s = std.f64.clamp(-c / a, 0.0, 1.0)
+        } else if t > 1.0 {
+            t = 1.0
+            s = std.f64.clamp((b - c) / a, 0.0, 1.0)
+        }
+    }
+    p.add(d.mul(s)).sub(q.add(e.mul(t))).length()
+}
+
+/// The point of a triangle nearest to `p` (Ericson, Real-Time Collision Detection, 2005, 5.1.5).
+@overflow(wrap) priv fn nearest(y: [V3; 3], p: V3) -> V3 {
+    let (a, b, c) = (y[0], y[1], y[2])
+    let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap))
+    if d1 <= 0.0 && d2 <= 0.0 { return a }
+    let bp = p.sub(b)
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp))
+    if d3 >= 0.0 && d4 <= d3 { return b }
+    let vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { return a.add(ab.mul(d1 / (d1 - d3))) }
+    let cp = p.sub(c)
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp))
+    if d6 >= 0.0 && d5 <= d6 { return c }
+    let vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { return a.add(ac.mul(d2 / (d2 - d6))) }
+    let va = d3 * d6 - d5 * d4
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 { return b.add(c.sub(b).mul((d4 - d3) / (d4 - d3 + d5 - d6))) }
+    let sum = va + vb + vc
+    if sum <= 0.0 { return a }
+    a.add(ab.mul(vb / sum)).add(ac.mul(vc / sum))
+}
+
+/// How much of the view from `p` a triangle fills, with a sign for its side (Van Oosterom and Strackee, 1983).
+@inline priv fn angle(y: [V3; 3], p: V3) -> f64 {
+    let (a, b, c) = (y[0].sub(p), y[1].sub(p), y[2].sub(p))
+    let (la, lb, lc) = (a.length(), b.length(), c.length())
+    2.0 * std.f64.atan2(a.dot(b.cross(c)), la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb)
+}
+
+/// How much of each corner of a triangle there is at a point of it.
+@inline priv fn shares(y: [V3; 3], p: V3) -> [f64; 3] {
+    let up = y[1].sub(y[0]).cross(y[2].sub(y[0]))
+    let all = up.dot(up)
+    if all <= 0.0 { return [1.0, 0.0, 0.0] }
+    let b = p.sub(y[0]).cross(y[2].sub(y[0])).dot(up) / all
+    let c = y[1].sub(y[0]).cross(p.sub(y[0])).dot(up) / all
+    [1.0 - b - c, b, c]
+}

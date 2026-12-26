@@ -79,6 +79,7 @@ const EXPORT: i32 = 20
 const MEASURE: i32 = 21
 const DRAW: i32 = 22
 const UNWRAP: i32 = 23
+const JUDGE: i32 = 24
 const NORMALS: i32 = 40
 const WEIGHTED: i32 = 41
 const TRIANGLES: i32 = 42
@@ -162,6 +163,12 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         MEASURE => {
             let m = r.mesh()
             measure(m, mut out)
+        }
+        JUDGE => {
+            let clear = Vec.new<u64>()
+            let count = r.count()
+            for _k in 0..count { clear.push(r.count()) }
+            judge(r.mesh(), clear, mut out)
         }
         DRAW => draw(mut r, mut out)
         NORMALS => {

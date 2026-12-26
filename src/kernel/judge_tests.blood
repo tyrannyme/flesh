@@ -1,0 +1,76 @@
+namespace flesh
+
+/// `b` beside `a`, moved.
+priv fn beside(mut a: Mesh, b: Mesh, by: V3) {
+    let from = a.verts()
+    for v in 0..b.verts() { a.vert(b.at(v).add(by)) }
+    for f in 0..b.faces() { a.face([b.corners[c] + from for c in b.starts[f]..b.starts[f + 1]]) }
+}
+
+/// How many loose groups, shared places and wrong shells.
+priv fn found(m: Mesh) -> (i32, i32, i32) {
+    let out = Block.new()
+    judge(m, [], mut out)
+    (out.i[0], out.i[1], out.i[2])
+}
+
+test "a sound model has nothing wrong with it" {
+    let table = box(1.0, 0.1, 1.0)
+    beside(mut table, box(0.1, 1.0, 0.1), v3(0.3, -0.55, 0.3))
+    // Sunk into the top, and a ball buried whole in it.
+    beside(mut table, box(0.2, 0.2, 0.2), v3(0.0, 0.1, 0.0))
+    beside(mut table, ico(0.02, 2), v3(0.3, 0.0, 0.3))
+    let r = found(table)
+    assert r.0 == 0 && r.1 == 0 && r.2 == 0
+}
+
+test "what hangs in the air is one group, and a hair's breadth is touching" {
+    let m = box(1.0, 0.1, 1.0)
+    beside(mut m, box(0.2, 0.2, 0.2), v3(0.0, 0.4, 0.0))
+    beside(mut m, box(0.2, 0.2, 0.2), v3(0.1, 0.6, 0.0))
+    assert found(m).0 == 1
+    let near = box(1.0, 0.1, 1.0)
+    beside(mut near, box(0.2, 0.2, 0.2), v3(0.0, 0.153, 0.0))
+    assert found(near).0 == 0
+}
+
+test "two surfaces in one plane are found where they show, and nowhere else" {
+    // Flush at the front.
+    let m = box(1.0, 1.0, 1.0)
+    beside(mut m, box(0.4, 0.4, 0.4), v3(0.0, 0.0, 0.3))
+    assert found(m).1 > 0
+    // Standing on it: the faces look at each other.
+    let on = box(1.0, 1.0, 1.0)
+    beside(mut on, box(0.4, 0.4, 0.4), v3(0.0, 0.7, 0.0))
+    assert found(on).1 == 0
+    // Flush, but a third box covers it.
+    beside(mut m, box(0.6, 0.6, 0.2), v3(0.0, 0.0, 0.55))
+    assert found(m).1 == 0
+    // A little further in than a game can tell apart, and then enough.
+    let close = box(1.0, 1.0, 1.0)
+    beside(mut close, box(0.4, 0.4, 0.4), v3(0.0, 0.0, 0.3003))
+    assert found(close).1 > 0
+    let clear = box(1.0, 1.0, 1.0)
+    beside(mut clear, box(0.4, 0.4, 0.4), v3(0.0, 0.0, 0.302))
+    assert found(clear).1 == 0
+}
+
+test "a shell that looks inward and a face that disagrees are told apart" {
+    let good = box(1.0, 1.0, 1.0)
+    let inward = Mesh.empty()
+    for v in 0..good.verts() { inward.vert(good.at(v)) }
+    let one = Mesh.empty()
+    for v in 0..good.verts() { one.vert(good.at(v)) }
+    for f in 0..good.faces() {
+        let loop_ = [good.corners[c] for c in good.starts[f]..good.starts[f + 1]]
+        let back = [loop_[loop_.len() - 1 - k] for k in 0..loop_.len()]
+        inward.face(back)
+        one.face(if f == 0 { back } else { loop_ })
+    }
+    let out = Block.new()
+    judge(inward, [], mut out)
+    assert out.i[2] == 1 && out.i[4] == 0
+    let other = Block.new()
+    judge(one, [], mut other)
+    assert other.i[2] == 1 && other.i[4] == 4
+}

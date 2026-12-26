@@ -16,6 +16,9 @@ export default worn({ seat, legs, back }, 0.4);
 the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.** A run takes about a second.
 
+A `!` is a fault that shows in a game: a piece that hangs in the air, two surfaces in one place, a shell that is inside out.
+Each says where. The model is finished when none is left, or when it is meant.
+
 For a closer look, `flesh chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
 does the same for a place: x, y, z and how many metres across. `--only legs,seat` draws those parts alone, to see what the
 others hide.
@@ -192,7 +195,8 @@ export default moving(worn({ body, head, eyes, armR: arm, armL: arm.flip(), wand
   then add detail. Push proportions a little further than life.
 - **No bare boxes.** Real things have soft edges: `.round()` nearly everything, by 2 to 8% of its thickness. A sharp edge
   is a choice.
-- **Parts go into each other.** Sink them a little. Nothing floats and nothing only touches.
+- **Parts go into each other.** Sink them a little. Nothing floats, nothing only touches, and nothing lies flush: two
+  surfaces in one plane flicker in a game. Let one stand out or sit back by about a 400th of the model's size, 5 mm on a chair.
 - **Three sizes of detail:** one or two big forms, some middle ones, a few small ones where the eye should land. Leave
   calm places between them.
 - **Show how it is made.** Rivets, hinge pins, a latch and the catch it falls into, a rim around every hole, a lip where a

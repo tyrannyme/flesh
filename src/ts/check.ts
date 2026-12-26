@@ -1,6 +1,7 @@
 import { call, MATERIAL, op } from "./kernel.ts";
 import type { Part } from "./glb.ts";
-import { materials, type Point, type Shape } from "./shape.ts";
+import { type Pixels, unpng } from "./png.ts";
+import { join, materials, type Point, type Shape, type Texture } from "./shape.ts";
 
 export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
@@ -18,6 +19,87 @@ export interface Report {
   notes: string[];
   /** What would make it better. */
   ideas: string[];
+}
+
+/** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
+function faults(all: { name: string; shape: Shape }[], n: (x: number) => string): string[] {
+  const { mesh } = join(...all.map((p) => p.shape));
+  const ends: number[] = [];
+  for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
+  const part = (face: number) => all[ends.findIndex((e) => face < e)]!.name;
+  const made = mesh.layers.find((l) => l.id === MATERIAL)?.data;
+  const look = (face: number) => materials[made ? made[face]! : 0]!;
+  const clear = [...new Set(made ?? [])].filter((k) => materials[k]!.glass > 0);
+  const r = call(op.judge, [], [clear.length, ...clear], [mesh]);
+  const spot = () => [r.num(), r.num(), r.num()] as const;
+  const place = (p: readonly number[]) => p.map((x) => +x.toFixed(3)).join(", ");
+  const [loose, shared, wrong] = [r.int(), r.int(), r.int()];
+  const said: string[] = [];
+  const more = (list: string[], what: string) => said.push(...list.slice(0, 4), ...(list.length > 4 ? [`${list.length - 4} more ${what}.`] : []));
+
+  const air: string[] = [];
+  for (let k = 0; k < loose; k++) {
+    const [pieces, of, near] = [r.int(), part(r.int()), r.int()];
+    const [gap, at] = [r.num(), spot()];
+    const above = r.num();
+    const [low, high] = [spot(), spot()];
+    const middle = place(low.map((l, a) => (l + high[a]!) / 2));
+    const rest = near < 0 ? "" : ` The nearest is ${part(near) === of ? "the rest of it" : part(near)}, ${n(gap)} away at ${place(at)}.`;
+    air.push(`${pieces === 1 ? "A piece" : `${pieces} pieces`} of ${of} around ${middle} hang${pieces === 1 ? "s" : ""} in the air, ${n(above)} above the ground.${rest} Make them meet.`);
+  }
+  more(air, "groups hang in the air");
+
+  const opened = new Map<Texture, Pixels>();
+  /** The stored colour of a face at a place: what was painted on it, and its material. */
+  const seen = (face: number, [red, green, blue, u, v]: readonly number[]) => {
+    const { base, image } = look(face);
+    const share = (t: Texture) => {
+      const { width, height, rgba } = opened.get(t) ?? opened.set(t, unpng(t.png)).get(t)!;
+      const at = (Math.min(Math.floor((1 - v! - Math.floor(1 - v!)) * height), height - 1) * width + Math.min(Math.floor((u! - Math.floor(u!)) * width), width - 1)) * 4;
+      return [0, 1, 2].map((q) => (rgba[at + q]! / 255) ** 2.2);
+    };
+    const by = image ? share(image) : [1, 1, 1];
+    return [red!, green!, blue!].map((c, q) => (c * base[q]! * by[q]!) ** (1 / 2.2));
+  };
+  const pairs = new Map<string, { a: string; b: string; area: number; most: number; at: readonly number[]; places: number }>();
+  for (let k = 0; k < shared; k++) {
+    const [a, b] = [r.int(), r.int()];
+    const at = spot();
+    const area = r.num();
+    const [one, other] = [0, 1].map(() => [r.num(), r.num(), r.num(), r.num(), r.num()]) as [number[], number[]];
+    const [p, q] = [seen(a, one), seen(b, other)];
+    // Nobody sees which of two like surfaces is in front.
+    if (p.every((x, c) => Math.abs(x - q[c]!) < 0.06)) continue;
+    const names = [part(a), part(b)].sort();
+    const key = names.join("\n");
+    const known = pairs.get(key);
+    if (!known) pairs.set(key, { a: names[0]!, b: names[1]!, area, most: area, at, places: 1 });
+    else {
+      known.area += area;
+      known.places++;
+      if (area > known.most) [known.most, known.at] = [area, at];
+    }
+  }
+  const half = Math.hypot(...[0, 1, 2].map((a) => Math.max(...all.map((p) => p.shape.bounds.high[a]!)) - Math.min(...all.map((p) => p.shape.bounds.low[a]!)))) / 2;
+  more(
+    [...pairs.values()]
+      // Less than this is a sliver along an edge.
+      .filter((p) => p.area > (half * 0.01) ** 2 * 0.2)
+      .sort((p, q) => q.area - p.area)
+      .map((p) => `${p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`} lie in one plane in two colours at ${place(p.at)}, which flickers in a game. Move one ${n(Math.max(half / 400, 0.0005))} or more in or out.`),
+    "pairs lie in one plane",
+  );
+
+  const inward: string[] = [];
+  for (let k = 0; k < wrong; k++) {
+    const [face, odd, closed] = [r.int(), r.int(), r.int()];
+    const c = [...mesh.corners.subarray(mesh.starts[face]!, mesh.starts[face + 1]!)];
+    const at = place([0, 1, 2].map((a) => c.reduce((s, v) => s + mesh.co[v * 3 + a]!, 0) / c.length));
+    if (odd) inward.push(`Some faces of ${part(face)} look the other way than those beside them, such as at ${at}. List their points counter-clockwise from outside.`);
+    else if (closed) inward.push(`A piece of ${part(face)} is inside out, at ${at}: its faces look inward, so a game shows holes.`);
+  }
+  more(inward, "pieces look inward");
+  return said;
 }
 
 /** Measures a finished model, and names what looks like a mistake. */
@@ -39,10 +121,8 @@ export function check(parts: Part[]): Report {
   const alone: string[] = [];
   for (const [i, { name, shape }] of all.entries()) {
     const r = call(op.measure, [], [], [shape.mesh]);
-    const volume = r.f[6]!;
     const open = r.i[0]!;
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !open });
-    if (!open && volume < 0) notes.push(`${name} is inside out: its faces look inward.`);
     if (all.length > 1) {
       // Boxes that stay apart are certain to leave a gap. Ones that meet may still.
       const gap = Math.min(
@@ -59,6 +139,7 @@ export function check(parts: Part[]): Report {
   // Every part on its own is a kit laid out, not a model with something loose.
   if (alone.length === all.length && all.length > 1) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
   else notes.push(...alone);
+  notes.push(...faults(all, n));
   const ideas: string[] = [];
   const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
   const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));
