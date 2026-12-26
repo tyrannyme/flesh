@@ -96,8 +96,8 @@ function opened(file: Uint8Array): Opened {
   return { json, view, numbers, roots, stands, pose, pull };
 }
 
-/** Where the bones hold point `i`: their matrices mixed by how much each moves it. Nothing where none does. */
-function held(pose: Matrix[], pull: Float64Array, i: number): Matrix | undefined {
+/** Where the bones hold point `i`: their matrices added by how much each moves it, and how much that is together. Nothing where none does. */
+function held(pose: Matrix[], pull: Float64Array, i: number): { m: Matrix; all: number } | undefined {
   const m = new Array<number>(12).fill(0);
   let all = 0;
   for (let b = 0; b < pose.length; b++) {
@@ -105,13 +105,13 @@ function held(pose: Matrix[], pull: Float64Array, i: number): Matrix | undefined
     all += w;
     if (w) for (let k = 0; k < 12; k++) m[k] = m[k]! + pose[b]![k]! * w;
   }
-  return all ? m.map((x) => x / all) : undefined;
+  return all ? { m, all } : undefined;
 }
 
-/** Moves point `i` of a list. With `one` as 0 it is a way, not a place. */
-function move(a: Float64Array, i: number, m: Matrix, one = 1): void {
+/** Moves point `i` of a list by a matrix, or by several added up to `all`. With `one` as 0 it is a way, not a place. */
+function move(a: Float64Array, i: number, m: Matrix, all = 1, one = 1): void {
   const [x, y, z] = [a[i * 3]!, a[i * 3 + 1]!, a[i * 3 + 2]!];
-  for (let r = 0; r < 3; r++) a[i * 3 + r] = m[r * 4]! * x + m[r * 4 + 1]! * y + m[r * 4 + 2]! * z + one * m[r * 4 + 3]!;
+  for (let r = 0; r < 3; r++) a[i * 3 + r] = (m[r * 4]! * x + m[r * 4 + 1]! * y + m[r * 4 + 2]! * z + one * m[r * 4 + 3]!) / all;
 }
 
 /** The place a node gives itself. */
@@ -183,10 +183,11 @@ function unpack(file: Uint8Array, still: boolean): Model {
       // Put every point where its bones hold it, and turn its normal and morphs along.
       if (skin)
         for (let i = 0; i < pos.length / 3; i++) {
-          const m = held(pose, pull, i);
-          if (!m) continue;
-          move(pos, i, m);
-          for (const t of targets) move(t, i, m, 0);
+          const by = held(pose, pull, i);
+          if (!by) continue;
+          const { m, all } = by;
+          move(pos, i, m, all);
+          for (const t of targets) move(t, i, m, all, 0);
           const way = nor && back(m);
           if (way) {
             const [x, y, z] = [nor[i * 3]!, nor[i * 3 + 1]!, nor[i * 3 + 2]!];
@@ -320,7 +321,10 @@ export function surfaces(file: Uint8Array): { objects: Surface[]; empties: strin
         const pos = numbers(p.attributes.POSITION);
         const points = pos.length / 3;
         const pull = pulled(p.attributes, points, pose.length);
-        for (let k = 0; k < points; k++) move(pos, k, pose.length ? held(pose, pull, k) ?? NOWHERE : stands[at]!);
+        for (let k = 0; k < points; k++) {
+          const { m, all } = pose.length ? held(pose, pull, k) ?? { m: NOWHERE, all: 1 } : { m: stands[at]!, all: 1 };
+          move(pos, k, m, all);
+        }
         const color = json.materials?.[p.material]?.pbrMetallicRoughness?.baseColorTexture;
         const set = p.attributes[`TEXCOORD_${color?.extensions?.KHR_texture_transform?.texCoord ?? color?.texCoord ?? 0}`];
         const uv = set === undefined ? undefined : numbers(set);
