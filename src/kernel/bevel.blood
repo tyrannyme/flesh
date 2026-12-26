@@ -47,6 +47,7 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
     }
     let least = high.sub(low).length() * 1.0e-5
     let already = Vec.new<Pair>()
+    let lying = Vec.new<Pair>()
     let piece = Vec.new<u64>()
     // Where the outcome passes through itself, the vertices there get less, until it doesn't. With nothing taken off, the mesh
     // is as it was, so this ends.
@@ -63,21 +64,22 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
             let before_ = m.pinched(m.triangles())
             folded.retain { v => !before_.contains(made.out.from_vert[v]) }
         }
-        if bad.len() == 0 && turned.len() == 0 && folded.len() == 0 { bad = made.out.mesh.doubled(tris) }
+        let through = bad.len() > 0
+        if !through && turned.len() == 0 && folded.len() == 0 { bad = made.out.mesh.doubled(tris) }
         if bad.len() == 0 && turned.len() == 0 && folded.len() == 0 { return made.out.done() }
         if piece.len() == 0 {
             piece = m.pieces()
             already = m.crossed(m.triangles())
-            already.append_copy(m.doubled(m.triangles()))
+            lying = m.doubled(m.triangles())
         }
         let less = Vec.filled<bool>(room.len(), false)
         let found = false
         for p in bad {
             let a = made.out.from_face[p.a]
             let b = made.out.from_face[p.b]
-            // Pieces that ran through each other before may go on doing so, and so may two faces of one piece.
+            // Pieces that ran through each other before, or lay on each other, may go on doing so, and so may two faces of one piece.
             let fine = false
-            for q in already {
+            for q in (if through { already } else { lying }) {
                 if piece[a] != piece[b] {
                     if piece[q.a] == piece[a] && piece[q.b] == piece[b] || piece[q.a] == piece[b] && piece[q.b] == piece[a] { fine = true }
                 } else if p.a < made.old && p.b < made.old && (q.a == a && q.b == b || q.a == b && q.b == a) { fine = true }
