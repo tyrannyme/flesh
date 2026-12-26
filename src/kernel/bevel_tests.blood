@@ -128,3 +128,41 @@ test "the corner of a rounded box is part of a ball" {
         }
     }
 }
+
+test "a square step inward leaves one point in each corner" {
+    let m = notch(box(1.0, 1.0, 1.0), 0.1, 40.0, true)
+    assert sound(m)
+    assert m.verts() == 32 && m.faces() == 30
+    // Twelve bars of 0.8 are gone, and at each corner part of a cube.
+    assert m.volume() < 1.0 - 12.0 * 0.8 * 0.01 && m.volume() > 1.0 - 12.0 * 0.8 * 0.01 - 8.0 * 0.001
+    for steps in [0.05f64, 0.2] {
+        assert sound(notch(prism([0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 2.0], 0.8), steps, 40.0, true))
+        assert sound(notch(prism([-1.0, 0.0, 1.0, 0.0, 0.0, 1.5], 0.8), steps, 40.0, true))
+    }
+}
+
+test "a slanted corner is a slanted eighth of a ball" {
+    // A wedge of 60 degrees between two upright sides: near enough to a box.
+    let m = bevel(prism([0.0, 0.0, 2.0, 0.0, 1.0, 1.7320508075688772], 1.0), 0.1, 2, 40.0, true)
+    assert sound(m)
+    let best = 1.0e300
+    let tip = v3(0.0, 0.0, 0.5)
+    // Where the faces are touched: 0.1 from both edges of each.
+    let cap = tip.add(v3(0.17320508075688773, 0.1, 0.0))
+    let low = tip.add(v3(0.1, 0.0, -0.1))
+    let up = tip.add(v3(0.05, 0.08660254037844387, -0.1))
+    let o = cap.add(low).add(up).sub(tip).mul(0.5)
+    let want = o.add(cap.add(low).add(up).sub(o.mul(3.0)).mul(1.0 / std.f64.sqrt(3.0)))
+    for v in 0..m.verts() { best = std.f64.min(best, m.at(v).sub(want).length()) }
+    assert best < 1.0e-9
+}
+
+test "a sharp tip is drawn in to where its two sides meet" {
+    // The angle at the origin is about 11 degrees, and there is room for all of it.
+    let m = bevel(prism([0.0, 0.0, 10.0, -1.0, 10.0, 1.0], 1.0), 0.05, 2, 40.0, true)
+    assert sound(m)
+    let want = v3(0.05 * std.f64.sqrt(101.0), 0.0, 0.5)
+    let best = 1.0e300
+    for v in 0..m.verts() { best = std.f64.min(best, m.at(v).sub(want).length()) }
+    assert best < 1.0e-9
+}

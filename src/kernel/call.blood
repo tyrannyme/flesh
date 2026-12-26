@@ -158,11 +158,12 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         FINISH => finish(mut r, mut out)
         BEVEL => {
             let steps = r.count()
-            let soft = r.int() != 0
+            // 0 for flat strips, 1 for round ones, 2 for a square step inward.
+            let form = r.int()
             let width = r.num()
             let over = r.num()
             let m = r.mesh()
-            out.mesh(bevel(m, width, steps, over, soft))
+            out.mesh(if form == 2 { notch(m, width, over, true) } else { bevel(m, width, steps, over, form != 0) })
         }
         EXPORT => {
             let m = r.mesh()

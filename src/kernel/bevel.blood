@@ -4,8 +4,9 @@ namespace flesh
 //
 // Around a vertex, the edges to cut divide its faces into fans. Each fan gets one point, where the lines at the asked distance
 // from its two cut edges meet. A face keeps its sides, moved in to those points. Each cut edge becomes a strip between
-// two faces, bent along a circle that touches both. Each vertex where three or more meet becomes a patch between the ends of
-// its strips. Every piece takes its border from its neighbours, so a closed mesh stays closed whatever the shape.
+// two faces, bent along a quarter of a circle, slanted as the two faces are, that touches both. Each vertex where three or more
+// meet becomes a patch between the ends of its strips. Where three meet much as at the corner of a box, the patch is an eighth of a
+// ball, slanted in the same way. Every piece takes its border from its neighbours, so a closed mesh stays closed whatever the shape.
 //
 // Where there is no room for the full distance, only the vertices that lack it get less.
 
@@ -15,7 +16,12 @@ pub const SOFT: i32 = 7
 /// One end of a cut edge: the points across it, from the face the corner is in to the face beyond.
 struct End { row: Vec<u64> }
 
-pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mesh {
+pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mesh { cut_edges(source, width, steps, over, soft, false) }
+
+/// A square step inward along each sharp edge, in place of a round.
+pub fn notch(source: Mesh, width: f64, over: f64, soft: bool) -> Mesh { cut_edges(source, width, 2, over, soft, true) }
+
+priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, square: bool) -> Mesh {
     let m = source.clone()
     let g = Rings.of(m, over)
     if !g.any || width <= 0.0 { return m }
@@ -23,7 +29,7 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
     // around it, so it goes first.
     for _pass in 0..8 {
         let less = crowded(m, g, width)
-        if less.verts() == 0 || less.crossed(less.triangles()).len() > 0 { break }
+        if less.verts() == 0 || less.crossed(less.triangles()).len() > 0 || hollow(less) > hollow(m) { break }
         m = less
         g = Rings.of(m, over)
     }
@@ -45,23 +51,30 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
     for pass in 0..40 {
         fit(m, g, near, mut room)
         for r in 0..room.len() { if room[r] < least { room[r] = 0.0 } }
-        let made = rounded(m, g, room, steps, soft)
+        let made = rounded(m, g, room, steps, soft, square)
         let tris = made.out.mesh.triangles()
         let bad = made.out.mesh.crossed(tris)
         let turned = made.turned(g.flat, tris)
-        if bad.len() == 0 && turned.len() == 0 { return made.out.done() }
+        let folded = if bad.len() == 0 && turned.len() == 0 { made.out.mesh.pinched(tris) } else { Vec.new<u64>() }
+        if folded.len() > 0 && m.pinched(m.triangles()).len() > 0 { folded.clear() }
+        if bad.len() == 0 && turned.len() == 0 && folded.len() == 0 { return made.out.done() }
         if piece.len() == 0 {
-            // Pieces that ran through each other before may go on doing so.
             piece = m.pieces()
-            for p in m.crossed(m.triangles()) { already.push(Pair { a: piece[p.a], b: piece[p.b] }) }
+            already = m.crossed(m.triangles())
         }
         let less = Vec.filled<bool>(room.len(), false)
         let found = false
         for p in bad {
-            let a = piece[made.out.from_face[p.a]]
-            let b = piece[made.out.from_face[p.b]]
+            let a = made.out.from_face[p.a]
+            let b = made.out.from_face[p.b]
+            // Pieces that ran through each other before may go on doing so. A piece that ran through itself may too, there.
             let fine = false
-            for q in already { if q.a == a && q.b == b || q.a == b && q.b == a { fine = true } }
+            for q in already {
+                if piece[a] != piece[b] {
+                    if piece[q.a] == piece[a] && piece[q.b] == piece[b] || piece[q.a] == piece[b] && piece[q.b] == piece[a] { fine = true }
+                } else if m.meet(q.a, a) && m.meet(q.b, b) || m.meet(q.a, b) && m.meet(q.b, a) { fine = true }
+                if fine { break }
+            }
             if fine { continue }
             found = true
             for f in [p.a, p.b] { for c in made.out.mesh.starts[f]..made.out.mesh.starts[f + 1] { less[made.from_ring[made.out.mesh.corners[c]]] = true } }
@@ -69,6 +82,10 @@ pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mes
         for f in turned {
             found = true
             for c in m.starts[f]..m.starts[f + 1] { less[g.ring_of[c]] = true }
+        }
+        for v in folded {
+            found = true
+            less[made.from_ring[v]] = true
         }
         if !found { return made.out.done() }
         for r in 0..room.len() { if less[r] { room[r] = room[r] * 0.7 } }
@@ -132,8 +149,133 @@ priv fn Cut.turned(k: Cut, flat: [V3], tris: [u64]) -> Vec<u64> {
     out
 }
 
+/// Whether two faces have a vertex in common.
+priv fn Mesh.meet(m: Mesh, f: u64, g: u64) -> bool {
+    for a in m.starts[f]..m.starts[f + 1] { for b in m.starts[g]..m.starts[g + 1] { if m.corners[a] == m.corners[b] { return true } } }
+    false
+}
+
+/// How many closed pieces hold nothing, flat or inside out. A hollow in a solid counts as one.
+priv fn hollow(m: Mesh) -> u64 {
+    let piece = m.pieces()
+    let owner = m.owners()
+    let twin = m.twins()
+    let holds = Vec.filled<f64>(m.verts(), 0.0)
+    let area = holds.clone()
+    // Measured from a point of its own, so that a small piece far away counts exactly.
+    let first = Vec.filled<u64>(m.verts(), NONE)
+    for f in 0..m.faces() { if first[piece[f]] == NONE { first[piece[f]] = m.corners[m.starts[f]] } }
+    let tris = m.triangles()
+    for t in 0..(tris.len() / 3) {
+        let p = piece[owner[tris[t * 3]]]
+        let o = m.at(first[p])
+        let a = m.corner(tris[t * 3]).sub(o)
+        let b = m.corner(tris[t * 3 + 1]).sub(o)
+        let c = m.corner(tris[t * 3 + 2]).sub(o)
+        holds[p] = holds[p] + a.dot(b.cross(c))
+        area[p] = area[p] + b.sub(a).cross(c.sub(a)).length()
+    }
+    for c in 0..twin.len() { if twin[c] == NONE { first[piece[owner[c]]] = NONE } }
+    let out = 0u64
+    for p in 0..m.verts() { if first[p] != NONE && holds[p] <= 1.0e-10 * area[p] * area[p].sqrt() { out += 1 } }
+    out
+}
+
+/// The points around every edge where two sheets of the surface go through each other: `crossed` takes that for touching. Edges
+/// count whether they are the mesh's own or only its triangles'.
+priv fn Mesh.pinched(m: Mesh, tris: [u64]) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let n = tris.len()
+    // The sides of the triangles, by their lower vertex.
+    let start = Vec.filled<u64>(m.verts() + 1, 0u64)
+    for k in 0..n {
+        let low = std.num.min(m.corners[tris[k]], m.corners[tris[next_side(k)]])
+        start[low + 1] = start[low + 1] + 1
+    }
+    for v in 0..m.verts() { start[v + 1] = start[v + 1] + start[v] }
+    let fill_ = start.clone()
+    let sides = Vec.filled<u64>(n, 0u64)
+    for k in 0..n {
+        let low = std.num.min(m.corners[tris[k]], m.corners[tris[next_side(k)]])
+        sides[fill_[low]] = k
+        fill_[low] = fill_[low] + 1
+    }
+    let turn = Vec.new<f64>()
+    let way = Vec.new<i32>()
+    let tip = Vec.new<u64>()
+    for v in 0..m.verts() {
+        let run = sides[start[v]..start[v + 1]]
+        for i in 0..run.len() {
+            let u = other_end(m, tris, run[i], v)
+            let same = 0u64
+            let seen = false
+            for j in 0..run.len() {
+                if other_end(m, tris, run[j], v) != u { continue }
+                same += 1
+                if j < i { seen = true }
+            }
+            if seen || same < 4 { continue }
+            let here = m.at(v)
+            let dir = m.at(u).sub(here).unit()
+            turn.clear()
+            way.clear()
+            tip.clear()
+            let (x, y) = (v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0))
+            for k in run {
+                if other_end(m, tris, k, v) != u { continue }
+                let w = m.corners[tris[next_side(next_side(k))]]
+                let d = m.at(w).sub(here)
+                d = d.sub(dir.mul(d.dot(dir))).unit()
+                if tip.len() == 0 {
+                    x = d
+                    y = dir.cross(d)
+                }
+                let a = std.f64.atan2(d.dot(y), d.dot(x))
+                let s = if m.corners[tris[k]] == v { 1i32 } else { -1i32 }
+                // In order of the angle.
+                let at = tip.len()
+                turn.push(a)
+                way.push(s)
+                tip.push(w)
+                while at > 0 && turn[at - 1] > a {
+                    turn[at] = turn[at - 1]
+                    way[at] = way[at - 1]
+                    at -= 1
+                }
+                turn[at] = a
+                way[at] = s
+            }
+            // Around the edge the surface is entered and left in turn. Sheets that lie on each other may do so in any order.
+            let deep = 0i32
+            let least = 1000000i32
+            let most = -1000000i32
+            for k in 0..turn.len() {
+                deep = deep + way[k]
+                let gap = if k + 1 < turn.len() { turn[k + 1] - turn[k] } else { turn[0] + TURN - turn[k] }
+                if gap < 1.0e-6 { continue }
+                least = std.num.min(least, deep)
+                most = std.num.max(most, deep)
+            }
+            if most - least < 2 { continue }
+            out.push(v)
+            out.push(u)
+            out.append_copy(tip)
+        }
+    }
+    out
+}
+
+/// The next side of the triangle that side `k` is in.
+@inline(always) priv fn next_side(k: u64) -> u64 { if k % 3 == 2 { k - 2 } else { k + 1 } }
+
+/// The end of side `k` that isn't `v`.
+@inline(always) priv fn other_end(m: Mesh, tris: [u64], k: u64, v: u64) -> u64 {
+    let a = m.corners[tris[k]]
+    if a == v { m.corners[tris[next_side(k)]] } else { a }
+}
+
 /// The mesh with its edges cut at these distances.
-priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
+priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: bool) -> Cut {
     let twin = g.twin
     let owner = g.owner
     let n = m.corners.len()
@@ -154,6 +296,7 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
     let patch_side = Vec.new<u64>()
     let patch_from = Vec.new<u64>()
     let patch_ring = Vec.new<u64>()
+    let patch_frame = Vec.new<Frame>()
 
     for r in 0..open.len() {
         while from_ring.len() < out.mesh.verts() { from_ring.push(r - 1) }
@@ -195,7 +338,7 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
             let qa = out.vert(here.add(shift[last].mul(w)), v)
             let qb = out.vert(here.add(shift[first].mul(w)), v)
             let dir = m.corner(after(m, owner, first)).sub(here).unit()
-            let row = arc(mut out, qa, qb, here, dir, steps, v)
+            let row = arc(mut out, qa, qb, here, dir, steps, v, square)
             becomes_start[last] = becomes.len()
             becomes_count[last] = 1
             becomes.push(qa)
@@ -223,6 +366,7 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
                 patch_side.push(0)
                 patch_from.push(owner[first])
                 patch_ring.push(r)
+                patch_frame.push(NO_FRAME)
             }
             row.reverse()
             end_of[first] = ends.len()
@@ -247,13 +391,21 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
                 becomes.push(q)
             }
         }
+        let frame = if open[r] { NO_FRAME } else { corner_frame(m, g, list, cuts, out.mesh, fans, here) }
+        let floor = if frame.on && square { out.vert(frame.o, v) } else { NONE }
         let rows = Vec.new<Vec<u64>>()
         for k in 0..cuts.len() {
             let i = cuts[k]
             let first = list[(i + 1) % count]
             let qa = fan_of[i]
             let qb = fan_of[(i + 1) % count]
-            let row = if k == 1 && cuts.len() == 2 && !open[r] {
+            let row: Vec<u64> = if floor != NONE { [qa, floor, qb] } else if frame.on {
+                let list_ = Vec.with_capacity<u64>(steps + 1)
+                list_.push(qa)
+                for j in 1..steps { list_.push(out.vert(quarter(out.mesh.at(qa), out.mesh.at(qb), frame.o, j, steps), v)) }
+                list_.push(qb)
+                list_
+            } else if k == 1 && cuts.len() == 2 && !open[r] {
                 // Two strips that meet share one row.
                 let same = rows[0].clone()
                 same.reverse()
@@ -264,7 +416,7 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
                     let other = m.corner(after(m, owner, list[(cuts[1] + 1) % count])).sub(here).unit()
                     dir = dir.sub(other).unit()
                 }
-                arc(mut out, qa, qb, here, dir, steps, v)
+                arc(mut out, qa, qb, here, dir, steps, v, square)
             }
             let turned = row.clone()
             turned.reverse()
@@ -272,7 +424,7 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
             ends.push(End { row: move turned })
             rows.push(move row)
         }
-        if cuts.len() > 2 || open[r] && cuts.len() == 2 {
+        if floor == NONE && (cuts.len() > 2 || open[r] && cuts.len() == 2) {
             let patch = Vec.new<u64>()
             for row in rows { for k in 0..(row.len() - 1) { patch.push(row[k]) } }
             if open[r] { patch.push(rows[rows.len() - 1][steps]) }
@@ -280,6 +432,7 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
             patch_side.push(if open[r] { 0 } else { cuts.len() })
             patch_from.push(owner[list[0]])
             patch_ring.push(r)
+            patch_frame.push(frame)
         }
     }
 
@@ -315,7 +468,7 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool) -> Cut {
         }
     }
     for k in 0..patches.len() {
-        fill(mut out, patches[k], patch_side[k], steps, patch_from[k], soft)
+        fill(mut out, patches[k], patch_side[k], steps, patch_from[k], soft, square, patch_frame[k])
         while from_ring.len() < out.mesh.verts() { from_ring.push(patch_ring[k]) }
     }
     Cut { out: move out, from_ring: move from_ring, old: old }
@@ -567,7 +720,12 @@ priv fn aim(m: Mesh, owner: [u64], cut: [bool], list: [u64], open: bool, mut shi
                 // Where the two lines meet: along both ways in, equally.
                 let both = na.add(nb)
                 let k = both.dot(na)
-                move_ = if k > 0.1 { both.mul(1.0 / k) } else { m.area2(owner[a]).unit().cross(na).mul(-1.0).add(na).mul(0.5) }
+                // At a sharp tip that is far in, but the lines do meet, until they run beside each other. Across faces that tilt
+                // they needn't meet at all.
+                let up = m.area2(owner[a]).unit()
+                let level = true
+                for i in from..(to + 1) { if m.area2(owner[list[i % count]]).unit().dot(up) < 0.9999 { level = false } }
+                move_ = if k > (if level { 0.0005 } else { 0.1 }) { both.mul(1.0 / k) } else { up.cross(na).mul(-1.0).add(na).mul(0.5) }
             }
         } else if head { move_ = slide_to(m, owner, a, b, false) } else { move_ = slide_to(m, owner, b, a, true) }
         for k in from..(to + 1) { shift[list[k % count]] = move_ }
@@ -598,91 +756,90 @@ priv fn slide_to(m: Mesh, owner: [u64], c: u64, b: u64, free_out: bool) -> V3 {
     other.mul(if s > 0.25 { 1.0 / s } else { 1.0 })
 }
 
-/// Points from `qa` to `qb` on the circle that leaves both faces without a kink, both ends included. `here` and `dir` give the
-/// edge that was there.
-priv fn arc(mut out: Builder, qa: u64, qb: u64, here: V3, dir: V3, steps: u64, v: u64) -> Vec<u64> {
+/// Points from `qa` to `qb` along a curve that leaves both faces without a kink, or into a square notch, both ends included. `here`
+/// and `dir` give the edge that was there.
+priv fn arc(mut out: Builder, qa: u64, qb: u64, here: V3, dir: V3, steps: u64, v: u64, square: bool) -> Vec<u64> {
     let row = Vec.with_capacity<u64>(steps + 1)
     row.push(qa)
-    if steps > 1 {
-        let a = out.mesh.at(qa)
-        let b = out.mesh.at(qb)
-        let mid = a.add(b).mul(0.5)
-        let top = here.add(dir.mul(mid.sub(here).dot(dir)))
-        let x = a.sub(top)
-        let y = b.sub(top)
-        // Half the angle the strip turns through, from the angle between the two faces.
-        let open = std.f64.clamp(x.unit().dot(y.unit()), -1.0, 1.0)
-        let half = (TURN / 2.0 - std.f64.acos(open)) / 2.0
-        let weight = std.f64.cos(half)
-        for k in 1..steps {
-            let s = k.to_f64() / steps.to_f64()
-            let p = std.f64.sin((1.0 - s) * half)
-            let q = std.f64.sin(s * half)
-            let t = if p + q > 1.0e-12 { q / (p + q) } else { s }
-            let wa = (1.0 - t) * (1.0 - t)
-            let wc = 2.0 * t * (1.0 - t) * weight
-            let wb = t * t
-            row.push(out.vert(a.mul(wa).add(top.mul(wc)).add(b.mul(wb)).mul(1.0 / (wa + wb + wc)), v))
-        }
-    }
+    let a = out.mesh.at(qa)
+    let b = out.mesh.at(qb)
+    let sum = a.add(b)
+    // Across from the edge: with it and the two ends, a slanted square.
+    let o = sum.sub(here.add(dir.mul(sum.mul(0.5).sub(here).dot(dir))))
+    for k in 1..steps { row.push(out.vert(if square { o } else { quarter(a, b, o, k, steps) }, v)) }
     row.push(qb)
     row
 }
 
-@derive(Copy)
-struct Ball { c: V3, r: f64 }
-
-priv fn Ball.nearest(b: Ball, p: V3) -> V3 { b.c.add(p.sub(b.c).unit().mul(b.r)) }
-
-/// The ball all these points lie on, or one of no size. Its middle is the least squares answer.
-priv fn ball_through(points: [V3]) -> Ball {
-    let none = Ball { c: v3(0.0, 0.0, 0.0), r: 0.0 }
-    let n = points.len().to_f64()
-    let mid = none.c
-    for p in points { mid = mid.add(p.mul(1.0 / n)) }
-    let far = 0.0f64
-    for p in points { far = far + p.sub(mid).dot(p.sub(mid)) / n }
-    // Three planes the middle lies on.
-    let a = none.c
-    let b = none.c
-    let c = none.c
-    let want = none.c
-    for q in points {
-        let d = q.sub(mid)
-        a = a.add(d.mul(d.x))
-        b = b.add(d.mul(d.y))
-        c = c.add(d.mul(d.z))
-        want = want.add(d.mul((d.dot(d) - far) * 0.5))
-    }
-    let det = a.dot(b.cross(c))
-    if det.abs() <= 1.0e-9 * (n * far) * (n * far) * (n * far) { return none }
-    let at = b.cross(c).mul(want.x).add(c.cross(a).mul(want.y)).add(a.cross(b).mul(want.z)).mul(1.0 / det)
-    let r = std.f64.sqrt(at.dot(at) + far)
-    for q in points { if (q.sub(mid).sub(at).length() - r).abs() > r * 0.001 { return none } }
-    Ball { c: mid.add(at), r: r }
+/// Step `k` of the quarter of a circle around `o` from `a` to `b`, slanted as those three are.
+@inline(always) priv fn quarter(a: V3, b: V3, o: V3, k: u64, steps: u64) -> V3 {
+    let (sin, cos) = std.f64.sin_cos(TURN / 4.0 * k.to_f64() / steps.to_f64())
+    o.add(a.sub(o).mul(cos)).add(b.sub(o).mul(sin))
 }
 
+/// A slanted box corner: the middle of the ball in it, and from there to where the ball touches the three faces.
+@derive(Copy)
+struct Frame { on: bool, o: V3, a: V3, b: V3, c: V3 }
+
+const NO_FRAME: Frame = Frame { on: false, o: V3 { x: 0.0, y: 0.0, z: 0.0 }, a: V3 { x: 0.0, y: 0.0, z: 0.0 }, b: V3 { x: 0.0, y: 0.0, z: 0.0 }, c: V3 { x: 0.0, y: 0.0, z: 0.0 } }
+
+/// The place on the slanted ball toward `p`.
+priv fn Frame.lift(f: Frame, p: V3) -> V3 {
+    let d = p.sub(f.o)
+    let (x, y, z) = (f.b.cross(f.c), f.c.cross(f.a), f.a.cross(f.b))
+    let q = v3(d.dot(x), d.dot(y), d.dot(z)).mul(1.0 / f.a.dot(x)).unit()
+    f.o.add(f.a.mul(q.x)).add(f.b.mul(q.y)).add(f.c.mul(q.z))
+}
+
+/// How far the angles between three faces, and their sum, may be from a box's.
+const BOXY: f64 = 0.125
+
+/// The box corner that three cut edges make, all of them ridges or all of them grooves.
+priv fn corner_frame(m: Mesh, g: Rings, list: [u64], cuts: [u64], made: Mesh, fans: [u64], here: V3) -> Frame {
+    if cuts.len() != 3 { return NO_FRAME }
+    let sum = 0.0f64
+    let ridges = 0u64
+    for i in cuts {
+        let next = list[(i + 1) % list.len()]
+        let (p, q) = (g.flat[g.owner[list[i]]], g.flat[g.owner[next]])
+        let turn = std.f64.acos(std.f64.clamp(p.dot(q), -1.0, 1.0)) / TURN
+        if (turn - 0.25).abs() > BOXY { return NO_FRAME }
+        sum = sum + turn
+        if p.cross(q).dot(m.corner(after(m, g.owner, next)).sub(here)) > 0.0 { ridges += 1 }
+    }
+    if (sum - 0.75).abs() > BOXY || ridges != 0 && ridges != 3 { return NO_FRAME }
+    let (a, b, c) = (made.at(fans[0]), made.at(fans[1]), made.at(fans[2]))
+    let o = a.add(b).add(c).sub(here).mul(0.5)
+    let f = Frame { on: true, o: o, a: a.sub(o), b: b.sub(o), c: c.sub(o) }
+    if f.a.dot(f.b.cross(f.c)).abs() < 1.0e-6 * f.a.length() * f.b.length() * f.c.length() { return NO_FRAME }
+    f
+}
+
+/// How much of a patch's middle comes from the middles of its sides, for 3 sides and up. The rest comes from its corners and the
+/// vertex that was there.
+const SIDES_PULL: [f64; 10] = [0.62314, 0.5, 0.39866, 0.3177, 0.2553, 0.20772, 0.17132, 0.14318, 0.12114, 0.10364]
+
 /// Covers a patch with `sides` strips around it. One step needs one face; more bulge like the strips do.
-priv fn fill(mut out: Builder, border: [u64], sides: u64, steps: u64, f: u64, soft: bool) {
+priv fn fill(mut out: Builder, border: [u64], sides: u64, steps: u64, f: u64, soft: bool, square: bool, frame: Frame) {
     let n = border.len()
     let v = out.from_vert[border[0]]
     if sides < 3 || steps == 1 {
         out.face(border, [], f, soft)
         return
     }
-    // The middle, as far out as a ball that touches every side would be.
     let sum = v3(0.0, 0.0, 0.0)
-    for k in 0..sides { sum = sum.add(out.mesh.at(border[k * steps])) }
+    let half = sum
+    for k in 0..sides {
+        sum = sum.add(out.mesh.at(border[k * steps]))
+        // Between the two middle points of a side, where it has no single one.
+        half = half.add(out.mesh.at(border[k * steps + steps / 2])).add(out.mesh.at(border[k * steps + (steps + 1) / 2]))
+    }
     let mean = sum.mul(1.0 / sides.to_f64())
     let tip = out.source_at(v)
-    let far = v3(0.0, 0.0, 0.0)
-    for k in 0..n { far = far.add(out.mesh.at(border[k])) }
-    far = far.mul(1.0 / n.to_f64())
-    let top = mean.add(tip.sub(mean).mul(0.366))
-    // Where the border lies on a ball, as at the corner of a box, so does the patch.
-    let on = [out.mesh.at(v) for v in border]
-    let ball = ball_through(on)
-    if ball.r > 0.0 { top = ball.nearest(top) }
+    let pull = if sides < 13 { SIDES_PULL[sides - 3] } else { 15.0 / (sides * sides).to_f64() }
+    let toward_tip = mean.add(tip.sub(mean).mul(if square { -0.70492 } else { 0.62888 }))
+    let top = half.mul(0.5 / sides.to_f64() * pull).add(toward_tip.mul(1.0 - pull))
+    if frame.on { top = frame.lift(top) }
     if steps == 2 {
         let c = out.vert(top, v)
         for k in 0..sides {
@@ -716,7 +873,7 @@ priv fn fill(mut out: Builder, border: [u64], sides: u64, steps: u64, f: u64, so
                 let flat = chord.add(mean.sub(chord).mul(t))
                 let bulge = edge.sub(chord).mul(1.0 - t).add(top.sub(mean).mul(1.0 - (1.0 - t) * (1.0 - t)))
                 let p = flat.add(bulge)
-                inner.push(out.vert(if ball.r > 0.0 { ball.nearest(p) } else { p }, v))
+                inner.push(out.vert(if frame.on { frame.lift(p) } else { p }, v))
             }
         }
         let m_ = inner.len()
