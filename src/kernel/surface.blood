@@ -91,14 +91,8 @@ priv fn ear(m: Mesh, left: [u64], k: u64, up: V3) -> f64 {
     if touches { -0.5 } else { round_of(a, b, c) }
 }
 
-/// The normal at every corner. Faces share one across an edge that turns by less than both their creases, weighted by
-/// the angle each face takes up at the vertex.
-pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
-    if m.find(NORMAL) is .Some(l) {
-        let set = Vec.with_capacity<V3>(m.corners.len())
-        for c in 0..m.corners.len() { set.push(v3(m.layers[l].data[c * 3], m.layers[l].data[c * 3 + 1], m.layers[l].data[c * 3 + 2])) }
-        return set
-    }
+/// For each corner, whether the surface runs on over the edge that starts at it.
+pub fn Mesh.smooth_edges(m: Mesh) -> Vec<bool> {
     let flat = m.normals()
     let twin = m.twins()
     let owner = m.owners()
@@ -110,7 +104,6 @@ pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
     let soft = Vec.filled<bool>(m.faces(), false)
     if m.find(SOFT) is .Some(l) { for f in 0..m.faces() { soft[f] = m.layers[l].data[f] != 0.0 } }
     let n = m.corners.len()
-    // Whether the surface runs on over the edge that starts at a corner.
     let runs = Vec.with_capacity<bool>(n)
     for c in 0..n {
         let t = twin[c]
@@ -122,6 +115,24 @@ pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
             runs.push(ok)
         }
     }
+    runs
+}
+
+/// The normal at every corner. Faces share one across an edge that turns by less than both their creases, weighted by
+/// the angle each face takes up at the vertex.
+pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
+    if m.find(NORMAL) is .Some(l) {
+        let set = Vec.with_capacity<V3>(m.corners.len())
+        for c in 0..m.corners.len() { set.push(v3(m.layers[l].data[c * 3], m.layers[l].data[c * 3 + 1], m.layers[l].data[c * 3 + 2])) }
+        return set
+    }
+    let flat = m.normals()
+    let twin = m.twins()
+    let owner = m.owners()
+    let runs = m.smooth_edges()
+    let soft = Vec.filled<bool>(m.faces(), false)
+    if m.find(SOFT) is .Some(l) { for f in 0..m.faces() { soft[f] = m.layers[l].data[f] != 0.0 } }
+    let n = m.corners.len()
     let share = Vec.with_capacity<V3>(n)
     for f in 0..m.faces() {
         let from = m.starts[f]

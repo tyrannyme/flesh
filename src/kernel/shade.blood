@@ -1,0 +1,62 @@
+namespace modeler
+
+/// The mesh with its corner normals written down, as `NORMAL`.
+pub fn shaded(m: Mesh) -> Mesh { with_normals(m, m.corner_normals()) }
+
+priv fn with_normals(m: Mesh, normals: [V3]) -> Mesh {
+    let data = Vec.with_capacity<f64>(normals.len() * 3)
+    for n in normals { for x in [n.x, n.y, n.z] { data.push(x) } }
+    let out = m.clone()
+    if out.find(NORMAL) is .Some(l) { out.layers[l].data = move data } else {
+        out.layers.push(Layer { id: NORMAL, on: ON_CORNER, width: 3, mixes: false, data: move data })
+    }
+    out
+}
+
+/// Normals that lean toward the large faces around a vertex, so a wide face beside a narrow one stays flat to the eye.
+/// `by_angle` also counts how much of the vertex each face takes up. Creases and sharp edges hold as they do elsewhere.
+pub fn weighted(m: Mesh, by_angle: bool) -> Mesh {
+    let runs = m.smooth_edges()
+    let twin = m.twins()
+    let owner = m.owners()
+    let n = m.corners.len()
+    let area = Vec.with_capacity<V3>(m.faces())
+    for f in 0..m.faces() { area.push(m.area2(f)) }
+    let out = Vec.filled<V3>(n, v3(0.0, 0.0, 0.0))
+    let done = Vec.filled<bool>(n, false)
+    let fan = Vec.new<u64>()
+    for c in 0..n {
+        if done[c] { continue }
+        let begin = c
+        while runs[begin] {
+            let next = after(m, owner, twin[begin])
+            if next == c { break }
+            begin = next
+        }
+        fan.clear()
+        let sum = v3(0.0, 0.0, 0.0)
+        let k = begin
+        while true {
+            fan.push(k)
+            let share = 1.0f64
+            if by_angle {
+                let p = m.corner(k)
+                let a = m.corner(before(m, owner, k)).sub(p).unit()
+                let b = m.corner(after(m, owner, k)).sub(p).unit()
+                share = std.f64.acos(std.f64.clamp(a.dot(b), -1.0, 1.0))
+            }
+            sum = sum.add(area[owner[k]].mul(share))
+            let edge = before(m, owner, k)
+            if !runs[edge] { break }
+            k = twin[edge]
+            if k == begin { break }
+        }
+        let normal = sum.unit()
+        for i in 0..fan.len() {
+            let j = fan[i]
+            done[j] = true
+            out[j] = if normal.dot(normal) > 0.0 { normal } else { area[owner[j]].unit() }
+        }
+    }
+    with_normals(m, out)
+}

@@ -1,11 +1,20 @@
 import { call, op } from "./kernel.ts";
-import { materials, type Shape, type Texture } from "./shape.ts";
+import { materials, type Point, type Shape, type Texture } from "./shape.ts";
 
 /** One part of a model: a shape, or parts of its own. */
 export interface Part {
   name: string;
   shape?: Shape;
   parts: Part[];
+  /** Where it stands in the part it belongs to. Its shape is then taken as built around [0, 0, 0]. */
+  place?: Place;
+}
+
+/** A place, a turn as a quaternion [x, y, z, w], and a scale. */
+export interface Place {
+  at?: Point;
+  turn?: readonly [x: number, y: number, z: number, w: number];
+  scale?: Point;
 }
 
 /** Blended or in squares, repeating both ways. */
@@ -34,8 +43,12 @@ export function glb(name: string, parts: Part[]): { bytes: Uint8Array; triangles
   const node = (part: Part): number => {
     const at = nodes.push({}) - 1;
     const made: Record<string, unknown> = { name: part.name };
+    const { at: to = [0, 0, 0], turn = [0, 0, 0, 1], scale = [1, 1, 1] } = part.place ?? {};
+    if (to.some((x) => x)) made["translation"] = to.map(round);
+    if (turn[3] !== 1) made["rotation"] = turn.map(round);
+    if (scale.some((x) => x !== 1)) made["scale"] = scale.map(round);
     if (part.shape && part.shape.mesh.corners.length) {
-      const [ox, oy, oz] = part.shape.origin;
+      const [ox, oy, oz] = part.place ? [0, 0, 0] : part.shape.origin;
       if (ox || oy || oz) made["translation"] = [ox, oy, oz].map(round);
       const shape = part.shape.at(-ox, -oy, -oz);
       const r = call(op.export, [], [], [shape.mesh]);

@@ -78,6 +78,9 @@ const BOOLEAN: i32 = 30
 const EXPORT: i32 = 20
 const MEASURE: i32 = 21
 const DRAW: i32 = 22
+const NORMALS: i32 = 40
+const WEIGHTED: i32 = 41
+const TRIANGLES: i32 = 42
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -150,6 +153,19 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             measure(m, mut out)
         }
         DRAW => draw(mut r, mut out)
+        NORMALS => {
+            let m = r.mesh()
+            out.mesh(shaded(m))
+        }
+        WEIGHTED => {
+            let by_angle = r.int() != 0
+            let m = r.mesh()
+            out.mesh(weighted(m, by_angle))
+        }
+        TRIANGLES => {
+            let m = r.mesh()
+            for c in m.triangles() { out.i.push(c.to_i32()) }
+        }
         _ => { return false }
     }
     true
