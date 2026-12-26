@@ -143,14 +143,9 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
     while w > 1 && h > 1 {
         let hw = w / 2
         let hh = h / 2
-        let next = Vec.with_capacity<f32>(hw * hh * 4)
+        let next = Vec.filled<f32>(hw * hh * 4, 0.0f32)
         let last = levels.len() - 1
-        for y in 0..hh {
-            for x in 0..hw {
-                let k = (y * 2 * w + x * 2) * 4
-                for c in 0..4u64 { next.push((levels[last][k + c] + levels[last][k + 4 + c] + levels[last][k + w * 4 + c] + levels[last][k + w * 4 + 4 + c]) * 0.25f32) }
-            }
-        }
+        for y in 0..hh { mean_of_four(levels[last][(y * 2 * w * 4)..((y * 2 + 1) * w * 4)], levels[last][((y * 2 + 1) * w * 4)..((y * 2 + 2) * w * 4)], mut next[(y * hw * 4)..((y + 1) * hw * 4)]) }
         levels.push(next)
         w = hw
         h = hh
@@ -193,6 +188,16 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
 
 @overflow(wrap) @inline(never) priv fn lighten(light: [f32], rgb: [u8], mut to: [f32]) {
     for k in 0..(rgb.len() / 3) { for q in 0..3u64 { to[k * 4 + q] = light[rgb[k * 3 + q].to_u64()] } }
+}
+
+/// The same as `halve` for pixels as light.
+@overflow(wrap) @inline(never) priv fn mean_of_four(up: [f32], down: [f32], mut to: [f32]) {
+    let quarter = std.simd.f32x4.splat(0.25f32)
+    let k = 0u64
+    while k < to.len() {
+        std.simd.f32x4.store_slice((std.simd.f32x4.load_slice(up, k * 2) + std.simd.f32x4.load_slice(up, k * 2 + 4) + std.simd.f32x4.load_slice(down, k * 2) + std.simd.f32x4.load_slice(down, k * 2 + 4)) * quarter, mut to, k)
+        k += 4
+    }
 }
 
 /// The colour at a place on the texture, from the level whose pixels are about `across` of the texture wide.
@@ -327,8 +332,40 @@ pub struct Landed { p: V3, x: i32, y: i32 }
 @overflow(wrap) pub fn Sky.on(s: Sky, p: V3, n: V3, slack: f64) -> f64 {
     let (x, y, z) = (p.x.to_f32(), p.y.to_f32(), p.z.to_f32())
     let (nx, ny, nz) = (n.x.to_f32(), n.y.to_f32(), n.z.to_f32())
+    let (px, py, pz) = (std.simd.f32x4.splat(x), std.simd.f32x4.splat(y), std.simd.f32x4.splat(z))
+    let (qx, qy, qz) = (std.simd.f32x4.splat(nx), std.simd.f32x4.splat(ny), std.simd.f32x4.splat(nz))
+    let zero = std.simd.f32x4.splat(0.0f32)
+    let half = std.simd.f32x4.splat(0.5f32)
+    let much = std.simd.f32x4.splat(8388608.0f32)
+    // A place off the edge of a map reads its rim, which is always empty.
+    let least = std.simd.f32x4.splat(2.0f32)
+    let edge = std.simd.f32x4.splat((MAP - 4).to_f64().to_f32())
+    let most = std.simd.f32x4.splat(slack.to_f32() * 2.0f32)
+    let steep = std.simd.f32x4.splat(0.0f32 - s.across)
     let sum = 0.0f32
-    for k in 0..s.n { sum = sum + s.of_one(k, s.depth[(k * MAP * MAP)..((k + 1) * MAP * MAP)], x, y, z, nx, ny, nz, slack.to_f32()) }
+    let k = 0u64
+    while k < s.n {
+        let (dx, dy, dz) = (std.simd.f32x4.load_slice(s.dx, k), std.simd.f32x4.load_slice(s.dy, k), std.simd.f32x4.load_slice(s.dz, k))
+        let facing = dx * qx + dy * qy + dz * qz
+        if std.simd.f32x4.reduce_max(facing) > 0.0f32 {
+            let (ux, uy, uz) = (std.simd.f32x4.load_slice(s.ux, k), std.simd.f32x4.load_slice(s.uy, k), std.simd.f32x4.load_slice(s.uz, k))
+            let (vx, vy, vz) = (std.simd.f32x4.load_slice(s.vx, k), std.simd.f32x4.load_slice(s.vy, k), std.simd.f32x4.load_slice(s.vz, k))
+            let u = std.simd.f32x4.min(std.simd.f32x4.max(ux * px + uy * py + uz * pz + (std.simd.f32x4.load_slice(s.u0, k) - half), least), edge)
+            let v = std.simd.f32x4.min(std.simd.f32x4.max(vx * px + vy * py + vz * pz + (std.simd.f32x4.load_slice(s.v0, k) - half), least), edge)
+            let (iu, iv) = (u - half + much, v - half + much)
+            // The surface itself comes nearer from square to square where it leans, and that is no shade.
+            let lean = steep / facing
+            let along = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max((ux * qx + uy * qy + uz * qz) * lean, zero - most), most))
+            let down = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max((vx * qx + vy * qy + vz * qz) * lean, zero - most), most))
+            let (fu, fv) = (std.simd.f32x4.to_array(u - (iu - much)), std.simd.f32x4.to_array(v - (iv - much)))
+            let far = std.simd.f32x4.to_array(dx * px + dy * py + dz * pz + (std.simd.f32x4.load_slice(s.z0, k) + std.simd.f32x4.splat(slack.to_f32())))
+            let (iu, iv, faces) = (std.simd.f32x4.to_array(iu), std.simd.f32x4.to_array(iv), std.simd.f32x4.to_array(facing))
+            for q in 0..4u64 {
+                if faces[q] > 0.0f32 { sum = sum + faces[q] * s.weight[k + q] * past(s.depth[((k + q) * MAP * MAP)..((k + q + 1) * MAP * MAP)], iu[q], iv[q], fu[q], fv[q], along[q], down[q], far[q]) }
+            }
+        }
+        k += 4
+    }
     sum.to_f64()
 }
 
@@ -739,7 +776,9 @@ priv fn tones() -> Vec<f64> {
             for i in x0.to_u64()..std.num.min(x1.to_u64() + 1, SUN / CELL) { busy[j * (SUN / CELL) + i] = true }
         }
     }
-    for k in 0..SKY { shade_from(tris, looks, dirs[k], solid, mut sky.depth, k * MAP * MAP) }
+    let at = Vec.filled<Landed>(m.verts(), Landed { p: v3(0.0, 0.0, 0.0), x: 0i32, y: 0i32 })
+    let casts = Vec.filled<bool>(tris.len(), false)
+    for k in 0..SKY { shade_from(m, corners, tris, looks, dirs[k], solid, mut at, mut casts, mut sky.depth, k * MAP * MAP) }
     let light = Light { sky: move sky, sun: move sun, busy: move busy, reach: reach }
 
     // Light on the floor, once for all views.
@@ -892,11 +931,10 @@ priv fn tones() -> Vec<f64> {
 }
 
 /// Draws the depths of what stands in the way of light from one direction. The far side of something solid adds nothing to its near side.
-@overflow(wrap) @inline(never) priv fn shade_from(tris: [Tri], looks: [Look], from: Shade, solid: bool, mut depth: [f32], start: u64) {
-    for t in tris {
-        if looks[t.look].clear > 0.0 || solid && t.ab.cross(t.ac).dot(from.z) <= 0.0 { continue }
-        cover(mut depth, start, MAP, from.of(t.a), from.of(t.a.add(t.ab)), from.of(t.a.add(t.ac)))
-    }
+@overflow(wrap) @inline(never) priv fn shade_from(m: Mesh, corners: [u64], tris: [Tri], looks: [Look], from: Shade, solid: bool, mut at: [Landed], mut casts: [bool], mut depth: [f32], start: u64) {
+    seen_from(m, from, mut at)
+    for k in 0..tris.len() { casts[k] = looks[tris[k].look].clear <= 0.0 && (!solid || tris[k].ab.cross(tris[k].ac).dot(from.z) > 0.0) }
+    cover_all(m, corners, casts, at, MAP, mut depth, start)
 }
 
 /// One view, ready to be coloured: what is seen from where, the light at every fourth pixel, and which squares have anything in them.
