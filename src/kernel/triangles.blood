@@ -1,7 +1,7 @@
 namespace flesh
 
 /// Every face as triangles, three corners each. A quad splits from its first corner to its third, unless that
-/// folds it: then from its second to its fourth. More sides lose every other corner, round and round from the first.
+/// folds it: then from its second to its fourth. More sides lose every other corner from the first on: see `clip`.
 pub fn Mesh.triangles(m: Mesh) -> Vec<u64> {
     let out = Vec.with_capacity<u64>(m.corners.len() * 3)
     for f in 0..m.faces() {
@@ -162,6 +162,8 @@ struct Cells { wide: u64, size: f64, low: V3, flat: Vec<V3>, starts: Vec<u64>, h
 /// With fewer corners than this, looking at all of them is quicker.
 priv const MANY: u64 = 16
 
+/// Goes round the face and clips every other corner. Where one can't be clipped it takes the one after it, and goes on from there the other
+/// way round; where that can't be clipped either it turns at once. So the triangles on both sides of a hollow end up alike.
 priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
     let up = v3(0.0, 0.0, 0.0)
     let o = m.corner(from)
@@ -176,13 +178,15 @@ priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
     }
     let at = 0u64
     let missed = 0u64
+    let (ahead, first) = (true, true)
     let count = n
     while count > 3 {
         if e.worth[at] < 0.0 && e.worth[at] > -2.0 { e.worth[at] = e.ear(m, at) }
         if e.worth[at] <= 0.0 {
-            at = e.next[at]
             missed += 1
-            if missed < count { continue }
+            if missed == 2 && !first { ahead = !ahead }
+            at = if ahead { e.next[at] } else { e.prev[at] }
+            if missed < count + 2 { continue }
             at = e.first
             let k = e.next[at]
             while k != e.first {
@@ -190,7 +194,9 @@ priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
                 k = e.next[k]
             }
         }
+        if missed == 1 && !first { ahead = !ahead }
         missed = 0
+        first = false
         let (before, after) = (e.prev[at], e.next[at])
         for k in [before, at, after] { out.push(from + k) }
         e.next[before] = after
@@ -200,7 +206,7 @@ priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
         count -= 1
         e.worth[before] = e.ear(m, before)
         e.worth[after] = e.ear(m, after)
-        at = e.next[after]
+        at = if ahead { e.next[after] } else { e.prev[before] }
     }
     for k in [e.first, e.next[e.first], e.prev[e.first]] { out.push(from + k) }
 }
