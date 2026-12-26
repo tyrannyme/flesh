@@ -160,6 +160,14 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     sum.to_f64()
 }
 
+/// Whether anything stands near this point on its way to the sun.
+@overflow(wrap) priv fn Light.shaded(l: Light, p: V3) -> bool {
+    let q = l.sun.of(p)
+    let edge = l.sun.size.to_f64() - 3.0
+    if q.x < 3.0 || q.y < 3.0 || q.x > edge || q.y > edge { return false }
+    l.busy[q.y.to_u64() / CELL * (SUN / CELL) + q.x.to_u64() / CELL]
+}
+
 @overflow(wrap) priv fn Light.sunny(l: Light, p: V3, slack: f64) -> f64 {
     let q = l.sun.of(p)
     let edge = l.sun.size.to_f64() - 3.0
@@ -168,9 +176,11 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     l.sun.soft(p, slack)
 }
 
+priv fn Light.dim(_l: Light, n: V3, sky: f64) -> f64 { sky * SKY_SHARE + (0.5 - 0.5 * n.y) * 0.26 }
+
 /// Light arriving at a point that faces `n`: the sky's share, what the ground sends back up, and the sun.
 priv fn Light.on(l: Light, p: V3, n: V3, sky: f64) -> f64 {
-    let light = sky * SKY_SHARE + (0.5 - 0.5 * n.y) * 0.26
+    let light = l.dim(n, sky)
     let s = n.dot(l.sun.z)
     if s > 0.0 { light = light + s * SUN_SHARE * l.sunny(p.add(n.mul(l.reach * 0.004)), l.reach * 0.003) }
     light
@@ -208,7 +218,23 @@ struct Hit { p: V3, n: V3, base: V3 }
 const STEP: u64 = 4
 
 /// The sky's light at every fourth pixel. It changes slowly, so the pixels between share it, except where the surface breaks.
-struct Lattice { wide: u64, has: Vec<bool>, at: Vec<Hit>, sky: Vec<f64> }
+/// `shade` is a point's colour out of the sun, and `sun` what full sun adds to it.
+struct Lattice { wide: u64, id: Vec<u32>, at: Vec<Hit>, sky: Vec<f64>, shade: Vec<f32>, sun: Vec<f32> }
+
+/// Four numbers at `at`, blended with those of its three neighbours.
+@inline(always) priv fn blend(v: [f32], at: u64, wide: u64, fx: f32, fy: f32) -> simd<f32, 4> {
+    let a = std.simd.f32x4.load_slice(v, at * 4) * std.simd.f32x4.splat((1.0f32 - fx) * (1.0f32 - fy))
+    let b = std.simd.f32x4.load_slice(v, at * 4 + 4) * std.simd.f32x4.splat(fx * (1.0f32 - fy))
+    let c = std.simd.f32x4.load_slice(v, (at + wide) * 4) * std.simd.f32x4.splat((1.0f32 - fx) * fy)
+    let d = std.simd.f32x4.load_slice(v, (at + wide) * 4 + 4) * std.simd.f32x4.splat(fx * fy)
+    a + b + c + d
+}
+
+@inline(always) priv fn put(mut v: [f32], at: u64, p: V3) {
+    v[at * 4] = p.x.to_f32()
+    v[at * 4 + 1] = p.y.to_f32()
+    v[at * 4 + 2] = p.z.to_f32()
+}
 
 /// The sky's light at a pixel, from the lattice points around it that lie on the same surface.
 @overflow(wrap) priv fn Lattice.read(l: Lattice, i: u64, j: u64, h: Hit, light: Light) -> f64 {
@@ -219,7 +245,7 @@ struct Lattice { wide: u64, has: Vec<bool>, at: Vec<Hit>, sky: Vec<f64> }
     let all = 0.0f64
     for q in 0..4u64 {
         let k = (j / STEP + q / 2) * l.wide + i / STEP + (q & 1)
-        if !l.has[k] { continue }
+        if l.id[k] == 0 { continue }
         let o = l.at[k]
         if o.n.dot(h.n) < 0.97 || o.p.sub(h.p).dot(h.n).abs() > near { continue }
         let w = (if q & 1 == 0 { 1.0 - fx } else { fx }) * (if q < 2 { 1.0 - fy } else { fy })
@@ -229,8 +255,8 @@ struct Lattice { wide: u64, has: Vec<bool>, at: Vec<Hit>, sky: Vec<f64> }
     if all > 0.25 { sum / all } else { light.sky.on(h.p.add(h.n.mul(light.reach * 0.012)), h.n, light.reach * 0.012) }
 }
 
-priv fn shade(h: Hit, look: Look, light: Light, sky: f64, dir: V3) -> V3 {
-    let got = light.on(h.p, h.n, sky)
+/// The colour of a point that gets this much light, seen along `dir`.
+priv fn shade(h: Hit, look: Look, got: f64, dir: V3) -> V3 {
     let bounce = dir.sub(h.n.mul(2.0 * h.n.dot(dir)))
     let away = 1.0 - std.f64.clamp(-h.n.dot(dir), 0.0, 1.0)
     let rim = away * away * away * away * away
@@ -328,6 +354,7 @@ priv fn tones() -> Vec<f64> {
     // The far side of something closed can't shade what its near side doesn't.
     let solid = true
     for t in m.twins() { if t == NONE { solid = false } }
+    if m.volume() <= 0.0 { solid = false }
     let busy = Vec.filled<bool>((SUN / CELL) * (SUN / CELL), false)
     for t in tris {
         let b = t.a.add(t.ab)
@@ -367,10 +394,22 @@ priv fn tones() -> Vec<f64> {
     let table = tones()
     let empty = toned(table, back)
     let blank: [u8; 3] = [(empty.x * 255.0 + 0.5).to_u8(), (empty.y * 255.0 + 0.5).to_u8(), (empty.z * 255.0 + 0.5).to_u8()]
-    let image = Vec.filled<u8>(views * size * size * 3, 0u8)
+    let image = Vec.with_capacity<u8>(views * size * size * 3)
+    for _k in 0..(views * size * size) { for q in 0..3u64 { image.push(blank[q]) } }
     let to = 0u64
     let half = 0.5
     let far = reach / 0.2437
+    // The floor's colour for every brightness it can have.
+    let ramp = Vec.with_capacity<V3>(1025)
+    for k in 0..1025u64 { ramp.push(toned(table, back.mul(k.to_f64() / 1024.0))) }
+    // The same table as `table`, finer and already in bytes.
+    let bytes = Vec.with_capacity<u8>(4096)
+    for k in 0..4096u64 {
+        let x = (k.to_f64() + 0.5) / 2048.0
+        bytes.push((tone(table, x * x) * 255.0 + 0.5).to_u8())
+    }
+    let depth = Vec.filled<f32>(size * size * 4, 0.0f32)
+    let seen = Vec.filled<u32>(size * size * 4, 0u32)
     for eye_dir in eyes {
         let eye = mid.add(eye_dir.mul(far))
         let z = eye_dir.mul(-1.0)
@@ -396,11 +435,14 @@ priv fn tones() -> Vec<f64> {
         let mx = (x0 + x1) / 2.0
         let my = (y0 + y1) / 2.0
         let c0 = half * size.to_f64()
-        let depth = Vec.filled<f32>(size * size * 4, 0.0f32)
-        let seen = Vec.filled<u32>(size * size * 4, 0u32)
+        for k in 0..seen.len() {
+            depth[k] = 0.0f32
+            seen[k] = 0u32
+        }
         for k in 0..tris.len() {
             let t = tris[k]
             let pa = t.a.sub(eye)
+            if solid && t.ab.cross(t.ac).dot(pa) >= 0.0 { continue }
             let pb = pa.add(t.ab)
             let pc = pa.add(t.ac)
             let wa = 1.0 / pa.dot(z)
@@ -412,7 +454,7 @@ priv fn tones() -> Vec<f64> {
             mark(mut depth, mut seen, size, a, b, c, (k + 1).to_u32())
         }
         let wide_ = size / STEP + 2
-        let lattice = Lattice { wide: wide_, has: Vec.filled<bool>(wide_ * wide_, false), at: Vec.filled<Hit>(wide_ * wide_, Hit { p: eye, n: eye, base: eye }), sky: Vec.filled<f64>(wide_ * wide_, 0.0) }
+        let lattice = Lattice { wide: wide_, id: Vec.filled<u32>(wide_ * wide_, 0u32), at: Vec.filled<Hit>(wide_ * wide_, Hit { p: eye, n: eye, base: eye }), sky: Vec.filled<f64>(wide_ * wide_, 0.0), shade: Vec.filled<f32>(wide_ * wide_ * 4, 0.0f32), sun: Vec.filled<f32>(wide_ * wide_ * 4, 0.0f32) }
         for j in 0..wide_ {
             for i in 0..wide_ {
                 let px = std.num.min(i * STEP, size - 1)
@@ -422,22 +464,93 @@ priv fn tones() -> Vec<f64> {
                 let dir = x.mul((px.to_f64() + DX[0] - c0) / zoom + mx).add(y.mul((c0 - py.to_f64() - DY[0]) / zoom + my)).add(z).unit()
                 let h = meet(tris[(id - 1).to_u64()], eye, dir)
                 let k = j * wide_ + i
-                lattice.has[k] = true
+                lattice.id[k] = id
                 lattice.at[k] = h
                 lattice.sky[k] = light.sky.on(h.p.add(h.n.mul(reach * 0.012)), h.n, reach * 0.012)
+                let look = looks[tris[(id - 1).to_u64()].look]
+                let dim = light.dim(h.n, lattice.sky[k])
+                let dark = shade(h, look, dim, dir)
+                let lit = shade(h, look, dim + std.f64.max(h.n.dot(light.sun.z), 0.0) * SUN_SHARE, dir)
+                put(mut lattice.shade, k, dark)
+                put(mut lattice.sun, k, lit.sub(dark))
+            }
+        }
+        let view = View { eye: eye, x: x, y: y, z: z, zoom: zoom, mx: mx, my: my, c0: c0 }
+        // The floor at every fourth pixel. Between four that no shadow of the sun can reach, it only changes slowly.
+        let tiles = Vec.with_capacity<Tile>(wide_ * wide_)
+        for j in 0..wide_ {
+            for i in 0..wide_ { tiles.push(ground(pool, wide, span, mid, floor, light, view, (i * STEP).to_f64(), (j * STEP).to_f64(), false)) }
+        }
+        // Tiles of the picture with nothing in them keep the background.
+        let full = Vec.with_capacity<bool>(wide_ * wide_)
+        for j in 0..wide_ {
+            for i in 0..wide_ {
+                if i + 1 == wide_ || j + 1 == wide_ {
+                    full.push(true)
+                    continue
+                }
+                let k = j * wide_ + i
+                let any = !(tiles[k].open() && tiles[k + 1].open() && tiles[k + wide_].open() && tiles[k + wide_ + 1].open())
+                if !any {
+                    let bits = 0u32
+                    for y in (j * STEP)..std.num.min((j + 1) * STEP, size) {
+                        for at in ((y * size + i * STEP) * 4)..((y * size + std.num.min((i + 1) * STEP, size)) * 4) { bits = bits | seen[at] }
+                    }
+                    any = bits != 0
+                }
+                full.push(any)
             }
         }
         for j in 0..size {
             for i in 0..size {
+                if !full[j / STEP * wide_ + i / STEP] {
+                    to += 3
+                    continue
+                }
                 let at = (j * size + i) * 4
-                if (seen[at] | seen[at + 1] | seen[at + 2] | seen[at + 3]) == 0u32 {
-                    let px = i.to_f64() + 0.5 - c0
-                    let py = c0 - j.to_f64() - 0.5
-                    if px * px + py * py >= c0 * c0 {
-                        for q in 0..3u64 { image[to + q] = blank[q] }
+                let tile = j / STEP * wide_ + i / STEP
+                let ta = tiles[tile]
+                let tb = tiles[tile + 1]
+                let tc = tiles[tile + wide_]
+                let td = tiles[tile + wide_ + 1]
+                let plain = ta.plain && tb.plain && tc.plain && td.plain
+                let bright = 1.0f64
+                if plain {
+                    let fx = ((i % STEP).to_f64() + 0.5) / STEP.to_f64()
+                    let fy = ((j % STEP).to_f64() + 0.5) / STEP.to_f64()
+                    bright = (ta.k * (1.0 - fx) + tb.k * fx) * (1.0 - fy) + (tc.k * (1.0 - fx) + td.k * fx) * fy
+                    if (seen[at] | seen[at + 1] | seen[at + 2] | seen[at + 3]) == 0u32 {
+                        let c = if bright > 0.999 { empty } else { ramp[(bright * 1024.0 + 0.5).to_u64()] }
+                        image[to] = (c.x * 255.0 + 0.5).to_u8()
+                        image[to + 1] = (c.y * 255.0 + 0.5).to_u8()
+                        image[to + 2] = (c.z * 255.0 + 0.5).to_u8()
                         to += 3
                         continue
                     }
+                }
+                let one = seen[at]
+                if one != 0u32 && ((one ^ seen[at + 1]) | (one ^ seen[at + 2]) | (one ^ seen[at + 3]) | (one ^ lattice.id[tile]) | (one ^ lattice.id[tile + 1]) | (one ^ lattice.id[tile + wide_]) | (one ^ lattice.id[tile + wide_ + 1])) == 0u32 {
+                    // Well inside one triangle, only the edge of a shadow needs a look at every pixel.
+                    let fx = (((i % STEP).to_f64() + 0.5 - DX[0]) / STEP.to_f64()).to_f32()
+                    let fy = (((j % STEP).to_f64() + 0.5 - DY[0]) / STEP.to_f64()).to_f32()
+                    let c = blend(lattice.shade, tile, wide_, fx, fy)
+                    let n = lattice.at[tile].n
+                    if n.dot(light.sun.z) > 0.0 {
+                        let px = i.to_f64() + 0.5 - c0
+                        let py = c0 - j.to_f64() - 0.5
+                        let t = tris[(one - 1).to_u64()]
+                        let dir = x.mul(px / zoom + mx).add(y.mul(py / zoom + my)).add(z)
+                        let up = t.ab.cross(t.ac)
+                        let p = eye.add(dir.mul(t.a.sub(eye).dot(up) / dir.dot(up)))
+                        c = c + blend(lattice.sun, tile, wide_, fx, fy) * std.simd.f32x4.splat(light.sunny(p.add(n.mul(reach * 0.004)), reach * 0.003).to_f32())
+                    }
+                    let zero = std.simd.f32x4.splat(0.0f32)
+                    let got = std.simd.f32x4.to_array(std.simd.f32x4.sqrt(std.simd.f32x4.min(std.simd.f32x4.max(c, zero), std.simd.f32x4.splat(3.99f32))) * std.simd.f32x4.splat(2048.0f32))
+                    image[to] = bytes[got[0].to_u64()]
+                    image[to + 1] = bytes[got[1].to_u64()]
+                    image[to + 2] = bytes[got[2].to_u64()]
+                    to += 3
+                    continue
                 }
                 let sum = v3(0.0, 0.0, 0.0)
                 let s = 0u64
@@ -458,16 +571,12 @@ priv fn tones() -> Vec<f64> {
                     let py = c0 - j.to_f64() - sy / n
                     let dir = x.mul(px / zoom + mx).add(y.mul(py / zoom + my)).add(z).unit()
                     let got = if id == 0 {
-                        // The floor fades out before the edge of the picture, so no shadow is cut off.
-                        let off = std.f64.sqrt(px * px + py * py) / c0
-                        if off >= 1.0 || dir.y > -0.02 { empty } else {
-                            let k = ground(pool, wide, span, mid, floor, light, eye, dir)
-                            if k > 0.999 { empty } else { toned(table, back.mul(1.0 + (k - 1.0) * (1.0 - std.f64.smoothstep(0.62, 1.0, off)))) }
-                        }
+                        let k = if plain { bright } else { ground(pool, wide, span, mid, floor, light, view, px + c0, c0 - py, true).k }
+                        if k > 0.999 { empty } else { ramp[(k * 1024.0 + 0.5).to_u64()] }
                     } else {
                         let t = tris[(id - 1).to_u64()]
                         let h = meet(t, eye, dir)
-                        toned(table, shade(h, looks[t.look], light, lattice.read(i, j, h, light), dir))
+                        toned(table, shade(h, looks[t.look], light.on(h.p, h.n, lattice.read(i, j, h, light)), dir))
                     }
                     sum = sum.add(got.mul(n))
                 }
@@ -481,24 +590,46 @@ priv fn tones() -> Vec<f64> {
     out.b.push_bytes(image)
 }
 
-/// How much light the floor still gets where a line of sight meets it.
-@overflow(wrap) priv fn ground(pool: [f64], wide: u64, span: f64, mid: V3, floor: f64, light: Light, eye: V3, dir: V3) -> f64 {
-    let far = (floor - eye.y) / dir.y
-    if far <= 0.0 { return 1.0 }
-    let p = eye.add(dir.mul(far))
+/// Where a picture is taken from: the pixel `c0, c0` looks along `z`, moved over by `mx, my`.
+@derive(Copy)
+struct View { eye: V3, x: V3, y: V3, z: V3, zoom: f64, mx: f64, my: f64, c0: f64 }
+
+/// How bright the floor is at a point of the picture, and whether the sun is sure to reach it.
+@derive(Copy)
+struct Tile { k: f64, plain: bool }
+
+priv fn Tile.open(t: Tile) -> bool { t.plain && t.k > 0.999 }
+
+/// The light the floor gets where a line of sight meets it. It fades to the open floor's before the edge of the
+/// picture, so no shadow is cut off. Without `sure`, a point the sun may not reach is only marked as not plain.
+@overflow(wrap) priv fn ground(pool: [f64], wide: u64, span: f64, mid: V3, floor: f64, light: Light, w: View, i: f64, j: f64, sure: bool) -> Tile {
+    let open = Tile { k: 1.0, plain: true }
+    let px = i - w.c0
+    let py = w.c0 - j
+    let off = std.f64.sqrt(px * px + py * py) / w.c0
+    if off >= 1.0 { return open }
+    let dir = w.x.mul(px / w.zoom + w.mx).add(w.y.mul(py / w.zoom + w.my)).add(w.z).unit()
+    if dir.y > -0.02 { return open }
+    let far = (floor - w.eye.y) / dir.y
+    if far <= 0.0 { return open }
+    let p = w.eye.add(dir.mul(far))
     let u = ((p.x - mid.x) / span * 0.5 + 0.5) * wide.to_f64() - 0.5
     let v = ((p.z - mid.z) / span * 0.5 + 0.5) * wide.to_f64() - 0.5
     let edge = wide.to_f64() - 1.001
-    if u < 0.0 || v < 0.0 || u > edge || v > edge { return 1.0 }
-    let i = u.to_u64()
-    let j = v.to_u64()
-    let fu = u - i.to_f64()
-    let fv = v - j.to_f64()
-    let a = pool[j * wide + i] * (1.0 - fu) + pool[j * wide + i + 1] * fu
-    let b = pool[(j + 1) * wide + i] * (1.0 - fu) + pool[(j + 1) * wide + i + 1] * fu
+    if u < 0.0 || v < 0.0 || u > edge || v > edge { return open }
+    let sun = 1.0f64
+    if light.shaded(p) {
+        if !sure { return Tile { k: 1.0, plain: false } }
+        sun = light.sunny(p, light.reach * 0.003)
+    }
+    let iu = u.to_u64()
+    let iv = v.to_u64()
+    let fu = u - iu.to_f64()
+    let fv = v - iv.to_f64()
+    let a = pool[iv * wide + iu] * (1.0 - fu) + pool[iv * wide + iu + 1] * fu
+    let b = pool[(iv + 1) * wide + iu] * (1.0 - fu) + pool[(iv + 1) * wide + iu + 1] * fu
     let sky = std.f64.min(a * (1.0 - fv) + b * fv, 1.0)
-    let sun = light.sunny(p, light.reach * 0.003)
-    0.55 * sky + 0.45 * sun
+    Tile { k: 1.0 + (0.55 * sky + 0.45 * sun - 1.0) * (1.0 - std.f64.smoothstep(0.62, 1.0, off)), plain: true }
 }
 
 @overflow(wrap) priv fn mark(mut depth: [f32], mut seen: [u32], size: u64, a: V3, b: V3, c: V3, id: u32) {
@@ -516,8 +647,27 @@ priv fn tones() -> Vec<f64> {
     let vy = (b.x - a.x) * k
     let gx = ux * (b.z - a.z) + vx * (c.z - a.z)
     let gy = uy * (b.z - a.z) + vy * (c.z - a.z)
+    let edges: [(V3, V3); 3] = [(a, b), (b, c), (c, a)]
     for y in y0..y1 {
-        for x in x0..x1 {
+        // The part of the row between the triangle's sides.
+        let top = y.to_f64()
+        let left = 1.0e30
+        let right = -1.0e30
+        for e in 0..3u64 {
+            let (p, q) = edges[e]
+            let l = std.f64.max(std.f64.min(p.y, q.y), top)
+            let h = std.f64.min(std.f64.max(p.y, q.y), top + 1.0)
+            if l > h { continue }
+            let run = if (q.y - p.y).abs() < 1.0e-9 { 0.0 } else { (q.x - p.x) / (q.y - p.y) }
+            let xl = if run == 0.0 { p.x } else { p.x + (l - p.y) * run }
+            let xh = if run == 0.0 { q.x } else { p.x + (h - p.y) * run }
+            left = std.f64.min(left, std.f64.min(xl, xh))
+            right = std.f64.max(right, std.f64.max(xl, xh))
+        }
+        if left > right { continue }
+        let from = std.num.max(x0, std.f64.max(left, 0.0).to_u64())
+        let to = std.num.min(x1, std.f64.max(right + 1.0, 0.0).to_u64())
+        for x in from..to {
             let px = x.to_f64() - a.x
             let py = y.to_f64() - a.y
             let u = px * ux + py * uy
