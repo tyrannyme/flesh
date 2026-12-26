@@ -118,4 +118,28 @@ pub fn measure(m: Mesh, mut out: Block) {
     for x in [low.x, low.y, low.z, high.x, high.y, high.z, m.volume(), area] { out.f.push(x) }
     out.i.push(open)
     out.i.push(sides.to_i32())
+    // How many separate pieces: corners that share a face share a piece.
+    let up = Vec.with_capacity<u64>(m.verts())
+    for v in 0..m.verts() { up.push(v) }
+    let used = Vec.filled<bool>(m.verts(), false)
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            used[m.corners[c]] = true
+            let a = top_of(mut up, m.corners[m.starts[f]])
+            let b = top_of(mut up, m.corners[c])
+            up[b] = a
+        }
+    }
+    let pieces: i32 = 0
+    for v in 0..m.verts() { if used[v] && up[v] == v { pieces += 1 } }
+    out.i.push(pieces)
+}
+
+priv fn top_of(mut up: [u64], v: u64) -> u64 {
+    let k = v
+    while up[k] != k {
+        up[k] = up[up[k]]
+        k = up[k]
+    }
+    k
 }

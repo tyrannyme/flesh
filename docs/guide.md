@@ -16,6 +16,10 @@ export default { seat, legs, back };
 the size of the model and of every part, and a line starting with `!` for what looks like a mistake. **Open the picture
 every time.** A run takes about a second.
 
+For a closer look, `modeler chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
+does the same for a place: x, y, z and how many metres across. `--only legs,seat` draws those parts alone, to see what the
+others hide.
+
 ## How it thinks
 
 - Metres. Y is up, the front faces +Z, and +X is on the right in the front view. The model stands on y = 0.

@@ -1,15 +1,24 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import type { Point } from "./shape.ts";
 
 const began = performance.now();
 const args = process.argv.slice(2);
+const values: Record<string, string> = {};
+for (const flag of ["--close", "--only"]) {
+  const at = args.indexOf(flag);
+  if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
+}
 const file = args.find((a) => !a.startsWith("-"));
 if (!file || args.includes("--help")) {
   console.log(`modeler: a script in, a model out.
 
   modeler chair.ts     writes chair.glb, and chair.png with the model from four sides
   modeler guide        every word a script can use
+
+  --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
+  --only door,frame    also a picture of these parts alone, to see what the others hide
 `);
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
 }
@@ -21,7 +30,7 @@ const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
 const { picture } = await import("./picture.ts");
 const { png } = await import("./png.ts");
-const { check, metres } = await import("./check.ts");
+const { check, flat, metres } = await import("./check.ts");
 const clock = performance.now.bind(performance);
 steady();
 try {
@@ -36,13 +45,40 @@ try {
   const big = Math.max(...size);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
   console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${(bytes.length / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
-  if (list.length > 1) {
+  {
     const wide = Math.min(28, Math.max(...list.map((p) => p.name.length)));
-    for (const p of list.slice(0, 24)) console.log(`  ${p.name.padEnd(wide)}  ${by(p.size)}  from ${metres(p.low, big)} to ${metres(p.high, big)} high`);
+    for (const p of list.slice(0, 24)) {
+      const facts = [`${by(p.size)}`, `from ${metres(p.low, big)} to ${metres(p.high, big)} high`, `${p.triangles.toLocaleString("en")} triangles`, `${p.closed ? "closed" : "open"}${p.pieces > 1 ? `, ${p.pieces} pieces` : ""}`];
+      if (p.materials.length) facts.push(p.materials.join(", "));
+      if (p.origin.some((x) => x !== 0)) facts.push(`turns at ${p.origin.map((x) => metres(x, big)).join(", ")}`);
+      console.log(`  ${p.name.padEnd(wide)}  ${facts.join("  ")}`);
+    }
     if (list.length > 24) console.log(`  and ${list.length - 24} more parts`);
   }
+  const drawn = [`${to}.png`];
+  if (Object.keys(values).length) {
+    const all = flat(parts);
+    const named = (text: string) =>
+      text.split(",").flatMap((n) => {
+        const found = all.filter((p) => p.name === n || p.name.startsWith(`${n}.`) || p.name.endsWith(`.${n}`));
+        if (!found.length) throw new Error(`There is no part named ${n}. The parts are ${all.map((p) => p.name).join(", ")}.`);
+        return found;
+      });
+    const only = values["--only"] ? named(values["--only"]).map((p) => ({ name: p.name, shape: p.shape, parts: [] })) : parts;
+    const place = values["--close"]?.split(",").map(Number);
+    let frame;
+    if (place?.length === 4 && place.every(Number.isFinite)) {
+      const [x, y, z, wide] = place as [number, number, number, number];
+      frame = { low: [x - wide / 2, y - wide / 2, z - wide / 2] as Point, high: [x + wide / 2, y + wide / 2, z + wide / 2] as Point };
+    } else if (values["--close"]) {
+      const near = named(values["--close"]).map((p) => p.shape.bounds);
+      frame = { low: [0, 1, 2].map((a) => Math.min(...near.map((b) => b.low[a]!))) as Point, high: [0, 1, 2].map((a) => Math.max(...near.map((b) => b.high[a]!))) as Point };
+    }
+    fs.writeFileSync(`${to}-close.png`, png(picture(only, frame ? { frame } : {})));
+    drawn.push(`${to}-close.png`);
+  }
   for (const note of notes) console.log(`! ${note}`);
-  console.log(`${to}.glb\n${to}.png`);
+  console.log(`${to}.glb\n${drawn.join("\n")}`);
 } catch (error) {
   const { explain } = await import("./help.ts");
   const e = error as Error;

@@ -1,8 +1,8 @@
-import { call, op } from "./kernel.ts";
+import { call, MATERIAL, op } from "./kernel.ts";
 import type { Part } from "./glb.ts";
-import type { Shape } from "./shape.ts";
+import { materials, type Point, type Shape } from "./shape.ts";
 
-const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
+export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
 
 /** A length people can read, to the millimetre or finer on something small. */
@@ -13,7 +13,7 @@ export const metres = (x: number, size = 1): string => {
 
 export interface Report {
   size: readonly [number, number, number];
-  parts: { name: string; size: readonly [number, number, number]; low: number; high: number }[];
+  parts: { name: string; size: readonly [number, number, number]; low: number; high: number; triangles: number; pieces: number; closed: boolean; materials: string[]; origin: Point }[];
   /** What is probably not meant, in plain words. */
   notes: string[];
 }
@@ -31,12 +31,14 @@ export function check(parts: Part[]): Report {
   const size = [high[0]! - low[0]!, high[1]! - low[1]!, high[2]! - low[2]!] as const;
   const big = Math.max(...size);
   const notes: string[] = [];
+  const facts: { triangles: number; pieces: number; closed: boolean }[] = [];
   const n = (x: number) => `${metres(x, big)} m`;
   if (Math.abs(low[1]!) > big * 0.005) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
   for (const [i, { name, shape }] of all.entries()) {
     const r = call(op.measure, [], [], [shape.mesh]);
     const volume = r.f[6]!;
     const open = r.i[0]!;
+    facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !open });
     if (!open && volume < 0) notes.push(`${name} is inside out: its faces look inward.`);
     if (all.length > 1) {
       // Boxes that stay apart are certain to leave a gap. Ones that meet may still.
@@ -53,7 +55,10 @@ export function check(parts: Part[]): Report {
   }
   return {
     size,
-    parts: all.map(({ name, shape }) => ({ name, size: shape.size, low: shape.bounds.low[1], high: shape.bounds.high[1] })),
+    parts: all.map(({ name, shape }, i) => ({
+      name, size: shape.size, low: shape.bounds.low[1], high: shape.bounds.high[1], ...facts[i]!, origin: shape.origin,
+      materials: [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])].map((k) => materials[k]!.name).filter(Boolean),
+    })),
     notes,
   };
 }

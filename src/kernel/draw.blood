@@ -381,7 +381,9 @@ priv fn tones() -> Vec<f64> {
     let views = r.count()
     let looks = Vec.new<Look>()
     // Fitted, the model fills every picture. Otherwise it keeps one size from every side, for turning it.
-    let fitted = r.int() != 0
+    // With 2, a box of the model fills them.
+    let framing = r.int()
+    let fitted = framing != 0
     let count = r.count()
     for _i in 0..count {
         let rough = r.num()
@@ -397,6 +399,8 @@ priv fn tones() -> Vec<f64> {
     let back = r.point()
     let eyes = Vec.new<V3>()
     for _i in 0..views { eyes.push(r.point().unit()) }
+    let frame = Vec.new<V3>()
+    if framing == 2 { for _i in 0..8 { frame.push(r.point()) } }
     let m = r.mesh()
 
     let normals = m.corner_normals()
@@ -556,8 +560,8 @@ priv fn tones() -> Vec<f64> {
         let x1 = -1.0e30
         let y0 = 1.0e30
         let y1 = -1.0e30
-        for v in 0..m.verts() {
-            let p = m.at(v).sub(eye)
+        for v in 0..(if framing == 2 { frame.len() } else { m.verts() }) {
+            let p = (if framing == 2 { frame[v] } else { m.at(v) }).sub(eye)
             let w = 1.0 / p.dot(z)
             let sx = p.dot(x) * w
             let sy = p.dot(y) * w

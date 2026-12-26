@@ -75,3 +75,17 @@ test "rounding both sides of a thin wall leaves the wall" {
         assert m.corner(t[k * 3 + 1]).sub(a).cross(m.corner(t[k * 3 + 2]).sub(a)).dot(flat[owner[t[k * 3]]]) > -1.0e-9
     }
 }
+
+test "a short piece of an edge does not hold back the rounding" {
+    // A slab with a notch, whose floor has an extra vertex 0.01 from the notch's wall, a hair off the straight line.
+    let m = prism([-1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.3, 1.0, 0.3, 0.6, 0.29, 0.6005, -0.3, 0.6, -0.3, 1.0, -1.0, 1.0], 1.0)
+    let out = bevel(m, 0.05, 2, 40.0, true)
+    assert sound(out)
+    // Nothing is left at the sharp lip of the notch's floor.
+    let high = 0.0f64
+    for v in 0..m.verts() { high = std.f64.max(high, m.at(v).z) }
+    for v in 0..out.verts() {
+        let p = out.at(v)
+        if p.y > 0.57 && p.y < 0.64 && p.x.abs() < 0.29 { assert p.z < high - 0.01 }
+    }
+}

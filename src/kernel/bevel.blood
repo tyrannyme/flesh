@@ -15,63 +15,28 @@ pub const SOFT: i32 = 7
 /// One end of a cut edge: the points across it, from the face the corner is in to the face beyond.
 struct End { row: Vec<u64> }
 
-pub fn bevel(m: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mesh {
-    let twin = m.twins()
-    let owner = m.owners()
-    let flat = m.normals()
+pub fn bevel(source: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mesh {
+    let m = source.clone()
+    let g = Rings.of(m, over)
+    if !g.any || width <= 0.0 { return m }
+    // A cut can leave a side far shorter than the distance, on an edge that hardly turns there. It would hold back everything
+    // around it, so it goes first.
+    for _pass in 0..8 {
+        let less = crowded(m, g, width)
+        if less.verts() == 0 { break }
+        m = less
+        g = Rings.of(m, over)
+    }
+    let twin = g.twin
+    let owner = g.owner
+    let flat = g.flat
     let n = m.corners.len()
-    let bend = std.f64.cos(over * TURN / 360.0)
-    let hard = m.find(SHARP)
-    let cut = Vec.filled<bool>(n, false)
-    let any = false
-    for c in 0..n {
-        let t = twin[c]
-        if t == NONE { continue }
-        let sharp = flat[owner[c]].dot(flat[owner[t]]) < bend
-        if hard is .Some(l) { if m.layers[l].data[c] != 0.0 { sharp = true } }
-        if sharp && m.corner(c).sub(m.corner(t)).length() > 0.0 {
-            cut[c] = true
-            any = true
-        }
-    }
-    if !any || width <= 0.0 { return m.clone() }
-
-    // The corners around every vertex, counter-clockwise from outside. A vertex where two surfaces touch has a ring for each.
-    let ring_of = Vec.filled<u64>(n, NONE)
-    let ring_start: Vec<u64> = [0]
-    let ring = Vec.with_capacity<u64>(n)
-    let open = Vec.new<bool>()
-    for c in 0..n {
-        if ring_of[c] != NONE { continue }
-        let begin = c
-        let whole = false
-        while true {
-            let t = twin[begin]
-            if t == NONE { break }
-            let back = after(m, owner, t)
-            if back == c {
-                whole = true
-                break
-            }
-            begin = back
-        }
-        if whole { begin = c }
-        let id = open.len()
-        let k = begin
-        while true {
-            ring.push(k)
-            ring_of[k] = id
-            let t = twin[before(m, owner, k)]
-            if t == NONE || t == begin { break }
-            k = t
-        }
-        ring_start.push(ring.len())
-        open.push(!whole)
-    }
-
-    // How far a corner's point moves for a distance of 1.
-    let shift = Vec.filled<V3>(n, v3(0.0, 0.0, 0.0))
-    for r in 0..open.len() { aim(m, owner, cut, ring[ring_start[r]..ring_start[r + 1]], open[r], mut shift) }
+    let cut = g.cut
+    let ring_of = g.ring_of
+    let ring_start = g.ring_start
+    let ring = g.ring
+    let open = g.open
+    let shift = g.shift
 
     // Distances, less where a side would turn inside out.
     let room = Vec.filled<f64>(open.len(), width)
@@ -269,6 +234,183 @@ pub fn bevel(m: Mesh, width: f64, steps: u64, over: f64, soft: bool) -> Mesh {
         }
     }
     for k in 0..patches.len() { fill(mut out, patches[k], patch_side[k], steps, patch_from[k], soft) }
+    out.done()
+}
+
+/// The edges to cut, the corners around every vertex, and which way they move.
+struct Rings {
+    twin: Vec<u64>
+    owner: Vec<u64>
+    flat: Vec<V3>
+    cut: Vec<bool>
+    any: bool
+    ring_of: Vec<u64>
+    ring_start: Vec<u64>
+    ring: Vec<u64>
+    open: Vec<bool>
+    shift: Vec<V3>
+}
+
+priv fn Rings.of(m: Mesh, over: f64) -> Rings {
+    let twin = m.twins()
+    let owner = m.owners()
+    let flat = m.normals()
+    let n = m.corners.len()
+    let bend = std.f64.cos(over * TURN / 360.0)
+    let hard = m.find(SHARP)
+    let cut = Vec.filled<bool>(n, false)
+    let any = false
+    for c in 0..n {
+        let t = twin[c]
+        if t == NONE { continue }
+        let sharp = flat[owner[c]].dot(flat[owner[t]]) < bend
+        if hard is .Some(l) { if m.layers[l].data[c] != 0.0 { sharp = true } }
+        if sharp && m.corner(c).sub(m.corner(t)).length() > 0.0 {
+            cut[c] = true
+            any = true
+        }
+    }
+
+    // The corners around every vertex, counter-clockwise from outside. A vertex where two surfaces touch has a ring for each.
+    let ring_of = Vec.filled<u64>(n, NONE)
+    let ring_start: Vec<u64> = [0]
+    let ring = Vec.with_capacity<u64>(n)
+    let open = Vec.new<bool>()
+    for c in 0..n {
+        if ring_of[c] != NONE { continue }
+        let begin = c
+        let whole = false
+        while true {
+            let t = twin[begin]
+            if t == NONE { break }
+            let back = after(m, owner, t)
+            if back == c {
+                whole = true
+                break
+            }
+            begin = back
+        }
+        if whole { begin = c }
+        let id = open.len()
+        let k = begin
+        while true {
+            ring.push(k)
+            ring_of[k] = id
+            let t = twin[before(m, owner, k)]
+            if t == NONE || t == begin { break }
+            k = t
+        }
+        ring_start.push(ring.len())
+        open.push(!whole)
+    }
+
+    // How far a corner's point moves for a distance of 1.
+    let shift = Vec.filled<V3>(n, v3(0.0, 0.0, 0.0))
+    for r in 0..open.len() { aim(m, owner, cut, ring[ring_start[r]..ring_start[r + 1]], open[r], mut shift) }
+    Rings { twin: twin, owner: owner, flat: flat, cut: cut, any: any, ring_of: ring_of, ring_start: ring_start, ring: ring, open: open, shift: shift }
+}
+
+/// The mesh without the vertices that stand too close to the next one along an edge to cut, where the edge hardly turns and no
+/// face tilts by losing them. An empty mesh if there are none.
+@overflow(wrap) priv fn crowded(m: Mesh, g: Rings, width: f64) -> Mesh {
+    let into = Vec.filled<u64>(m.verts(), NONE)
+    let held = Vec.filled<bool>(m.verts(), false)
+    let found = false
+    for r in 0..g.open.len() {
+        if g.open[r] { continue }
+        let list = g.ring[g.ring_start[r]..g.ring_start[r + 1]]
+        let v = m.corners[list[0]]
+        // The next vertices along its two cut edges.
+        let ways: [u64; 2] = [NONE, NONE]
+        let cuts = 0u64
+        for c in list {
+            if !g.cut[c] { continue }
+            if cuts < 2 { ways[cuts] = c }
+            cuts += 1
+        }
+        if cuts != 2 { continue }
+        for w in 0..2u64 {
+            let c = ways[w]
+            let d = after(m, g.owner, c)
+            let u = m.corners[d]
+            let far = m.corners[after(m, g.owner, ways[1 - w])]
+            let here = m.at(v)
+            let there = m.at(u)
+            let long = there.sub(here).length()
+            if long >= width || u == far { continue }
+            let dir = there.sub(here).mul(1.0 / long)
+            // The room both ends ask for on this side, seen from either face.
+            let t = g.twin[c]
+            let e = after(m, g.owner, t)
+            let need = std.f64.max(
+                std.f64.max(g.shift[c].dot(dir), 0.0) + std.f64.max(-g.shift[d].dot(dir), 0.0),
+                std.f64.max(g.shift[e].dot(dir), 0.0) + std.f64.max(-g.shift[t].dot(dir), 0.0))
+            if need * width <= long * 0.96 { continue }
+            let line = m.at(far).sub(there)
+            let off = line.cross(here.sub(there)).length() / std.f64.max(line.length(), 1.0e-300)
+            if off > width * 0.15 || line.dot(here.sub(there)) <= 0.0 { continue }
+            let fine = !held[v] && !held[u]
+            for k in list {
+                if !fine { break }
+                let f = g.owner[k]
+                let first = m.starts[f]
+                let count = m.starts[f + 1] - first
+                let sum = v3(0.0, 0.0, 0.0)
+                let has = 0u64
+                for q in 0..count {
+                    let a = m.corners[first + q]
+                    let b = m.corners[first + (q + 1) % count]
+                    if a == u { has += 1 }
+                    if held[a] { fine = false }
+                    let pa = (if a == v { there } else { m.at(a) }).sub(there)
+                    let pb = (if b == v { there } else { m.at(b) }).sub(there)
+                    sum = sum.add(pa.cross(pb))
+                }
+                let beside = f == g.owner[c] || f == g.owner[t]
+                if beside && has == 1 && count == 3 { continue }
+                if has != (if beside { 1u64 } else { 0u64 }) || sum.length() <= 0.0 || sum.unit().dot(g.flat[f]) < 0.985 { fine = false }
+            }
+            // Two vertices with another neighbour in common would fold the surface onto itself.
+            if fine {
+                for k in list {
+                    let x = m.corners[after(m, g.owner, k)]
+                    if x == u { continue }
+                    for q in g.ring[g.ring_start[g.ring_of[d]]..g.ring_start[g.ring_of[d] + 1]] {
+                        if m.corners[after(m, g.owner, q)] != x { continue }
+                        let near = false
+                        for f in [g.owner[c], g.owner[t]] { if m.starts[f + 1] - m.starts[f] == 3 { for z in m.starts[f]..m.starts[f + 1] { if m.corners[z] == x { near = true } } } }
+                        if !near { fine = false }
+                    }
+                }
+            }
+            if !fine { continue }
+            into[v] = u
+            found = true
+            for k in list {
+                let f = g.owner[k]
+                for q in m.starts[f]..m.starts[f + 1] { held[m.corners[q]] = true }
+            }
+            break
+        }
+    }
+    if !found { return Mesh.empty() }
+    let out = Builder.new(m)
+    let now = Vec.filled<u64>(m.verts(), NONE)
+    for v in 0..m.verts() { if into[v] == NONE { now[v] = out.vert(m.at(v), v) } }
+    let loop_ = Vec.new<u64>()
+    let from = Vec.new<u64>()
+    for f in 0..m.faces() {
+        loop_.clear()
+        from.clear()
+        for c in m.starts[f]..m.starts[f + 1] {
+            let v = m.corners[c]
+            // Where both are in the face, the one that stays gives the colour.
+            if into[v] != NONE && (m.corners[after(m, g.owner, c)] == into[v] || m.corners[before(m, g.owner, c)] == into[v]) { continue }
+            loop_.push(now[if into[v] == NONE { v } else { into[v] }])
+            from.push(c)
+        }
+        out.face(loop_, from, f, false)
+    }
     out.done()
 }
 
