@@ -193,7 +193,8 @@ grain, scratches, stitches, hammered steel. A thousandth of the model's size is 
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. `here.material.name` says what is being painted, and
 `paint(model, f, 1024)` paints all the parts of a model in one picture. Join what belongs together first, colour its parts, and
 paint once: one picture for a whole prop is best. Keep it quiet: broad, soft changes read better in a game than speckles.
-Hard shapes, such as a stripe or a badge, come out sharper as geometry.
+What has an edge is a shape, not paint: the cuts in a loaf, a mouth, a stripe, a badge. Make it, and lay it on with `.onto()`. Painted, it
+turns soft, because the whole model shares one picture.
 
 `lathe` and `loft` take `colors`: one for each point or ring to blend between them, or one fewer, for each step, to get clean
 bands. A list in place of a colour repeats around it:
@@ -235,6 +236,8 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 
 - **Silhouette first.** It should be known by its outline. Get the big forms and their proportions right, look, and only
   then add detail. Push proportions a little further than life.
+- **One idea of its own.** What does nobody else's have? A sign whose top edge rises like a loaf, a lamp that leans, a hat worn too low.
+  One such choice in the big forms does more than ten small details.
 - **No bare boxes.** Real things have soft edges: `.round()` nearly everything, by 2 to 8% of its thickness. A sharp edge
   is a choice.
 - **Parts go into each other.** Sink them a little. Nothing floats, nothing only touches, and nothing lies flush: two

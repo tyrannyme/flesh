@@ -262,7 +262,8 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         // most of it.
         color = darker(darker(color, v3(0.4, 0.34, 0.3), shade * 0.45), v3(0.16, 0.14, 0.12), grime * 0.82)
     } else {
-        color = deeper(color, step(wide, 0.35, 0.9) * 0.22 * w.strong * holds)
+        // Paint and plastic are wiped clean. What is raw takes stains.
+        color = deeper(color, step(wide, 0.35, 0.9) * (if m.kind == 0 { 0.08 } else { 0.22 }) * w.strong * holds)
         // Lighter, and still its own colour. Leather gets a shine there.
         let lift = 1.0 + 0.55 * rubbed
         color = v3(color.x * lift + 0.012 * rubbed, color.y * lift + 0.01 * rubbed, color.z * lift + 0.008 * rubbed)

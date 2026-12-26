@@ -178,7 +178,7 @@ export function text(words: string, height: number, depth: number, options: { fo
   if (!(height > 0) || !(depth > 0)) throw new Error("text: height and depth have to be more than 0: text(\"BREAD\", 0.1, 0.02).");
   const f = facing(options.font);
   const k = height / f.tall;
-  const steps = Math.max(1, Math.round(options.steps ?? 3));
+  const steps = Math.max(1, Math.round(options.steps ?? 6));
   const letters: Shape[] = [];
   words.split("\n").forEach((line, row) => {
     const glyphs = [...line].map((letter) => {
