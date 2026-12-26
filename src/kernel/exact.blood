@@ -212,7 +212,7 @@ pub struct Exact {
 const TINY: f64 = 8.881784197001252e-16
 pub const GRID: f64 = 4398046511104.0
 /// A rounded place further off than this is worked out exactly.
-const LOOSE: f64 = 0.03125
+const LOOSE: f64 = 0.25
 
 pub fn Exact.new(room: u64) -> Exact {
     let size = 64u64
@@ -375,7 +375,7 @@ pub fn Exact.crossing(mut g: Exact, a: u64, b: u64, q: u64) -> u64 {
     let den = su.abs() + sw.abs()
     let t = su.abs() / den
     let d = w.p.sub(u.p)
-    let et = 4.0 * (eu + ew) / den
+    let et = 2.0 * (eu + ew) / den
     let e = et * most(d) + 2.0 * (u.e + w.e) + TINY * (most(u.p) + most(w.p))
     let p = u.p.add(d.mul(t))
     let sure = 0u64
@@ -641,6 +641,7 @@ pub fn Exact.leans(mut g: Exact, q: u64, axis: u64) -> i32 {
 pub fn Exact.along(mut g: Exact, a: u64, b: u64) -> (u64, i32) {
     let p = g.flats[a]
     let q = g.flats[b]
+    if a == b || (p.level < 3 && p.level == q.level) { return (0, 0) }
     let c = p.n.cross(q.n)
     let x = c.x.abs()
     let y = c.y.abs()

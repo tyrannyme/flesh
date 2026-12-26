@@ -340,7 +340,7 @@ pub fn judge(seed: u64) -> Verdict {
     for how in 0..3i32 {
         let c = modeler.boolean(shapes, how)
         for w in c.wrong { if w == modeler.OPEN { return Verdict { why: "an input came out open", how: how } } }
-        if c.trouble > 0 { return Verdict { why: "trouble ${c.trouble}", how: how } }
+        if c.trouble > 0 || c.again > 0 { return Verdict { why: "trouble ${c.trouble}, again ${c.again}", how: how } }
         let f = flaw(c.mesh, size)
         if f.len() > 0 { return Verdict { why: move f, how: how } }
         f = strayed(c, shapes, how, size)

@@ -41,18 +41,55 @@ pub fn Boxes.new(move low: Vec<V3>, move high: Vec<V3>, part: [u64]) -> Boxes {
     }
     let size = std.f64.max(to.x - from.x, std.f64.max(to.y - from.y, to.z - from.z))
     let s = if size > 0.0 { 1023.0 / size } else { 0.0 }
+    // Each run of one part gets a tree of its own, so that most of it is never looked into. The runs go in a tree by place.
+    let runs = Vec.new<Run>()
     let keys = Vec.with_capacity<u64>(n)
-    for i in 0..n {
-        let p = b.low[i].add(b.high[i]).mul(0.5).sub(from).mul(s)
-        keys.push((apart3(p.x.to_u64()) << 2 | apart3(p.y.to_u64()) << 1 | apart3(p.z.to_u64())) << 32 | i)
+    let i = 0u64
+    while i < n {
+        let first = i
+        let low = b.low[i]
+        let high = b.high[i]
+        keys.clear()
+        while i < n && b.part[i] == b.part[first] {
+            let p = b.low[i].add(b.high[i]).mul(0.5).sub(from).mul(s)
+            keys.push(morton(p) << 32 | i)
+            low = low.least(b.low[i])
+            high = high.most(b.high[i])
+            i += 1
+        }
+        keys.sort_unstable()
+        for k in keys { b.order.push(k & 0xffffffff) }
+        runs.push(Run { key: morton(low.add(high).mul(0.5).sub(from).mul(s)), from: first, to: i })
     }
-    keys.sort_unstable()
-    for k in keys { b.order.push(k & 0xffffffff) }
-    let _root = b.grow(0, n)
+    runs.sort_by { (x: Run, y: Run) -> std.Ordering => if x.key != y.key { x.key.cmp(y.key) } else { x.from.cmp(y.from) } }
+    let _root = b.gather(runs, 0, runs.len())
     b
 }
 
-priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64) -> u64 {
+@derive(Copy)
+priv struct Run { key: u64, from: u64, to: u64 }
+
+@inline(always) @overflow(wrap) priv fn morton(p: V3) -> u64 { apart3(p.x.to_u64()) << 2 | apart3(p.y.to_u64()) << 1 | apart3(p.z.to_u64()) }
+
+/// A tree of the trees of some runs.
+priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64) -> u64 {
+    if to - from == 1 { return b.grow(runs[from].from, runs[from].to) }
+    let at = b.nodes.len()
+    let z = v3(0.0, 0.0, 0.0)
+    b.nodes.push(Node { low: z, high: z, from: runs[from].from, to: runs[from].from, right: 0, part: NONE })
+    let middle = (from + to) / 2
+    let l = b.gather(runs, from, middle)
+    let r = b.gather(runs, middle, to)
+    b.nodes[at].low = b.nodes[l].low.least(b.nodes[r].low)
+    b.nodes[at].high = b.nodes[l].high.most(b.nodes[r].high)
+    b.nodes[at].right = r
+    // How many boxes, to say which of two nodes to open.
+    b.nodes[at].to = b.nodes[at].from + (b.nodes[l].to - b.nodes[l].from) + (b.nodes[r].to - b.nodes[r].from)
+    if b.nodes[l].part == b.nodes[r].part { b.nodes[at].part = b.nodes[l].part }
+    at
+}
+
+@overflow(wrap) priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64) -> u64 {
     let at = b.nodes.len()
     let z = v3(0.0, 0.0, 0.0)
     b.nodes.push(Node { low: z, high: z, from: from, to: to, right: 0, part: NONE })
@@ -88,7 +125,7 @@ priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64) -> u64 {
 pub struct Pair { a: u64, b: u64 }
 
 /// Every two boxes that touch, once.
-pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
+@overflow(wrap) pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
     let out = Vec.with_capacity<Pair>(b.low.len() * 8)
     if b.nodes.len() == 0 { return out }
     let left: Vec<Pair> = [Pair { a: 0, b: 0 }]
@@ -138,7 +175,7 @@ pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
 }
 
 /// Every box that touches the one given.
-pub fn Boxes.touching(b: Boxes, low: V3, high: V3, mut out: Vec<u64>) {
+@overflow(wrap) pub fn Boxes.touching(b: Boxes, low: V3, high: V3, mut out: Vec<u64>) {
     out.clear()
     if b.nodes.len() == 0 { return }
     let left: Vec<u64> = [0]
