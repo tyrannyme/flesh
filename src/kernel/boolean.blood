@@ -1,0 +1,1122 @@
+namespace modeler
+
+// Joins, cuts and overlaps of any number of shapes at once. How it works:
+//
+//  1. Points go on a grid of 2^42 steps across the model, and points closer than a hair become one. A hair is a 134
+//     millionth of a point's distance from the origin, less than the 32-bit floats of a GLB can hold, so nobody sees it.
+//  2. A shape with a hole gets a flat face over it, and is reported. From here on every shape is closed.
+//  3. Faces that lie on each other to within a hair get one plane, exactly, whatever way they lean.
+//  4. Triangles that touch are found with a tree of boxes, and every plane is cut along all lines it shares with others.
+//     No sign is ever guessed: `exact.blood` answers in whole numbers when floats can't.
+//  5. One ray for each connected part counts how often each shape goes around it. Crossing a piece changes that by one, so
+//     every other place follows. Pieces with solid on one side only are the result.
+//  6. Pieces of one face become one face again. Points a hair apart become one, and thin slivers close up.
+//  7. Every step from 2 on keeps each edge used as often one way as the other, so pairing faces around edges and giving
+//     each fan of faces its own point always gives a closed surface.
+//
+// `arrange.blood` has 1 to 5, from Zhou, Grinspun, Zorin and Jacobson, 2016. This file has 6 and 7, which are our own.
+
+pub const UNION: i32 = 0
+/// The first shape without the others.
+pub const DIFFERENCE: i32 = 1
+pub const INTERSECTION: i32 = 2
+
+pub struct Carved {
+    mesh: Mesh
+    /// The shape and the face of it that each new face is a part of.
+    shape: Vec<u64>
+    face: Vec<u64>
+    /// For each shape that went in: `FINE`, `OPEN`, `INSIDE_OUT` or `NOT_A_PLACE`.
+    wrong: Vec<i32>
+    /// Not zero when something happened that the method rules out: a mistake in the engine. One bit for each place in the
+    /// code that looks.
+    trouble: u64
+}
+
+/// What a layer says where a shape doesn't have it.
+pub fn missing(id: i32, k: u64) -> f64 {
+    if id == COLOR { if k < 3 { 0.6 } else { 1.0 } } else if id == CREASE { 40.0 } else { 0.0 }
+}
+
+/// Joins shapes, takes all others from the first, or keeps what is in every one. Inside is where a shape goes around at
+/// least once, so shapes may overlap themselves. Closed shapes give a closed result.
+pub fn boolean(shapes: [Mesh], how: i32) -> Carved {
+    let j = Job.new(shapes)
+    j.close(shapes.len())
+    j.cut_up()
+    let pairs = j.tree.pairs()
+    j.share(pairs)
+    j.settle()
+    j.meet(pairs)
+    j.pieces()
+    let s = j.wind(how, shapes.len())
+    let k = Skin.new(mut j, s, how)
+    k.tidy()
+    k.straighten(j)
+    k.faces(j)
+    k.sew()
+    k.dress(j, shapes)
+}
+
+/// An edge of a part, with the part on its left.
+@derive(Copy)
+struct Rope { a: u64, b: u64, part: u64 }
+
+/// The surface of the result, as parts of input faces.
+struct Skin {
+    /// Where each point is, in grid steps, a hair there, and whether it came in with a shape.
+    at: Vec<V3>
+    hair: Vec<f64>
+    old: Vec<bool>
+    ropes: Vec<Rope>
+    // For each part, a triangle it comes from, its face, and whether it faces the way that face did.
+    tri: Vec<u64>
+    face: Vec<u64>
+    turned: Vec<bool>
+    normal: Vec<V3>
+    // The new faces: points, the old corner each is or `NONE`, and the part.
+    starts: Vec<u64>
+    points: Vec<u64>
+    corner: Vec<u64>
+    part: Vec<u64>
+    /// The new point at each corner, and the old point of each new one.
+    vert: Vec<u64>
+    from: Vec<u64>
+    trouble: u64
+}
+
+// 6. One face again
+
+/// Whether the corners of a face are too far off one plane for its pieces to be one face.
+priv fn Job.folded(j: Job, f: u64) -> bool {
+    let from = j.starts[f]
+    let to = j.starts[f + 1]
+    if to - from < 4 { return false }
+    let o = j.grid[j.points[from]]
+    let n = v3(0.0, 0.0, 0.0)
+    let size = 0.0f64
+    for c in (from + 1)..(to - 1) {
+        let d = j.grid[j.points[c]].sub(o)
+        n = n.add(d.cross(j.grid[j.points[c + 1]].sub(o)))
+        size = std.f64.max(size, d.length())
+    }
+    n = n.unit()
+    for c in from..to { if j.grid[j.points[c]].sub(o).dot(n).abs() > size * 9.5367431640625e-7 { return true } }
+    false
+}
+
+priv fn Skin.new(mut j: Job, s: States, how: i32) -> Skin {
+    let count = j.piece_flat.len()
+    let faces = j.shape.len()
+    let k = Skin {
+        at: Vec.with_capacity<V3>(j.g.spots.len()), hair: Vec.with_capacity<f64>(j.g.spots.len()), old: Vec.with_capacity<bool>(j.g.spots.len()),
+        ropes: [], tri: [], face: [], turned: [], normal: [], starts: [0], points: [], corner: [], part: [], vert: [], from: [], trouble: j.trouble,
+    }
+    while j.home.len() < j.g.spots.len() { j.home.push(NONE) }
+    for i in 0..j.g.spots.len() {
+        let p = if j.home[i] == NONE { j.g.spots[i].p } else { j.grid[j.home[i]] }
+        k.at.push(p)
+        k.hair.push(near_enough(p))
+        k.old.push(j.home[i] != NONE)
+    }
+    // What stays, which way out is, and which triangle it is a part of.
+    let way = Vec.filled<i32>(count, 0i32)
+    let tri = Vec.filled<u64>(count, NONE)
+    let same = Vec.filled<bool>(count, false)
+    let whole = Vec.filled<u64>(faces, 0u64)
+    let size = Vec.filled<u64>(faces, 0u64)
+    for t in j.tris { size[t.face] = size[t.face] + 1 }
+    for p in 0..count {
+        let front = s.at[p * 2]
+        let back = s.at[p * 2 + 1]
+        if front == NONE || back == NONE || s.solid[front] == s.solid[back] { continue }
+        way[p] = if s.solid[back] { 1 } else { -1 }
+        let fit = false
+        for c in j.piece_covers[p]..j.piece_covers[p + 1] {
+            let v = j.covers[c]
+            let right = (v.sign == way[p]) != (how == DIFFERENCE && j.shape[j.tris[v.t].face] > 0)
+            if tri[p] == NONE || (right && !fit) {
+                tri[p] = v.t
+                fit = right
+                same[p] = v.sign == way[p]
+            }
+        }
+        if !j.tris[tri[p]].cut { whole[j.tris[tri[p]].face] = whole[j.tris[tri[p]].face] + 1 }
+    }
+    // A folded face stays one face only when nothing cut it.
+    let split = Vec.filled<bool>(faces, false)
+    for f in 0..faces { if size[f] > 1 && whole[f] != size[f] { split[f] = j.folded(f) } }
+    // Edges by their lower point.
+    let tail = Vec.new<u64>()
+    let tip = Vec.new<u64>()
+    let by = Vec.new<u64>()
+    let up = Vec.with_capacity<u64>(count)
+    for p in 0..count {
+        up.push(p)
+        if way[p] == 0 { continue }
+        for l in j.piece_loops[p]..j.piece_loops[p + 1] {
+            let from = j.loop_starts[l]
+            let to = j.loop_starts[l + 1]
+            for c in from..to {
+                let a = j.loop_points[c]
+                let b = j.loop_points[if c + 1 == to { from } else { c + 1 }]
+                tail.push(if way[p] > 0 { a } else { b })
+                tip.push(if way[p] > 0 { b } else { a })
+                by.push(p)
+            }
+        }
+    }
+    let n = tail.len()
+    let head = Vec.filled<u64>(j.g.spots.len(), NONE)
+    let next = Vec.filled<u64>(n, NONE)
+    let gone = Vec.filled<bool>(n, false)
+    for e in 0..n {
+        let lo = std.num.min(tail[e], tip[e])
+        let t = tri[by[e]]
+        let f = j.tris[t].face
+        let i = head[lo]
+        while i != NONE {
+            if !gone[i] && tail[i] == tip[e] && tip[i] == tail[e] {
+                let u = tri[by[i]]
+                if j.tris[u].face == f && same[by[i]] == same[by[e]] && (u == t || !split[f]) {
+                    gone[i] = true
+                    gone[e] = true
+                    unite(mut up, by[i], by[e])
+                    break
+                }
+            }
+            i = next[i]
+        }
+        next[e] = head[lo]
+        head[lo] = e
+    }
+    let name = Vec.filled<u64>(count, NONE)
+    for e in 0..n {
+        if gone[e] { continue }
+        let r = root(mut up, by[e])
+        if name[r] == NONE {
+            name[r] = k.tri.len()
+            k.tri.push(tri[r])
+            k.face.push(j.tris[tri[r]].face)
+            k.turned.push(!same[r])
+            k.normal.push(j.g.flats[j.piece_flat[r]].n.unit().mul(way[r].to_f64()))
+        }
+        k.ropes.push(Rope { a: tail[e], b: tip[e], part: name[r] })
+    }
+    k
+}
+
+/// Ropes in the order of their parts, without those that lead nowhere or go back along another of the same part.
+priv fn Skin.settle(mut k: Skin) {
+    k.ropes.retain { r => r.a != r.b }
+    k.ropes.sort_by { (x: Rope, y: Rope) -> std.Ordering =>
+        if x.part != y.part { x.part.cmp(y.part) } else {
+            let i = std.num.min(x.a, x.b).cmp(std.num.min(y.a, y.b))
+            if i == std.Ordering.Equal { i = std.num.max(x.a, x.b).cmp(std.num.max(y.a, y.b)) }
+            if i == std.Ordering.Equal { i = x.a.cmp(y.a) }
+            i
+        }
+    }
+    let n = k.ropes.len()
+    let kept = 0u64
+    let i = 0u64
+    while i < n {
+        let r = k.ropes[i]
+        let e = i + 1
+        while e < n && k.ropes[e].part == r.part && ((k.ropes[e].a == r.a && k.ropes[e].b == r.b) || (k.ropes[e].a == r.b && k.ropes[e].b == r.a)) { e += 1 }
+        // All of one direction come first.
+        let one = 0u64
+        for x in i..e { if k.ropes[x].a == r.a { one += 1 } }
+        let two = e - i - one
+        let last = k.ropes[e - 1]
+        for _x in 0..(if one > two { one - two } else { two - one }) {
+            k.ropes[kept] = if one > two { r } else { last }
+            kept += 1
+        }
+        i = e
+    }
+    k.ropes.truncate(kept)
+}
+
+@derive(Copy)
+struct Knot { lo: u64, hi: u64, p: u64, far: f64 }
+
+/// Makes points a hair apart one, and gives an edge the points a hair from it. Slivers fold up and go.
+priv fn Skin.tidy(mut k: Skin) {
+    k.settle()
+    let up = Vec.with_capacity<u64>(k.at.len())
+    for i in 0..k.at.len() { up.push(i) }
+    for _round in 0..6u64 {
+        let changed = false
+        for r in k.ropes {
+            let a = root(mut up, r.a)
+            let b = root(mut up, r.b)
+            if a == b || (k.old[a] && k.old[b]) { continue }
+            if k.at[a].sub(k.at[b]).length() > 2.0 * k.hair[a] { continue }
+            if k.old[a] || (!k.old[b] && a < b) { up[b] = a } else { up[a] = b }
+            changed = true
+        }
+        if changed {
+            for i in 0..k.ropes.len() {
+                let r = k.ropes[i]
+                k.ropes[i] = Rope { a: root(mut up, r.a), b: root(mut up, r.b), part: r.part }
+            }
+            k.settle()
+        }
+        let knots = Vec.new<Knot>()
+        let i = 0u64
+        while i < k.ropes.len() {
+            let e = i
+            while e < k.ropes.len() && k.ropes[e].part == k.ropes[i].part { e += 1 }
+            k.knots_of(i, e, mut knots)
+            i = e
+        }
+        if knots.len() == 0 { break }
+        knots.sort_by { (x: Knot, y: Knot) -> std.Ordering =>
+            if x.lo != y.lo { x.lo.cmp(y.lo) } else if x.hi != y.hi { x.hi.cmp(y.hi) } else { first_by(x.far, y.far, x.p, y.p) }
+        }
+        let n = k.ropes.len()
+        for i in 0..n {
+            let r = k.ropes[i]
+            let lo = std.num.min(r.a, r.b)
+            let hi = std.num.max(r.a, r.b)
+            let from = std.slice.partition_point(knots.view_of()) { x => x.lo < lo || (x.lo == lo && x.hi < hi) }
+            let to = from
+            while to < knots.len() && knots[to].lo == lo && knots[to].hi == hi { to += 1 }
+            if from == to { continue }
+            let last = r.a
+            for x in 0..(to - from) {
+                let p = knots[if r.a == lo { from + x } else { to - 1 - x }].p
+                if p == last { continue }
+                k.ropes.push(Rope { a: last, b: p, part: r.part })
+                last = p
+            }
+            k.ropes[i] = Rope { a: last, b: r.b, part: r.part }
+        }
+        k.settle()
+    }
+}
+
+/// Points of a part within a hair of its own edges, but not at their ends.
+priv fn Skin.knots_of(k: Skin, from: u64, to: u64, mut knots: Vec<Knot>) {
+    let n = to - from
+    if n == 3 {
+        // Most parts are whole triangles, and most triangles are not thin.
+        let a = k.at[k.ropes[from].a]
+        let b = k.at[k.ropes[from].b]
+        let c = k.at[if k.ropes[from + 1].a == k.ropes[from].a || k.ropes[from + 1].a == k.ropes[from].b { k.ropes[from + 1].b } else { k.ropes[from + 1].a }]
+        let area = b.sub(a).cross(c.sub(a)).length()
+        let long = std.f64.max(b.sub(a).length(), std.f64.max(c.sub(b).length(), a.sub(c).length()))
+        if area > 4.0 * long * k.hair[k.ropes[from].a] { return }
+    }
+    // Along the longest way, so that only points beside an edge are measured.
+    let low = k.at[k.ropes[from].a]
+    let high = low
+    for i in from..to {
+        low = low.least(k.at[k.ropes[i].a])
+        high = high.most(k.at[k.ropes[i].a])
+    }
+    let d = high.sub(low)
+    let axis = if d.x >= d.y && d.x >= d.z { 0u64 } else if d.y >= d.z { 1u64 } else { 2u64 }
+    let points = Vec.with_capacity<u64>(n)
+    for i in from..to { points.push(k.ropes[i].a) }
+    points.sort_by { (x: u64, y: u64) -> std.Ordering => first_by(k.at[x].on(axis), k.at[y].on(axis), x, y) }
+    for i in from..to {
+        let r = k.ropes[i]
+        let lo = std.num.min(r.a, r.b)
+        let hi = std.num.max(r.a, r.b)
+        let a = k.at[lo]
+        let b = k.at[hi]
+        let e = 2.0 * std.f64.max(k.hair[lo], k.hair[hi])
+        let line = b.sub(a)
+        let ll = line.dot(line)
+        let least = std.f64.min(a.on(axis), b.on(axis)) - e
+        let end = std.f64.max(a.on(axis), b.on(axis)) + e
+        let x = std.slice.partition_point(points.view_of()) { p => k.at[p].on(axis) < least }
+        while x < n && k.at[points[x]].on(axis) <= end {
+            let p = points[x]
+            x += 1
+            if p == lo || p == hi { continue }
+            let w = k.at[p].sub(a)
+            let t = w.dot(line)
+            if t <= 0.0 || t >= ll { continue }
+            if w.sub(line.mul(t / ll)).length() > e { continue }
+            knots.push(Knot { lo: lo, hi: hi, p: p, far: t / ll })
+        }
+    }
+}
+
+/// Drops points on straight edges that no other face needs. The corners a face came with stay.
+priv fn Skin.straighten(mut k: Skin, j: Job) {
+    let n = k.at.len()
+    let one = Vec.filled<u64>(n, NONE)
+    let two = Vec.filled<u64>(n, NONE)
+    let many = Vec.filled<bool>(n, false)
+    for r in k.ropes {
+        for e in [[r.a, r.b], [r.b, r.a]] {
+            let v = e[0]
+            let o = e[1]
+            if one[v] == NONE { one[v] = o } else if one[v] != o { if two[v] == NONE { two[v] = o } else if two[v] != o { many[v] = true } }
+        }
+    }
+    for r in k.ropes {
+        let v = r.a
+        if many[v] || two[v] == NONE || !k.old[v] { continue }
+        let f = k.face[r.part]
+        for c in j.starts[f]..j.starts[f + 1] { if j.points[c] == j.home[v] { many[v] = true } }
+    }
+    let drop = Vec.filled<bool>(n, false)
+    let seen = Vec.filled<bool>(n, false)
+    let any = false
+    let run = Vec.new<u64>()
+    for r in k.ropes {
+        // From a point that stays, along those that may go.
+        for e in [[r.a, r.b], [r.b, r.a]] {
+            let start = e[0]
+            let v = e[1]
+            if !(many[start] || two[start] == NONE) || many[v] || two[v] == NONE || seen[v] { continue }
+            let last = start
+            let u = start
+            run.clear()
+            while !many[v] && two[v] != NONE && !seen[v] {
+                seen[v] = true
+                let w = if one[v] == last { two[v] } else { one[v] }
+                run.push(v)
+                let a = k.at[u]
+                let line = k.at[w].sub(a)
+                let ll = line.dot(line)
+                let fine = std.f64.max(4.0 * k.hair[v], std.f64.sqrt(ll) * 9.5367431640625e-7)
+                let straight = ll > 0.0 && w != u
+                let before = 0.0f64
+                for p in run {
+                    let d = k.at[p].sub(a)
+                    let t = d.dot(line)
+                    if t <= before || t >= ll || d.sub(line.mul(t / ll)).length() > fine { straight = false }
+                    before = t
+                }
+                if straight {
+                    drop[v] = true
+                    any = true
+                } else {
+                    u = v
+                    run.clear()
+                }
+                last = v
+                v = w
+            }
+        }
+    }
+    if !any { return }
+    let out = Vec.with_capacity<Rope>(k.ropes.len())
+    for r in k.ropes {
+        if drop[r.a] { continue }
+        let last = r.a
+        let v = r.b
+        while drop[v] {
+            let w = if one[v] == last { two[v] } else { one[v] }
+            last = v
+            v = w
+        }
+        out.push(Rope { a: r.a, b: v, part: r.part })
+    }
+    k.ropes = move out
+    k.settle()
+}
+
+@derive(Copy)
+struct Dot { x: f64, y: f64 }
+@inline(always) priv fn area3(a: Dot, b: Dot, c: Dot) -> f64 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+
+/// Grows from 0 to 4 with the angle from `a` to `b`, turning left.
+priv fn swing_of(a: Dot, b: Dot) -> f64 {
+    let c = a.x * b.x + a.y * b.y
+    let s = a.x * b.y - a.y * b.x
+    let l = c.abs() + s.abs()
+    if l == 0.0 { return 0.0 }
+    if s >= 0.0 { if c >= 0.0 { s / l } else { 1.0 - c / l } } else { if c < 0.0 { 2.0 - s / l } else { 3.0 + c / l } }
+}
+
+/// Walks the edges of each part into loops, and makes faces of them.
+priv fn Skin.faces(mut k: Skin, j: Job) {
+    let out = Vec.filled<u64>(k.at.len(), NONE)
+    let was = Vec.filled<u64>(j.grid.len(), NONE)
+    let i = 0u64
+    let dots = Vec.filled<Dot>(k.at.len(), Dot { x: 0.0, y: 0.0 })
+    while i < k.ropes.len() {
+        let part = k.ropes[i].part
+        let e = i
+        while e < k.ropes.len() && k.ropes[e].part == part { e += 1 }
+        let f = k.face[part]
+        // Flat, with the part's front toward the eye.
+        let n = k.normal[part]
+        let axis = if n.x.abs() >= n.y.abs() && n.x.abs() >= n.z.abs() { 0u64 } else if n.y.abs() >= n.z.abs() { 1u64 } else { 2u64 }
+        let ua = (axis + 1) % 3
+        let va = (axis + 2) % 3
+        if n.on(axis) < 0.0 {
+            ua = va
+            va = (axis + 1) % 3
+        }
+        let next = Vec.filled<u64>(e - i, NONE)
+        let pinched = false
+        for x in i..e {
+            let v = k.ropes[x].a
+            if out[v] != NONE { pinched = true }
+            next[x - i] = out[v]
+            out[v] = x
+            dots[v] = Dot { x: k.at[v].on(ua), y: k.at[v].on(va) }
+        }
+        for c in j.starts[f]..j.starts[f + 1] { was[j.points[c]] = j.corner[c] }
+        let used = Vec.filled<bool>(e - i, false)
+        let loops = Vec.new<Vec<u64>>()
+        for x in i..e {
+            if used[x - i] { continue }
+            let loop_ = Vec.new<u64>()
+            let h = x
+            loop {
+                used[h - i] = true
+                loop_.push(k.ropes[h].a)
+                let v = k.ropes[h].b
+                let best = NONE
+                let most_ = -1.0f64
+                let o = out[v]
+                while o != NONE {
+                    if !used[o - i] {
+                        let s = 0.0f64
+                        if pinched {
+                            let here = dots[v]
+                            let back = dots[k.ropes[h].a]
+                            let on = dots[k.ropes[o].b]
+                            s = swing_of(Dot { x: back.x - here.x, y: back.y - here.y }, Dot { x: on.x - here.x, y: on.y - here.y })
+                        }
+                        if s > most_ {
+                            most_ = s
+                            best = o
+                        }
+                    }
+                    o = next[o - i]
+                }
+                if v == k.ropes[x].a && !pinched { break }
+                if best == NONE {
+                    if v != k.ropes[x].a { k.trouble = k.trouble | 512 }
+                    break
+                }
+                if v == k.ropes[x].a {
+                    // Back at the start: done, unless another way on lies further inside.
+                    let here = dots[v]
+                    let back = dots[k.ropes[h].a]
+                    let on = dots[k.ropes[x].b]
+                    if swing_of(Dot { x: back.x - here.x, y: back.y - here.y }, Dot { x: on.x - here.x, y: on.y - here.y }) >= most_ { break }
+                }
+                h = best
+            }
+            loops.push(move loop_)
+        }
+        for x in i..e { out[k.ropes[x].a] = NONE }
+        k.shape_part(j, part, loops, dots, was)
+        for c in j.starts[f]..j.starts[f + 1] { was[j.points[c]] = NONE }
+        i = e
+    }
+}
+
+priv fn loop_area(l: [u64], dots: [Dot]) -> f64 {
+    let sum = 0.0f64
+    for k in 1..(l.len() - 1) { sum = sum + area3(dots[l[0]], dots[l[k]], dots[l[k + 1]]) }
+    sum
+}
+
+/// Whether a point is inside a loop, by the edges to its left.
+priv fn in_loop(l: [u64], dots: [Dot], p: Dot) -> bool {
+    let in_ = false
+    for k in 0..l.len() {
+        let a = dots[l[k]]
+        let b = dots[l[if k + 1 == l.len() { 0 } else { k + 1 }]]
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) { in_ = !in_ }
+    }
+    in_
+}
+
+priv fn Skin.shape_part(mut k: Skin, j: Job, part: u64, loops: [Vec<u64>], dots: [Dot], was: [u64]) {
+    let area = Vec.with_capacity<f64>(loops.len())
+    let outer = Vec.new<u64>()
+    let holes = Vec.new<u64>()
+    for i in 0..loops.len() {
+        let a = if loops[i].len() < 3 { 0.0 } else { loop_area(loops[i], dots) }
+        area.push(a)
+        if loops[i].len() < 2 { continue }
+        if a > 0.0 || loops.len() == 1 { outer.push(i) } else { holes.push(i) }
+    }
+    if outer.len() == 0 {
+        // Nothing goes around the holes. Keep them as they are, so that the surface stays closed.
+        for h in holes { k.emit(j, part, loops[h], was) }
+        return
+    }
+    let of_ = Vec.with_capacity<u64>(holes.len())
+    for h in holes {
+        let best = NONE
+        for o in outer {
+            if outer.len() > 1 {
+                let in_ = 0u64
+                for v in loops[h] { if in_loop(loops[o], dots, dots[v]) { in_ += 1 } }
+                if in_ * 2 <= loops[h].len() { continue }
+            }
+            if best == NONE || area[o] < area[best] { best = o }
+        }
+        if best == NONE { for o in outer { if best == NONE || area[o] > area[best] { best = o } } }
+        of_.push(best)
+    }
+    for o in outer {
+        let mine = Vec.new<Vec<u64>>()
+        for h in 0..holes.len() { if of_[h] == o { mine.push(loops[holes[h]].clone()) } }
+        let twice = false
+        if mine.len() == 0 {
+            let sorted = loops[o].clone()
+            sorted.sort()
+            for i in 1..sorted.len() { if sorted[i] == sorted[i - 1] { twice = true } }
+        }
+        if mine.len() == 0 && !twice {
+            k.emit(j, part, loops[o], was)
+        } else {
+            for l in patches(loops[o], mine, dots) { k.emit(j, part, l, was) }
+        }
+    }
+}
+
+/// Adds a face, starting where its old one did when it can.
+priv fn Skin.emit(mut k: Skin, j: Job, part: u64, l: [u64], was: [u64]) {
+    let n = l.len()
+    let first = 0u64
+    let least = NONE
+    for i in 0..n {
+        let h = j.home[l[i]]
+        if h != NONE && was[h] < least {
+            least = was[h]
+            first = i
+        }
+    }
+    for i in 0..n {
+        let v = l[(first + i) % n]
+        k.points.push(v)
+        k.corner.push(if j.home[v] == NONE { NONE } else { was[j.home[v]] })
+    }
+    k.starts.push(k.points.len())
+    k.part.push(part)
+}
+
+/// A loop with holes, or one that touches itself, as few loops that do neither.
+priv fn patches(outer: [u64], move holes: Vec<Vec<u64>>, dots: [Dot]) -> Vec<Vec<u64>> {
+    let ring = outer.to_vec()
+    // The hole that reaches furthest first: from its furthest point, a bridge to a corner in sight.
+    let reach = Vec.new<u64>()
+    for h in holes {
+        let m = 0u64
+        for i in 0..h.len() { if dots[h[i]].x > dots[h[m]].x || (dots[h[i]].x == dots[h[m]].x && dots[h[i]].y > dots[h[m]].y) { m = i } }
+        reach.push(m)
+    }
+    let order = Vec.new<u64>()
+    for i in 0..holes.len() { order.push(i) }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(-dots[holes[a][reach[a]]].x, -dots[holes[b][reach[b]]].x, a, b) }
+    for h in order {
+        let hole = holes[h].clone()
+        let at = bridge(ring, dots, dots[hole[reach[h]]])
+        let joined = Vec.with_capacity<u64>(ring.len() + hole.len() + 2)
+        for i in 0..=at { joined.push(ring[i]) }
+        for i in 0..=hole.len() { joined.push(hole[(reach[h] + i) % hole.len()]) }
+        for i in at..ring.len() { joined.push(ring[i]) }
+        ring = move joined
+    }
+    let tris = ears(move ring, dots)
+    merged(tris, dots)
+}
+
+/// A corner of the ring that `p`, inside it, can see to its right.
+priv fn bridge(ring: [u64], dots: [Dot], p: Dot) -> u64 {
+    let n = ring.len()
+    let best = NONE
+    let x = std.f64.INFINITY
+    for i in 0..n {
+        let a = dots[ring[i]]
+        let b = dots[ring[(i + 1) % n]]
+        // Only edges that have the inside on their left, seen from here.
+        if a.y > p.y || b.y < p.y || a.y == b.y { continue }
+        let hit = a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y)
+        if hit < p.x || hit >= x { continue }
+        x = hit
+        best = if a.x > b.x { i } else { (i + 1) % n }
+    }
+    if best == NONE {
+        let near = std.f64.INFINITY
+        for i in 0..n {
+            let d = dots[ring[i]]
+            let l = (d.x - p.x) * (d.x - p.x) + (d.y - p.y) * (d.y - p.y)
+            if l < near {
+                near = l
+                best = i
+            }
+        }
+        return best
+    }
+    // Corners inside the triangle between p, the hit and that corner block the view. The one nearest the ray does not.
+    let c = dots[ring[best]]
+    let hit = Dot { x: x, y: p.y }
+    let slope = if c.x > p.x { (c.y - p.y).abs() / (c.x - p.x) } else { std.f64.INFINITY }
+    let far = c.x
+    for i in 0..n {
+        let d = dots[ring[i]]
+        if ring[i] == ring[best] || d.x < p.x { continue }
+        let in_ = if c.y > p.y { area3(p, hit, d) >= 0.0 && area3(hit, c, d) >= 0.0 && area3(c, p, d) >= 0.0 } else { area3(p, hit, d) <= 0.0 && area3(hit, c, d) <= 0.0 && area3(c, p, d) <= 0.0 }
+        if !in_ { continue }
+        let s = if d.x > p.x { (d.y - p.y).abs() / (d.x - p.x) } else { std.f64.INFINITY }
+        if s < slope || (s == slope && d.x < far) {
+            // Of the ring's visits to this point, one that opens toward p.
+            let q = dots[ring[(i + n - 1) % n]]
+            let r = dots[ring[(i + 1) % n]]
+            if !opens(q, d, r, p) { continue }
+            slope = s
+            far = d.x
+            best = i
+        }
+    }
+    let v = ring[best]
+    if !opens(dots[ring[(best + n - 1) % n]], dots[v], dots[ring[(best + 1) % n]], p) {
+        for i in 0..n { if ring[i] == v && opens(dots[ring[(i + n - 1) % n]], dots[v], dots[ring[(i + 1) % n]], p) { return i } }
+    }
+    best
+}
+
+/// Whether the corner q-d-r, with the inside on its left, has `p` between its sides.
+priv fn opens(q: Dot, d: Dot, r: Dot, p: Dot) -> bool {
+    if area3(q, d, r) > 0.0 { area3(q, d, p) >= 0.0 && area3(d, r, p) >= 0.0 } else { area3(q, d, p) >= 0.0 || area3(d, r, p) >= 0.0 }
+}
+
+/// Cuts a ring into triangles, ear by ear.
+priv fn ears(move ring: Vec<u64>, dots: [Dot]) -> Vec<[u64; 3]> {
+    let out = Vec.with_capacity<[u64; 3]>(ring.len())
+    let size = 0.0f64
+    for v in ring {
+        let d = dots[v]
+        let o = dots[ring[0]]
+        size = std.f64.max(size, std.f64.max((d.x - o.x).abs(), (d.y - o.y).abs()))
+    }
+    let thin = size * size * 1.0e-15
+    let i = 0u64
+    let idle = 0u64
+    let care = 0u64
+    while ring.len() > 3 {
+        let n = ring.len()
+        if i >= n { i = 0 }
+        if idle >= n {
+            idle = 0
+            care += 1
+        }
+        let a = ring[(i + n - 1) % n]
+        let b = ring[i]
+        let c = ring[(i + 1) % n]
+        let fine = false
+        if care >= 3 { fine = true } else if a != c {
+            let big = area3(dots[a], dots[b], dots[c])
+            if big > thin || (care == 2 && big >= 0.0) {
+                fine = true
+                for v in ring {
+                    if v == a || v == b || v == c { continue }
+                    let p = dots[v]
+                    let x = area3(dots[a], dots[b], p)
+                    let y = area3(dots[b], dots[c], p)
+                    let z = area3(dots[c], dots[a], p)
+                    // First keep clear of points on the edges too, so that no flat triangle is left over.
+                    let least = if care == 0 { -thin } else { thin }
+                    if x > least && y > least && z > least {
+                        fine = false
+                        break
+                    }
+                }
+            }
+        }
+        if !fine {
+            i += 1
+            idle += 1
+            continue
+        }
+        out.push([a, b, c])
+        let _b = ring.remove(i) ?? 0
+        idle = 0
+        care = 0
+        // Skip one, so that ears don't all fan out from one corner.
+        i += 1
+    }
+    out.push([ring[0], ring[1], ring[2]])
+    out
+}
+
+@derive(Copy)
+struct Seal { a: u64, b: u64, x: u64, y: u64, flat: bool, long: f64 }
+
+/// Joins triangles across their edges, longest first, as long as no loop meets itself.
+priv fn merged(tris: [[u64; 3]], dots: [Dot]) -> Vec<Vec<u64>> {
+    let loops = Vec.with_capacity<Vec<u64>>(tris.len())
+    let up = Vec.with_capacity<u64>(tris.len())
+    let sides = Map.new<Key, u64>()
+    let seals = Vec.new<Seal>()
+    let size = 0.0f64
+    for i in 0..tris.len() {
+        let t = tris[i]
+        loops.push([t[0], t[1], t[2]])
+        up.push(i)
+        size = std.f64.max(size, area3(dots[t[0]], dots[t[1]], dots[t[2]]).abs())
+    }
+    for i in 0..tris.len() {
+        let t = tris[i]
+        for e in 0..3u64 {
+            let a = t[e]
+            let b = t[(e + 1) % 3]
+            if sides.lookup(Key { a: b, b: a, c: 0 }) is .Some(o) {
+                let u = tris[o]
+                let thin = std.f64.min(area3(dots[t[0]], dots[t[1]], dots[t[2]]).abs(), area3(dots[u[0]], dots[u[1]], dots[u[2]]).abs())
+                let dx = dots[a].x - dots[b].x
+                let dy = dots[a].y - dots[b].y
+                seals.push(Seal { a: a, b: b, x: i, y: o, flat: thin <= size * 1.0e-9, long: dx * dx + dy * dy })
+                let _o = sides.remove(Key { a: b, b: a, c: 0 })
+            } else {
+                sides.insert(Key { a: a, b: b, c: 0 }, i)
+            }
+        }
+    }
+    seals.sort_by { (x: Seal, y: Seal) -> std.Ordering =>
+        if x.flat != y.flat { if x.flat { std.Ordering.Less } else { std.Ordering.Greater } } else if x.long != y.long { first_by(y.long, x.long, 0, 0) } else if x.x != y.x { x.x.cmp(y.x) } else { x.a.cmp(y.a) }
+    }
+    for s in seals {
+        let x = root(mut up, s.x)
+        let y = root(mut up, s.y)
+        if x == y { continue }
+        let common = 0u64
+        for v in loops[y] { if loops[x].contains(v) { common += 1 } }
+        if common != 2 { continue }
+        let one = std.mem.take(mut loops[x])
+        let two = std.mem.take(mut loops[y])
+        // One goes a to b, and two goes back.
+        let p = place_of(one, s.b)
+        let q = place_of(two, s.a)
+        let joined = Vec.with_capacity<u64>(one.len() + two.len())
+        for i in 0..one.len() { joined.push(one[(p + i) % one.len()]) }
+        for i in 1..(two.len() - 1) { joined.push(two[(q + i) % two.len()]) }
+        unite(mut up, x, y)
+        loops[root(mut up, x)] = move joined
+    }
+    loops.retain { l => l.len() > 0 }
+    loops
+}
+
+priv fn place_of(l: [u64], v: u64) -> u64 {
+    for i in 0..l.len() { if l[i] == v { return i } }
+    0
+}
+
+// 7. Closed
+
+/// Pairs faces around every edge, and gives each fan of faces its own point.
+priv fn Skin.sew(mut k: Skin) {
+    let n = k.points.len()
+    let tip = Vec.filled<u64>(n, 0u64)
+    let after_ = Vec.filled<u64>(n, 0u64)
+    let head = Vec.filled<u64>(k.at.len(), NONE)
+    let next = Vec.filled<u64>(n, NONE)
+    let chain = Vec.filled<u64>(n, NONE)
+    let size = Vec.filled<u64>(n, 0u64)
+    let owner = Vec.filled<u64>(n, 0u64)
+    for f in 0..k.part.len() {
+        let from = k.starts[f]
+        let to = k.starts[f + 1]
+        for c in from..to {
+            after_[c] = if c + 1 == to { from } else { c + 1 }
+            owner[c] = f
+            let a = k.points[c]
+            let b = k.points[after_[c]]
+            tip[c] = std.num.max(a, b)
+            let lo = std.num.min(a, b)
+            let e = head[lo]
+            while e != NONE && tip[e] != tip[c] { e = next[e] }
+            if e == NONE {
+                next[c] = head[lo]
+                head[lo] = c
+                size[c] = 1
+            } else {
+                chain[c] = chain[e]
+                chain[e] = c
+                size[e] = size[e] + 1
+            }
+        }
+    }
+    let mate = Vec.filled<u64>(n, NONE)
+    let crowds = Vec.new<Vec<u64>>()
+    for c in 0..n {
+        if size[c] == 0 { continue }
+        if size[c] == 2 {
+            let o = chain[c]
+            if k.points[o] != k.points[c] {
+                mate[o] = c
+                mate[c] = o
+                continue
+            }
+        }
+        let around = Vec.new<u64>()
+        let e = c
+        while e != NONE {
+            around.push(e)
+            e = chain[e]
+        }
+        around.sort()
+        k.match_up(around, tip[c], owner, mut mate)
+        crowds.push(move around)
+    }
+    for m in mate { if m == NONE { k.trouble = k.trouble | 1024 } }
+    loop (round: u64 = 0) {
+        let up = Vec.with_capacity<u64>(n)
+        for c in 0..n { up.push(c) }
+        for c in 0..n {
+            let m = mate[c]
+            if m == NONE || m < c { continue }
+            unite(mut up, c, after_[m])
+            unite(mut up, after_[c], m)
+        }
+        // Two pairs of faces on one edge must not share both of its new points. Swapping partners parts them.
+        let again = false
+        for w in crowds {
+            for i in 0..w.len() {
+                let a = w[i]
+                if mate[a] == NONE { continue }
+                for x in (i + 1)..w.len() {
+                    let b = w[x]
+                    if mate[b] == NONE || mate[a] == b || k.points[a] != k.points[b] { continue }
+                    if root(mut up, a) != root(mut up, b) || root(mut up, after_[a]) != root(mut up, after_[b]) { continue }
+                    let p = mate[a]
+                    let q = mate[b]
+                    mate[a] = q
+                    mate[q] = a
+                    mate[b] = p
+                    mate[p] = b
+                    again = true
+                    break
+                }
+                if again { break }
+            }
+            if again { break }
+        }
+        if again && round < 10000 { continue(round + 1) }
+        if again { k.trouble = k.trouble | 2048 }
+        // Numbered as they came in, new ones last.
+        let first = Vec.filled<u64>(k.at.len(), NONE)
+        let more = Vec.filled<u64>(n, NONE)
+        let c = n
+        while c > 0 {
+            c -= 1
+            if root(mut up, c) != c { continue }
+            more[c] = first[k.points[c]]
+            first[k.points[c]] = c
+        }
+        let name = Vec.filled<u64>(n, NONE)
+        for v in 0..k.at.len() {
+            let r = first[v]
+            while r != NONE {
+                name[r] = k.from.len()
+                k.from.push(v)
+                r = more[r]
+            }
+        }
+        for c in 0..n { k.vert.push(name[root(mut up, c)]) }
+        break
+    }
+}
+
+/// Pairs the faces around an edge that has more than two, each with the next across solid.
+priv fn Skin.match_up(mut k: Skin, around: [u64], hi: u64, owner: [u64], mut mate: Vec<u64>) {
+    let c0 = around[0]
+    let f0 = owner[c0]
+    let lo = if k.points[c0] == hi { k.points[if c0 + 1 == k.starts[f0 + 1] { k.starts[f0] } else { c0 + 1 }] } else { k.points[c0] }
+    let d = k.at[hi].sub(k.at[lo]).unit()
+    let x = d.square()
+    let y = d.cross(x)
+    let turn = Vec.with_capacity<f64>(around.len())
+    for c in around {
+        let f = owner[c]
+        let sum = v3(0.0, 0.0, 0.0)
+        let o = k.at[k.points[k.starts[f]]]
+        for i in (k.starts[f] + 1)..(k.starts[f + 1] - 1) { sum = sum.add(k.at[k.points[i]].sub(o).cross(k.at[k.points[i + 1]].sub(o))) }
+        // Into the face, square to the edge.
+        let in_ = sum.unit().cross(d)
+        if k.points[c] != lo { in_ = in_.mul(-1.0) }
+        turn.push(swing_of(Dot { x: 1.0, y: 0.0 }, Dot { x: in_.dot(x), y: in_.dot(y) }))
+    }
+    let order = Vec.new<u64>()
+    for i in 0..around.len() { order.push(i) }
+    // Turning left, solid lies between a face that comes down the edge and one that goes up.
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(turn[a], turn[b], a, b) }
+    let open = Vec.new<u64>()
+    for _round in 0..2u64 {
+        for i in order {
+            let c = around[i]
+            if mate[c] != NONE { continue }
+            if k.points[c] != lo {
+                if !open.contains(c) { open.push(c) }
+            } else if open.len() > 0 {
+                let o = open[open.len() - 1]
+                open.truncate(open.len() - 1)
+                mate[c] = o
+                mate[o] = c
+            }
+        }
+    }
+}
+
+/// The mesh, with the layers of the faces it came from.
+priv fn Skin.dress(move k: Skin, j: Job, shapes: [Mesh]) -> Carved {
+    let m = Mesh { co: Vec.with_capacity<f64>(k.from.len() * 3), starts: k.starts.clone(), corners: k.vert.clone(), layers: [] }
+    for v in k.from {
+        let p = if j.home[v] != NONE { j.place[j.home[v]] } else { k.at[v].mul(1.0 / j.scale) }
+        let _v = m.vert(p)
+    }
+    let shape = Vec.with_capacity<u64>(k.part.len())
+    let face = Vec.with_capacity<u64>(k.part.len())
+    for p in k.part {
+        shape.push(j.shape[k.face[p]])
+        face.push(j.source[k.face[p]])
+    }
+    // Every layer any shape has. One that lies on different things in different shapes goes on corners.
+    for s in shapes {
+        for l in s.layers {
+            if m.find(l.id) is .Some(i) {
+                if m.layers[i].on != l.on { m.layers[i].on = ON_CORNER }
+                m.layers[i].width = std.num.max(m.layers[i].width, l.width)
+            } else {
+                m.layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: [] })
+            }
+        }
+    }
+    if m.layers.len() > 0 { k.fill(j, shapes, shape, face, mut m) }
+    Carved { mesh: move m, shape: move shape, face: move face, wrong: j.wrong.clone(), trouble: k.trouble }
+}
+
+/// Up to three corners of an old face, and how much of each.
+@derive(Copy)
+struct Mix { c: [u64; 3], w: [f64; 3] }
+
+priv fn Skin.fill(k: Skin, j: Job, shapes: [Mesh], shape: [u64], face: [u64], mut m: Mesh) {
+    let first = Vec.filled<u64>(j.shape.len() + 1, j.tris.len())
+    let t = j.tris.len()
+    while t > 0 {
+        t -= 1
+        first[j.tris[t].face] = t
+    }
+    let mixes = Vec.with_capacity<Mix>(k.points.len())
+    for f in 0..k.part.len() {
+        for c in k.starts[f]..k.starts[f + 1] {
+            mixes.push(if k.corner[c] != NONE { Mix { c: [k.corner[c], 0, 0], w: [1.0, 0.0, 0.0] } } else { k.mix(j, shapes[shape[f]], k.face[k.part[f]], face[f], k.at[k.points[c]], first) })
+        }
+    }
+    // A corner to speak for each point: one that was a corner before, if there is one.
+    let speaks = Vec.filled<u64>(m.verts(), NONE)
+    for c in 0..k.points.len() {
+        let v = m.corners[c]
+        if speaks[v] == NONE || (k.corner[speaks[v]] == NONE && k.corner[c] != NONE) { speaks[v] = c }
+    }
+    let owner = m.owners()
+    for i in 0..m.layers.len() {
+        let id = m.layers[i].id
+        let on = m.layers[i].on
+        let width = m.layers[i].width
+        let data = Vec.new<f64>()
+        let count = if on == ON_VERTEX { m.verts() } else if on == ON_FACE { m.faces() } else { m.corners.len() }
+        data.reserve(count * width)
+        for x in 0..count {
+            let c = if on == ON_VERTEX { speaks[x] } else if on == ON_FACE { m.starts[x] } else { x }
+            let f = if on == ON_FACE { x } else { owner[c] }
+            let s = shape[f]
+            let at = shapes[s].find(id)
+            if at is .Some(l) {
+                let turned = k.turned[k.part[f]]
+                let end = if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }
+                let w = shapes[s].layers[l].width
+                for y in 0..width {
+                    if y >= w {
+                        data.push(missing(id, y))
+                    } else if id == SHARP && shapes[s].layers[l].on == ON_CORNER {
+                        let e = k.edge_of(j, shapes[s], face[f], c, end)
+                        data.push(if e == NONE { 0.0 } else { shapes[s].layers[l].data[e * w + y] })
+                    } else {
+                        let v = mixes[c].of_layer(shapes[s], l, face[f], y)
+                        data.push(if id == NORMAL && turned { -v } else { v })
+                    }
+                }
+            } else {
+                for y in 0..width { data.push(missing(id, y)) }
+            }
+        }
+        m.layers[i].data = move data
+    }
+}
+
+priv fn Mix.of_layer(x: Mix, m: Mesh, l: u64, f: u64, y: u64) -> f64 {
+    let w = m.layers[l].width
+    let on = m.layers[l].on
+    if on == ON_FACE { return m.layers[l].data[f * w + y] }
+    if x.w[0] == 1.0 || !m.layers[l].mixes {
+        let i = if x.w[0] >= x.w[1] && x.w[0] >= x.w[2] { 0u64 } else if x.w[1] >= x.w[2] { 1u64 } else { 2u64 }
+        return m.layers[l].data[(if on == ON_VERTEX { m.corners[x.c[i]] } else { x.c[i] }) * w + y]
+    }
+    let sum = 0.0f64
+    for i in 0..3u64 { if x.w[i] > 0.0 { sum = sum + x.w[i] * m.layers[l].data[(if on == ON_VERTEX { m.corners[x.c[i]] } else { x.c[i] }) * w + y] } }
+    sum
+}
+
+/// Where a point is on an old face: in the triangle that holds it best.
+priv fn Skin.mix(k: Skin, j: Job, m: Mesh, f: u64, source: u64, p: V3, first: [u64]) -> Mix {
+    let best = Mix { c: [m.starts[source], 0, 0], w: [1.0, 0.0, 0.0] }
+    let inside = NEG
+    let from = m.starts[source]
+    let closed_hole = j.corner[j.starts[f]] == NONE
+    let count = if closed_hole { m.starts[source + 1] - from - 2 } else { 0 }
+    let t = first[f]
+    let i = 0u64
+    loop {
+        let c = [from, from + i + 1, from + i + 2]
+        if closed_hole {
+            if i >= count { break }
+        } else {
+            if t + i >= j.tris.len() || j.tris[t + i].face != f { break }
+            for x in 0..3u64 { c[x] = j.corner[j.cuts[(t + i) * 3 + x]] }
+        }
+        i += 1
+        let a = m.corner(c[0]).mul(j.scale)
+        let u = m.corner(c[1]).mul(j.scale).sub(a)
+        let v = m.corner(c[2]).mul(j.scale).sub(a)
+        let n = u.cross(v)
+        let nn = n.dot(n)
+        if nn == 0.0 { continue }
+        let d = p.sub(a)
+        let y = d.cross(v).dot(n) / nn
+        let z = u.cross(d).dot(n) / nn
+        let x = 1.0 - y - z
+        let least = std.f64.min(x, std.f64.min(y, z))
+        if least > inside {
+            inside = least
+            let q = [std.f64.max(x, 0.0), std.f64.max(y, 0.0), std.f64.max(z, 0.0)]
+            let s = 1.0 / (q[0] + q[1] + q[2])
+            best = Mix { c: c, w: [q[0] * s, q[1] * s, q[2] * s] }
+        }
+        if least >= 0.0 { break }
+    }
+    best
+}
+
+/// The old edge that a new one is a part of, by the corner it starts at.
+priv fn Skin.edge_of(k: Skin, j: Job, m: Mesh, f: u64, c: u64, end: u64) -> u64 {
+    let from = m.starts[f]
+    let to = m.starts[f + 1]
+    let p = k.at[k.points[c]]
+    let q = k.at[k.points[end]]
+    let e = 4.0 * k.hair[k.points[c]]
+    for x in from..to {
+        let a = m.corner(x).mul(j.scale)
+        let b = m.corner(if x + 1 == to { from } else { x + 1 }).mul(j.scale)
+        if off(p, a, b) <= e && off(q, a, b) <= e { return x }
+    }
+    NONE
+}

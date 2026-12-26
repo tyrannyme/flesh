@@ -1,0 +1,305 @@
+namespace fuzz
+
+// Random shapes put together at random, and what must hold for every result.
+
+pub struct Dice { state: u64 }
+
+@overflow(wrap) pub fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state + 0x9E3779B97F4A7C15
+    let z = d.state
+    z = (z ^ z >> 30) * 0xBF58476D1CE4E5B9
+    z = (z ^ z >> 27) * 0x94D049BB133111EB
+    z ^ z >> 31
+}
+/// From 0 to n - 1.
+pub fn Dice.pick(mut d: Dice, n: u64) -> u64 { d.next() % n }
+/// From a to b.
+pub fn Dice.real(mut d: Dice, a: f64, b: f64) -> f64 { a + (b - a) * ((d.next() >> 11).to_f64() / 9007199254740992.0) }
+
+pub fn Dice.turn(mut d: Dice) -> [modeler.V3; 3] {
+    let axis = modeler.v3(d.real(-1.0, 1.0), d.real(-1.0, 1.0), d.real(-1.0, 1.0)).unit()
+    let a = d.real(0.0, 6.283185307179586)
+    let c = std.f64.cos(a)
+    let s = std.f64.sin(a)
+    [modeler.v3(1.0, 0.0, 0.0).turned(axis, c, s), modeler.v3(0.0, 1.0, 0.0).turned(axis, c, s), modeler.v3(0.0, 0.0, 1.0).turned(axis, c, s)]
+}
+
+pub fn placed(m: modeler.Mesh, t: [modeler.V3; 3], by: modeler.V3) -> modeler.Mesh {
+    let out = m.clone()
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        let q = t[0].mul(p.x).add(t[1].mul(p.y)).add(t[2].mul(p.z)).add(by)
+        out.co[v * 3] = q.x
+        out.co[v * 3 + 1] = q.y
+        out.co[v * 3 + 2] = q.z
+    }
+    out
+}
+
+const STILL: [modeler.V3; 3] = [modeler.V3 { x: 1.0, y: 0.0, z: 0.0 }, modeler.V3 { x: 0.0, y: 1.0, z: 0.0 }, modeler.V3 { x: 0.0, y: 0.0, z: 1.0 }]
+
+/// Two shapes in one mesh.
+pub fn joined(a: modeler.Mesh, b: modeler.Mesh) -> modeler.Mesh {
+    let out = modeler.Mesh { co: a.co.clone(), starts: a.starts.clone(), corners: a.corners.clone(), layers: [] }
+    out.co.append_copy(b.co)
+    for c in b.corners { out.corners.push(c + a.verts()) }
+    for f in 1..b.starts.len() { out.starts.push(b.starts[f] + a.corners.len()) }
+    out
+}
+
+/// Every face as triangles, on a grid of quarters.
+fn coarse(m: modeler.Mesh, step: f64) -> modeler.Mesh {
+    let out = modeler.Mesh.empty()
+    for x in m.co { out.co.push(std.f64.round(x / step) * step) }
+    let t = m.triangles()
+    for i in 0..(t.len() / 3) { out.face([m.corners[t[i * 3]], m.corners[t[i * 3 + 1]], m.corners[t[i * 3 + 2]]]) }
+    out
+}
+
+fn Dice.size(mut d: Dice, snapped: bool) -> f64 { if snapped { (1 + d.pick(6)).to_f64() * 0.25 } else { d.real(0.1, 1.5) } }
+
+fn ring(sides: u64, r: f64, star: f64) -> Vec<f64> {
+    let out = Vec.new<f64>()
+    for i in 0..sides {
+        let a = 6.283185307179586 * i.to_f64() / sides.to_f64()
+        let s = if i % 2 == 1 { r * star } else { r }
+        out.push(std.f64.cos(a) * s)
+        out.push(std.f64.sin(a) * s)
+    }
+    out
+}
+
+/// One closed shape around the origin.
+fn Dice.shape(mut d: Dice, snapped: bool, deep: u64) -> modeler.Mesh {
+    let kind = d.pick(if deep > 0 { 12 } else { 10 })
+    if kind < 3 { return modeler.box(d.size(snapped), d.size(snapped), d.size(snapped)) }
+    if kind == 3 {
+        let outline = ring(3 + d.pick(6), d.size(snapped), 1.0)
+        return modeler.prism(outline, d.size(snapped))
+    }
+    if kind == 4 {
+        let outline = ring(6 + 2 * d.pick(4), d.size(snapped), 0.5)
+        return modeler.prism(outline, d.size(snapped))
+    }
+    if kind == 5 { return modeler.ico(d.size(snapped), 1 + d.pick(3)) }
+    if kind == 6 {
+        // A stair, all right angles.
+        let a = d.size(snapped)
+        let b = d.size(snapped)
+        return modeler.prism([0.0, 0.0, 2.0 * a, 0.0, 2.0 * a, b, a, b, a, 2.0 * b, 0.0, 2.0 * b], d.size(snapped))
+    }
+    if kind == 7 {
+        // A rod with a waist, or a cone.
+        let r = d.size(snapped)
+        let h = d.size(snapped)
+        let w = if d.pick(3) == 0 { 0.0 } else { d.size(snapped) }
+        return modeler.lathe([r, -h, r, 0.0, w, h], 3 + d.pick(12), false)
+    }
+    if kind == 8 {
+        // A ring.
+        let r = d.size(snapped)
+        return modeler.lathe([r, 0.0, 2.0 * r, 0.0, 2.0 * r, r, r, r], 3 + d.pick(10), true)
+    }
+    if kind == 9 {
+        let r = d.size(snapped)
+        let h = d.size(snapped)
+        return modeler.lathe([r, 0.0, r, h], 3 + d.pick(14), false)
+    }
+    let a = d.shape(snapped, deep - 1)
+    let b = d.shape(snapped, deep - 1)
+    let by = d.shift(snapped)
+    let there = placed(b, STILL, by)
+    if kind == 10 { joined(a, there) } else { modeler.boolean([move a, move there], d.pick(3).to_i32()).mesh }
+}
+
+fn Dice.shift(mut d: Dice, snapped: bool) -> modeler.V3 {
+    if snapped { modeler.v3((d.pick(9).to_f64() - 4.0) * 0.25, (d.pick(9).to_f64() - 4.0) * 0.25, (d.pick(9).to_f64() - 4.0) * 0.25) } else { modeler.v3(d.real(-1.0, 1.0), d.real(-1.0, 1.0), d.real(-1.0, 1.0)) }
+}
+
+/// The shapes of a case, the same for the same seed.
+pub fn shapes_of(seed: u64) -> Vec<modeler.Mesh> {
+    let d = Dice { state: seed }
+    let _warm = d.next()
+    let style = d.pick(8)
+    // 0 to 3 on the coarse grid, 4 the same and then leaned together, 5 with a hair of noise, 6 and 7 anywhere.
+    let snapped = style < 6
+    let count = if d.pick(6) == 0 { 3 + d.pick(4) } else { 2 }
+    let out = Vec.new<modeler.Mesh>()
+    for i in 0..count {
+        if i > 0 && d.pick(12) == 0 {
+            out.push(out[d.pick(i)].clone())
+            continue
+        }
+        let m = d.shape(snapped, 1)
+        if !snapped {
+            m = placed(m, d.turn(), d.shift(false))
+        } else {
+            let how = d.pick(4)
+            if how == 1 { m = placed(m, [modeler.v3(0.0, 1.0, 0.0), modeler.v3(0.0, 0.0, 1.0), modeler.v3(1.0, 0.0, 0.0)], modeler.v3(0.0, 0.0, 0.0)) }
+            if how == 2 { m = placed(m, [modeler.v3(0.0, 0.0, 1.0), modeler.v3(0.0, 1.0, 0.0), modeler.v3(-1.0, 0.0, 0.0)], modeler.v3(0.0, 0.0, 0.0)) }
+            if how == 3 && style < 2 { m = coarse(placed(m, d.turn(), modeler.v3(0.0, 0.0, 0.0)), 0.25) }
+            m = placed(m, STILL, d.shift(true))
+        }
+        out.push(move m)
+    }
+    if style == 4 || style == 5 {
+        let t = d.turn()
+        let by = d.shift(false)
+        for i in 0..count { out[i] = placed(out[i], t, by) }
+    }
+    if style == 5 {
+        for i in 0..count { for k in 0..out[i].co.len() { out[i].co[k] = out[i].co[k] + d.real(-1.0e-9, 1.0e-9) } }
+    }
+    // Very small, very large, far away or very flat.
+    let odd = d.pick(16)
+    if odd < 4 {
+        let s = [modeler.v3(0.001, 0.0, 0.0), modeler.v3(0.0, 0.001, 0.0), modeler.v3(0.0, 0.0, 0.001)]
+        for i in 0..count {
+            if odd == 0 { out[i] = placed(out[i], s, modeler.v3(0.0, 0.0, 0.0)) }
+            if odd == 1 && i > 0 { out[i] = placed(out[i], s, modeler.v3(0.25, 0.25, 0.25)) }
+            if odd == 2 { out[i] = placed(out[i], STILL, modeler.v3(100.0, -40.0, 7.0)) }
+            if odd == 3 { out[i] = placed(out[i], [modeler.v3(1.0, 0.0, 0.0), modeler.v3(0.0, 0.0001, 0.0), modeler.v3(0.0, 0.0, 1.0)], modeler.v3(0.0, 0.0, 0.0)) }
+        }
+    }
+    out
+}
+
+// What must hold
+
+/// How often a mesh, as triangles, goes around a point: Van Oosterom and Strackee, 1983.
+fn around(m: modeler.Mesh, tris: [u64], p: modeler.V3) -> f64 {
+    let sum = 0.0f64
+    for i in 0..(tris.len() / 3) {
+        let a = m.corner(tris[i * 3]).sub(p)
+        let b = m.corner(tris[i * 3 + 1]).sub(p)
+        let c = m.corner(tris[i * 3 + 2]).sub(p)
+        let x = a.length()
+        let y = b.length()
+        let z = c.length()
+        sum = sum + std.f64.atan2(a.dot(b.cross(c)), x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y)
+    }
+    sum / 6.283185307179586
+}
+
+fn nearest(m: modeler.Mesh, tris: [u64], p: modeler.V3) -> f64 {
+    let best = 1.0e300
+    for i in 0..(tris.len() / 3) {
+        let a = m.corner(tris[i * 3])
+        let b = m.corner(tris[i * 3 + 1])
+        let c = m.corner(tris[i * 3 + 2])
+        let n = b.sub(a).cross(c.sub(a)).unit()
+        let d = p.sub(a).dot(n).abs()
+        // Near the plane and near the triangle, roughly.
+        let r = std.f64.max(b.sub(a).length(), c.sub(a).length())
+        if p.sub(a).length() < 2.0 * r + d { best = std.f64.min(best, d) }
+    }
+    best
+}
+
+fn volume_of(m: modeler.Mesh, tris: [u64], o: modeler.V3) -> f64 {
+    let sum = 0.0f64
+    for i in 0..(tris.len() / 3) { sum = sum + m.corner(tris[i * 3]).sub(o).dot(m.corner(tris[i * 3 + 1]).sub(o).cross(m.corner(tris[i * 3 + 2]).sub(o))) }
+    sum / 6.0
+}
+
+/// What is wrong with a mesh by itself, or nothing.
+fn flaw(m: modeler.Mesh, size: f64) -> str {
+    for t in m.twins() { if t == modeler.NONE { return "open edge" } }
+    let tris = m.triangles()
+    let area = Vec.filled<f64>(m.faces(), 0.0)
+    let owner = m.owners()
+    for i in 0..(tris.len() / 3) {
+        let a = m.corner(tris[i * 3])
+        area[owner[tris[i * 3]]] = area[owner[tris[i * 3]]] + m.corner(tris[i * 3 + 1]).sub(a).cross(m.corner(tris[i * 3 + 2]).sub(a)).length()
+    }
+    for f in 0..m.faces() {
+        let long = 0.0f64
+        let from = m.starts[f]
+        let to = m.starts[f + 1]
+        for c in from..to {
+            for d in (c + 1)..to { if m.corners[c] == m.corners[d] { return "face $f has a corner twice" } }
+            long = std.f64.max(long, m.corner(c).sub(m.corner(if c + 1 == to { from } else { c + 1 })).length())
+        }
+        let a = m.area2(f).length()
+        if a <= long * size * 1.0e-9 { return "face $f has no area" }
+        if area[f] > a * 1.0001 + long * size * 1.0e-7 { return "face $f crosses itself" }
+    }
+    ""
+}
+
+fn same(a: modeler.Mesh, b: modeler.Mesh) -> bool {
+    a.co == b.co && a.starts == b.starts && a.corners == b.corners
+}
+
+pub struct Verdict { why: str, how: i32 }
+
+/// Runs a case all three ways. `why` is empty when everything held.
+pub fn judge(seed: u64) -> Verdict {
+    let shapes = shapes_of(seed)
+    let n = shapes.len()
+    let size = 0.0f64
+    let low = modeler.v3(1.0e300, 1.0e300, 1.0e300)
+    let high = modeler.v3(-1.0e300, -1.0e300, -1.0e300)
+    for s in shapes {
+        for v in 0..s.verts() {
+            let p = s.at(v)
+            low = low.least(p)
+            high = high.most(p)
+            size = std.f64.max(size, std.f64.max(p.x.abs(), std.f64.max(p.y.abs(), p.z.abs())))
+        }
+    }
+    let span = high.sub(low).length()
+    let slack = 1.0e-6 * size * span * span
+    let out = Vec.new<modeler.Mesh>()
+    let cuts = Vec.new<Vec<u64>>()
+    let volume = Vec.new<f64>()
+    for how in 0..3i32 {
+        let c = modeler.boolean(shapes, how)
+        for w in c.wrong { if w == modeler.OPEN { return Verdict { why: "an input came out open", how: how } } }
+        if c.trouble > 0 { return Verdict { why: "trouble ${c.trouble}", how: how } }
+        let f = flaw(c.mesh, size)
+        if f.len() > 0 { return Verdict { why: move f, how: how } }
+        if seed % 16 == 0 {
+            let again = modeler.boolean(shapes, how)
+            if !same(c.mesh, again.mesh) { return Verdict { why: "not the same twice", how: how } }
+        }
+        let t = c.mesh.triangles()
+        volume.push(volume_of(c.mesh, t, low))
+        cuts.push(move t)
+        out.push(move c.mesh)
+    }
+    // The first shape without the others, and what is in both the first and the rest, make the first.
+    let rest = Vec.new<modeler.Mesh>()
+    for i in 1..n { rest.push(shapes[i].clone()) }
+    let first = modeler.boolean([shapes[0].clone()], modeler.UNION)
+    let others = modeler.boolean(rest, modeler.UNION)
+    let a = volume_of(first.mesh, first.mesh.triangles(), low)
+    let b = volume_of(others.mesh, others.mesh.triangles(), low)
+    if (volume[0] - b - volume[1]).abs() > slack { return Verdict { why: "volumes: all ${volume[0]}, rest $b, first without rest ${volume[1]}", how: 1 } }
+    if n == 2 && (a + b - volume[0] - volume[2]).abs() > slack { return Verdict { why: "volumes: $a and $b, joined ${volume[0]}, common ${volume[2]}", how: 2 } }
+    // Random points, against the shapes themselves.
+    let d = Dice { state: seed ^ 0x5555 }
+    let flat = Vec.new<Vec<u64>>()
+    for s in shapes { flat.push(s.triangles()) }
+    for _i in 0..6u64 {
+        let p = modeler.v3(d.real(low.x, high.x), d.real(low.y, high.y), d.real(low.z, high.z))
+        let in_ = 0u64
+        let one = false
+        for i in 0..n {
+            if around(shapes[i], flat[i], p) > 0.5 {
+                in_ += 1
+                if i == 0 { one = true }
+            }
+        }
+        for how in 0..3u64 {
+            let want = if how == 0 { in_ > 0 } else if how == 1 { one && in_ == 1 } else { in_ == n }
+            let w = around(out[how], cuts[how], p)
+            if (w - (if want { 1.0 } else { 0.0 })).abs() < 0.01 { continue }
+            let near = nearest(out[how], cuts[how], p)
+            for i in 0..n { near = std.f64.min(near, nearest(shapes[i], flat[i], p)) }
+            if near < 1.0e-6 * size { continue }
+            return Verdict { why: "point ${p.x} ${p.y} ${p.z} should be $want but goes around $w", how: how.to_i32() }
+        }
+    }
+    Verdict { why: "", how: 0 }
+}

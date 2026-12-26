@@ -1,0 +1,1632 @@
+namespace modeler
+
+// The parts of a boolean that must be exact: where triangles meet, what pieces that leaves, and how often each shape goes
+// around each piece. After Zhou, Grinspun, Zorin and Jacobson, "Mesh Arrangements for Solid Geometry", 2016. The steps
+// are in the order they run. `boolean.blood` says what they are for.
+
+/// What was wrong with a shape that went in.
+pub const FINE: i32 = 0
+/// It has edges with a face missing, or two faces that disagree. The hole was closed with a flat face.
+pub const OPEN: i32 = 1
+pub const INSIDE_OUT: i32 = 2
+/// A point is infinite or not a number. The shape was left out.
+pub const NOT_A_PLACE: i32 = 3
+
+@derive(Copy)
+struct Wedge { a: u64, b: u64, c: u64, flat: u64, sign: i32, face: u64, alive: bool, cut: bool }
+/// Part of the line where triangle `t` meets plane `flat`.
+@derive(Copy)
+struct Seam { t: u64, a: u64, b: u64, flat: u64 }
+@derive(Copy)
+struct Cover { t: u64, sign: i32 }
+@derive(Copy, Eq, Hash)
+struct Key { a: u64, b: u64, c: u64 }
+
+pub struct Job {
+    g: Exact
+    /// Input points after near ones became one: in grid steps, and as they came.
+    grid: Vec<V3>
+    place: Vec<V3>
+    spot: Vec<u64>
+    /// For each point of the arrangement, the input point it is, or `NONE`.
+    home: Vec<u64>
+    scale: f64
+    wrong: Vec<i32>
+    // Faces: input points, and the shape, face and corner each came from. A face that closes a hole has no corners.
+    starts: Vec<u64>
+    points: Vec<u64>
+    corner: Vec<u64>
+    shape: Vec<u64>
+    source: Vec<u64>
+    /// The plane a face shares with others that lie on it.
+    shared: Vec<u64>
+    tris: Vec<Wedge>
+    /// Three places in `points` for each triangle.
+    cuts: Vec<u64>
+    tree: Boxes
+    seams: Vec<Seam>
+    crossed: Map<Key, u64>
+    sheet: Vec<u64>
+    // Pieces: loops of points, left around the plane's normal, and the triangles that lie there.
+    piece_loops: Vec<u64>
+    loop_starts: Vec<u64>
+    loop_points: Vec<u64>
+    piece_flat: Vec<u64>
+    piece_covers: Vec<u64>
+    covers: Vec<Cover>
+    /// Things that can't happen in exact arithmetic, one bit for each, so that a mistake here shows.
+    trouble: u64
+}
+
+priv fn near_enough(p: V3) -> f64 { std.f64.max(std.f64.max(p.x.abs(), p.y.abs()), p.z.abs()) * 7.450580596923828e-9 + 16.0 }
+
+/// Smaller numbers first, and equal ones by place.
+priv fn first_by(x: f64, y: f64, a: u64, b: u64) -> std.Ordering { if x < y { std.Ordering.Less } else if x > y { std.Ordering.Greater } else { a.cmp(b) } }
+
+priv fn root(mut up: Vec<u64>, i: u64) -> u64 {
+    let r = i
+    while up[r] != r { r = up[r] }
+    let k = i
+    while up[k] != r {
+        let n = up[k]
+        up[k] = r
+        k = n
+    }
+    r
+}
+priv fn unite(mut up: Vec<u64>, a: u64, b: u64) {
+    let x = root(mut up, a)
+    let y = root(mut up, b)
+    if x < y { up[y] = x } else { up[x] = y }
+}
+
+// 1. Points on the grid
+
+pub fn Job.new(shapes: [Mesh]) -> Job {
+    let far = 0.0f64
+    let corners = 0u64
+    let faces = 0u64
+    let wrong = Vec.with_capacity<i32>(shapes.len())
+    for m in shapes {
+        let top = 0.0f64
+        let sound = true
+        for x in m.co {
+            if !std.f64.is_finite(x) || x.abs() > 1.0e100 { sound = false }
+            top = std.f64.max(top, x.abs())
+        }
+        if sound { far = std.f64.max(far, top) }
+        wrong.push(if sound { FINE } else { NOT_A_PLACE })
+        corners += m.corners.len()
+        faces += m.faces()
+    }
+    // A power of two, so that halves and eighths stay whole.
+    let scale = 1.0f64
+    if far > 0.0 {
+        while far * scale > GRID { scale = scale * 0.5 }
+        while far * scale <= GRID * 0.5 && scale < 1.0e200 { scale = scale * 2.0 }
+    }
+    let j = Job {
+        g: Exact.new(corners / 2 + 16), grid: [], place: [], spot: [], home: [], scale: scale, wrong: move wrong,
+        starts: Vec.with_capacity<u64>(faces + 1), points: Vec.with_capacity<u64>(corners), corner: Vec.with_capacity<u64>(corners),
+        shape: Vec.with_capacity<u64>(faces), source: Vec.with_capacity<u64>(faces), shared: [], tris: [], cuts: [], tree: Boxes.new([], []), seams: [],
+        crossed: Map.new<Key, u64>(), sheet: [], piece_loops: [0], loop_starts: [0], loop_points: [], piece_flat: [], piece_covers: [0], covers: [], trouble: 0,
+    }
+    j.starts.push(0)
+    let size = 64u64
+    while size < corners / 3 { size = size * 2 }
+    let head = Vec.filled<u64>(size, NONE)
+    let next = Vec.new<u64>()
+    for s in 0..shapes.len() {
+        if j.wrong[s] != FINE { continue }
+        let m = shapes[s]
+        let name = Vec.with_capacity<u64>(m.verts())
+        for v in 0..m.verts() { name.push(j.merge(m.at(v), mut head, mut next)) }
+        for f in 0..m.faces() {
+            let from = j.points.len()
+            for c in m.starts[f]..m.starts[f + 1] {
+                let p = name[m.corners[c]]
+                if j.points.len() > from && j.points[j.points.len() - 1] == p { continue }
+                j.points.push(p)
+                j.corner.push(c)
+            }
+            while j.points.len() > from + 1 && j.points[j.points.len() - 1] == j.points[from] {
+                j.points.truncate(j.points.len() - 1)
+                j.corner.truncate(j.corner.len() - 1)
+            }
+            if j.points.len() - from < 3 {
+                j.points.truncate(from)
+                j.corner.truncate(from)
+                continue
+            }
+            j.starts.push(j.points.len())
+            j.shape.push(s)
+            j.source.push(f)
+        }
+    }
+    j
+}
+
+/// The first point within a hair of this one, or a new one.
+priv fn Job.merge(mut j: Job, p: V3, mut head: Vec<u64>, mut next: Vec<u64>) -> u64 {
+    let q = p.mul(j.scale)
+    let e = near_enough(q)
+    let k = 3.814697265625e-6
+    let size = head.len()
+    let found = NONE
+    let x = std.f64.floor((q.x - e) * k)
+    while x <= std.f64.floor((q.x + e) * k) {
+        let y = std.f64.floor((q.y - e) * k)
+        while y <= std.f64.floor((q.y + e) * k) {
+            let z = std.f64.floor((q.z - e) * k)
+            while z <= std.f64.floor((q.z + e) * k) {
+                let i = head[cell(x, y, z, size)]
+                while i != NONE {
+                    let r = j.grid[i]
+                    if i < found && (r.x - q.x).abs() <= e && (r.y - q.y).abs() <= e && (r.z - q.z).abs() <= e { found = i }
+                    i = next[i]
+                }
+                z += 1.0
+            }
+            y += 1.0
+        }
+        x += 1.0
+    }
+    if found != NONE { return found }
+    let at = j.grid.len()
+    j.grid.push(q)
+    j.place.push(p)
+    let c = cell(std.f64.floor(q.x * k), std.f64.floor(q.y * k), std.f64.floor(q.z * k), size)
+    next.push(head[c])
+    head[c] = at
+    at
+}
+
+// 2. Holes closed
+
+/// Closes every shape with flat faces where edges lack a face, so that inside and outside mean something everywhere.
+pub fn Job.close(mut j: Job, shapes: u64) {
+    let faces = j.shape.len()
+    let head = Vec.filled<u64>(j.grid.len(), NONE)
+    let f = 0u64
+    for s in 0..shapes {
+        let first = f
+        while f < faces && j.shape[f] == s { f += 1 }
+        // Edges by their lower point, with how many more faces go up it than down.
+        let next = Vec.new<u64>()
+        let low = Vec.new<u64>()
+        let high = Vec.new<u64>()
+        let net = Vec.new<i64>()
+        let by = Vec.new<u64>()
+        for k in first..f {
+            let from = j.starts[k]
+            let to = j.starts[k + 1]
+            for c in from..to {
+                let a = j.points[c]
+                let b = j.points[if c + 1 == to { from } else { c + 1 }]
+                let l = std.num.min(a, b)
+                let h = std.num.max(a, b)
+                let e = head[l]
+                while e != NONE && high[e] != h { e = next[e] }
+                if e == NONE {
+                    e = low.len()
+                    low.push(l)
+                    high.push(h)
+                    net.push(0i64)
+                    by.push(k)
+                    next.push(head[l])
+                    head[l] = e
+                }
+                net[e] = net[e] + (if a == l { 1 } else { -1 })
+            }
+        }
+        for l in low { head[l] = NONE }
+        let open = false
+        for n in net { if n != 0 { open = true } }
+        if open {
+            j.wrong[s] = OPEN
+            j.cap(s, low, high, net, by)
+        } else {
+            let v = 0.0f64
+            for k in first..f {
+                let o = j.grid[j.points[j.starts[k]]].mul(1.0 / GRID)
+                for c in (j.starts[k] + 1)..(j.starts[k + 1] - 1) {
+                    v = v + o.dot(j.grid[j.points[c]].mul(1.0 / GRID).cross(j.grid[j.points[c + 1]].mul(1.0 / GRID)))
+                }
+            }
+            if v < 0.0 { j.wrong[s] = INSIDE_OUT }
+        }
+    }
+}
+
+priv fn Job.cap(mut j: Job, s: u64, low: [u64], high: [u64], net: [i64], by: [u64]) {
+    let out = Vec.filled<u64>(j.grid.len(), NONE)
+    let next = Vec.new<u64>()
+    let to = Vec.new<u64>()
+    let face = Vec.new<u64>()
+    for e in 0..low.len() {
+        let up = net[e] < 0
+        for _k in 0..net[e].abs().to_u64() {
+            let from = if up { low[e] } else { high[e] }
+            next.push(out[from])
+            out[from] = to.len()
+            to.push(if up { high[e] } else { low[e] })
+            face.push(by[e])
+        }
+    }
+    let seen = Vec.filled<u64>(j.grid.len(), NONE)
+    for e in 0..low.len() {
+        for start in [low[e], high[e]] {
+            let path: Vec<u64> = [start]
+            let faces = Vec.new<u64>()
+            seen[start] = 0
+            loop {
+                let here = path[path.len() - 1]
+                let h = out[here]
+                if h == NONE { break }
+                out[here] = next[h]
+                let t = to[h]
+                faces.push(face[h])
+                if seen[t] == NONE {
+                    seen[t] = path.len()
+                    path.push(t)
+                    continue
+                }
+                // Around once: a loop to close.
+                let from = seen[t]
+                if path.len() - from >= 3 {
+                    for k in from..path.len() {
+                        j.points.push(path[k])
+                        j.corner.push(NONE)
+                    }
+                    j.starts.push(j.points.len())
+                    j.shape.push(s)
+                    j.source.push(j.source[faces[from]])
+                }
+                for k in (from + 1)..path.len() { seen[path[k]] = NONE }
+                path.truncate(from + 1)
+                faces.truncate(from)
+            }
+            for v in path { seen[v] = NONE }
+        }
+    }
+}
+
+// 3. Triangles
+
+/// Cuts every face into triangles. The same four corners are cut the same way, whichever comes first.
+pub fn Job.cut_up(mut j: Job) {
+    let m = Mesh { co: Vec.with_capacity<f64>(j.grid.len() * 3), starts: j.starts.clone(), corners: j.points.clone(), layers: [] }
+    for p in j.grid {
+        let _v = m.vert(p)
+    }
+    j.tris = Vec.with_capacity<Wedge>(m.corners.len())
+    let cuts = Vec.new<u64>()
+    for f in 0..m.faces() {
+        let from = m.starts[f]
+        let n = m.starts[f + 1] - from
+        cuts.clear()
+        if n == 3 {
+            cuts.push(from)
+            cuts.push(from + 1)
+            cuts.push(from + 2)
+        } else if n == 4 {
+            let a = m.corner(from)
+            let b = m.corner(from + 1)
+            let c = m.corner(from + 2)
+            let d = m.corner(from + 3)
+            let whole = c.sub(a).cross(d.sub(b))
+            let ac = std.f64.min(b.sub(a).cross(c.sub(a)).dot(whole), c.sub(a).cross(d.sub(a)).dot(whole))
+            let bd = std.f64.min(c.sub(b).cross(d.sub(b)).dot(whole), d.sub(b).cross(a.sub(b)).dot(whole))
+            let x = c.sub(a).length()
+            let y = d.sub(b).length()
+            let k = std.num.min(m.corners[from], m.corners[from + 2]) < std.num.min(m.corners[from + 1], m.corners[from + 3])
+            let first = if (ac > 0.0) != (bd > 0.0) { ac > 0.0 } else if (x - y).abs() > 1.0e-6 * (x + y) { x < y } else { k }
+            let pick: [u64; 6] = if first { [0, 1, 2, 0, 2, 3] } else { [0, 1, 3, 1, 2, 3] }
+            for i in pick { cuts.push(from + i) }
+        } else if n <= 1024 {
+            clip(m, from, n, mut cuts)
+        } else {
+            for k in 1..(n - 1) {
+                cuts.push(from)
+                cuts.push(from + k)
+                cuts.push(from + k + 1)
+            }
+        }
+        for t in 0..(cuts.len() / 3) {
+            for i in 0..3u64 { j.cuts.push(cuts[t * 3 + i]) }
+            j.tris.push(Wedge { a: m.corners[cuts[t * 3]], b: m.corners[cuts[t * 3 + 1]], c: m.corners[cuts[t * 3 + 2]], flat: NONE, sign: 1, face: f, alive: true, cut: false })
+        }
+    }
+    let low = Vec.with_capacity<V3>(j.tris.len())
+    let high = Vec.with_capacity<V3>(j.tris.len())
+    for t in j.tris {
+        let a = j.grid[t.a]
+        let b = j.grid[t.b]
+        let c = j.grid[t.c]
+        let l = a.least(b).least(c)
+        let h = a.most(b).most(c)
+        // Room for the moves in step 4.
+        let e = 32.0 * std.f64.max(near_enough(l), near_enough(h))
+        low.push(l.sub(v3(e, e, e)))
+        high.push(h.add(v3(e, e, e)))
+    }
+    j.tree = Boxes.new(move low, move high)
+}
+
+// 4. Faces that lie on each other get one plane
+
+/// How far a point is from a segment.
+priv fn off(p: V3, a: V3, b: V3) -> f64 {
+    let d = b.sub(a)
+    let l = d.dot(d)
+    let t = if l > 0.0 { std.f64.clamp(p.sub(a).dot(d) / l, 0.0, 1.0) } else { 0.0 }
+    p.sub(a.add(d.mul(t))).length()
+}
+
+/// 0 when two triangles in one plane are apart, 1 when they only share corners or an edge, 2 when they overlap or touch
+/// in any other way.
+priv fn Job.lie_on(j: Job, s: Wedge, t: Wedge, n: V3, e: f64) -> i32 {
+    let a = [j.grid[s.a], j.grid[s.b], j.grid[s.c]]
+    let b = [j.grid[t.a], j.grid[t.b], j.grid[t.c]]
+    let gap = NEG
+    for turn in 0..2u64 {
+        for k in 0..3u64 {
+            let p = if turn == 0 { a[k] } else { b[k] }
+            let q = if turn == 0 { a[(k + 1) % 3] } else { b[(k + 1) % 3] }
+            let r = if turn == 0 { a[(k + 2) % 3] } else { b[(k + 2) % 3] }
+            let out = q.sub(p).cross(n).unit()
+            if out.dot(r.sub(p)) > 0.0 { out = out.mul(-1.0) }
+            let least = std.f64.INFINITY
+            for i in 0..3u64 { least = std.f64.min(least, out.dot((if turn == 0 { b[i] } else { a[i] }).sub(p))) }
+            gap = std.f64.max(gap, least)
+        }
+    }
+    if gap > e { return 0 }
+    if gap < -4.0 * e { return 2 }
+    let si = [s.a, s.b, s.c]
+    let ti = [t.a, t.b, t.c]
+    for i in 0..3u64 {
+        if si[i] != ti[0] && si[i] != ti[1] && si[i] != ti[2] {
+            for k in 0..3u64 { if off(a[i], b[k], b[(k + 1) % 3]) <= e { return 2 } }
+        }
+        if ti[i] != si[0] && ti[i] != si[1] && ti[i] != si[2] {
+            for k in 0..3u64 { if off(b[i], a[k], a[(k + 1) % 3]) <= e { return 2 } }
+        }
+    }
+    1
+}
+const NEG: f64 = -1.0e300
+
+/// Finds faces that lie on each other to within a hair, and gives them the plane of the largest.
+pub fn Job.share(mut j: Job, pairs: [Pair]) {
+    j.shared = Vec.filled<u64>(j.shape.len(), NONE)
+    let n = Vec.with_capacity<V3>(j.tris.len())
+    let size = Vec.filled<f64>(j.shape.len(), 0.0)
+    for t in j.tris {
+        let c = j.grid[t.b].sub(j.grid[t.a]).cross(j.grid[t.c].sub(j.grid[t.a]))
+        let l = c.length()
+        n.push(if l > 0.0 { c.mul(1.0 / l) } else { v3(0.0, 0.0, 0.0) })
+        size[t.face] = size[t.face] + l
+    }
+    let links = Vec.new<Pair>()
+    let strong = Vec.filled<bool>(j.shape.len(), false)
+    for p in pairs {
+        if n[p.a].dot(n[p.b]).abs() < 0.999 { continue }
+        let s = j.tris[p.a]
+        let t = j.tris[p.b]
+        if s.face == t.face { continue }
+        // Against the plane of the larger one.
+        let big = size[s.face] >= size[t.face]
+        let up = if big { n[p.a] } else { n[p.b] }
+        let o = if big { j.grid[s.a] } else { j.grid[t.a] }
+        let l = if big { t } else { s }
+        let e = 0.0f64
+        let on = true
+        for i in [l.a, l.b, l.c] {
+            let q = j.grid[i]
+            let r = near_enough(q)
+            e = std.f64.max(e, r)
+            if q.sub(o).dot(up).abs() > r { on = false }
+        }
+        if !on { continue }
+        let how = j.lie_on(s, t, up, e)
+        if how == 0 { continue }
+        links.push(Pair { a: s.face, b: t.face })
+        if how == 2 {
+            strong[s.face] = true
+            strong[t.face] = true
+        }
+    }
+    if links.len() == 0 { return }
+    let any = false
+    for s in strong { if s { any = true } }
+    if !any { return }
+    let head = Vec.filled<u64>(j.shape.len(), NONE)
+    let next = Vec.with_capacity<u64>(links.len() * 2)
+    for i in 0..links.len() {
+        next.push(head[links[i].a])
+        head[links[i].a] = i * 2
+        next.push(head[links[i].b])
+        head[links[i].b] = i * 2 + 1
+    }
+    let seeds = Vec.new<u64>()
+    for f in 0..j.shape.len() { if strong[f] { seeds.push(f) } }
+    seeds.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(size[b], size[a], a, b) }
+    let known = Map.new<Key, u64>()
+    for seed in seeds {
+        if j.shared[seed] != NONE { continue }
+        let (o, up) = j.plane_of(seed)
+        if up.dot(up) == 0.0 || !j.fits(seed, o, up) { continue }
+        let q = j.g.given(o, up)
+        // The same plane by another name is the same plane.
+        if (up.x == 0.0 && up.y == 0.0) || (up.y == 0.0 && up.z == 0.0) || (up.x == 0.0 && up.z == 0.0) {
+            let axis = if up.x != 0.0 { 0u64 } else if up.y != 0.0 { 1u64 } else { 2u64 }
+            let key = Key { a: axis, b: o.on(axis).to_i64().to_u64(), c: 0 }
+            if known.lookup(key) is .Some(old) { q = old } else { known.insert(key, q) }
+        }
+        j.shared[seed] = q
+        let left: Vec<u64> = [seed]
+        while left.len() > 0 {
+            let f = left[left.len() - 1]
+            left.truncate(left.len() - 1)
+            let k = head[f]
+            while k != NONE {
+                let g = if k % 2 == 0 { links[k / 2].b } else { links[k / 2].a }
+                if j.shared[g] == NONE && j.fits(g, o, up) {
+                    j.shared[g] = q
+                    left.push(g)
+                }
+                k = next[k]
+            }
+        }
+    }
+}
+
+/// A plane for a face: a grid point, and a normal of whole numbers that is 2^32 along its longest axis.
+priv fn Job.plane_of(j: Job, f: u64) -> (V3, V3) {
+    let from = j.starts[f]
+    let o = j.grid[j.points[from]]
+    let n = v3(0.0, 0.0, 0.0)
+    for c in (from + 1)..(j.starts[f + 1] - 1) { n = n.add(j.grid[j.points[c]].sub(o).cross(j.grid[j.points[c + 1]].sub(o))) }
+    let long = std.f64.max(n.x.abs(), std.f64.max(n.y.abs(), n.z.abs()))
+    if long == 0.0 { return (o, v3(0.0, 0.0, 0.0)) }
+    let one = if n.x.abs() == long { n.x } else if n.y.abs() == long { n.y } else { n.z }
+    let s = 4294967296.0 / one
+    (v3(std.f64.round(o.x), std.f64.round(o.y), std.f64.round(o.z)), v3(std.f64.round(n.x * s), std.f64.round(n.y * s), std.f64.round(n.z * s)))
+}
+
+priv fn Job.fits(j: Job, f: u64, o: V3, up: V3) -> bool {
+    let u = up.unit()
+    for c in j.starts[f]..j.starts[f + 1] {
+        let p = j.grid[j.points[c]]
+        if p.sub(o).dot(u).abs() > 2.0 * near_enough(p) { return false }
+    }
+    true
+}
+
+// 5. Every point in its place
+
+@inline(always) priv fn flat_axis(n: V3) -> u64 {
+    if n.y == 0.0 && n.z == 0.0 { 0 } else if n.x == 0.0 && n.z == 0.0 { 1 } else if n.x == 0.0 && n.y == 0.0 { 2 } else { 3 }
+}
+
+/// Puts points on the grid, and those of shared planes exactly on them. A point that can't be on all of its planes
+/// leaves some, and the faces that needed it there go without a shared plane.
+pub fn Job.settle(mut j: Job) {
+    let count = j.grid.len()
+    let head = Vec.filled<u64>(count, NONE)
+    let next = Vec.new<u64>()
+    let flat = Vec.new<u64>()
+    for f in 0..j.shape.len() {
+        let q = j.shared[f]
+        if q == NONE { continue }
+        for c in j.starts[f]..j.starts[f + 1] {
+            let v = j.points[c]
+            let k = head[v]
+            while k != NONE && flat[k] != q { k = next[k] }
+            if k != NONE { continue }
+            next.push(head[v])
+            flat.push(q)
+            head[v] = flat.len() - 1
+        }
+    }
+    let lost = false
+    for v in 0..count {
+        let p = j.grid[v]
+        let r = v3(std.f64.round(p.x), std.f64.round(p.y), std.f64.round(p.z))
+        let at = NONE
+        if head[v] == NONE {
+            at = j.g.whole(r)
+        } else {
+            let want = Vec.new<u64>()
+            let k = head[v]
+            while k != NONE {
+                want.push(flat[k])
+                k = next[k]
+            }
+            want.sort()
+            at = j.pin(p, r, want)
+            for q in want { if j.g.side(q, at) != 0 { lost = true } }
+        }
+        j.spot.push(at)
+        while j.home.len() <= at { j.home.push(NONE) }
+        if j.home[at] == NONE { j.home[at] = v }
+    }
+    if !lost { return }
+    for f in 0..j.shape.len() {
+        let q = j.shared[f]
+        if q == NONE { continue }
+        for c in j.starts[f]..j.starts[f + 1] { if j.g.side(q, j.spot[j.points[c]]) != 0 { j.shared[f] = NONE } }
+    }
+}
+
+priv fn Job.pin(mut j: Job, p: V3, r: V3, want: [u64]) -> u64 {
+    let on = Vec.new<u64>()
+    let best = NONE
+    let reach = 16.0 * near_enough(p)
+    for q in want {
+        if best != NONE && j.g.side(q, best) == 0 { continue }
+        if on.len() == 3 { break }
+        on.push(q)
+        let at = j.at_planes(p, r, on)
+        if at != NONE {
+            let s = j.g.spots[at].p.sub(p)
+            if s.x.abs() <= reach && s.y.abs() <= reach && s.z.abs() <= reach {
+                best = at
+                continue
+            }
+        }
+        on.truncate(on.len() - 1)
+    }
+    if best == NONE { j.g.whole(r) } else { best }
+}
+
+/// The point on one, two or three planes that is about at `p`, or `NONE`.
+priv fn Job.at_planes(mut j: Job, p: V3, r: V3, on: [u64]) -> u64 {
+    let w = [r.x, r.y, r.z]
+    let set = [false, false, false]
+    let simple = true
+    for q in on {
+        let f = j.g.flats[q]
+        let axis = flat_axis(f.n)
+        if axis == 3 {
+            simple = false
+            break
+        }
+        if set[axis] { return NONE }
+        set[axis] = true
+        w[axis] = f.o.on(axis)
+    }
+    if simple { return j.g.whole(v3(w[0], w[1], w[2])) }
+    let ex = v3(1.0, 0.0, 0.0)
+    let ey = v3(0.0, 1.0, 0.0)
+    let ez = v3(0.0, 0.0, 1.0)
+    let axes = [ex, ey, ez]
+    if on.len() == 1 {
+        let (axis, _s) = j.g.facing(on[0])
+        let a = j.g.given(r, axes[(axis + 1) % 3])
+        let b = j.g.given(r, axes[(axis + 2) % 3])
+        return j.g.meeting(on[0], a, b)
+    }
+    let a = j.g.flats[on[0]].n.unit()
+    let b = j.g.flats[on[1]].n.unit()
+    let line = a.cross(b)
+    if line.length() < 1.0e-6 { return NONE }
+    if on.len() == 2 {
+        let (axis, _s) = j.g.along(on[0], on[1])
+        let c = j.g.given(r, axes[axis])
+        return j.g.meeting(on[0], on[1], c)
+    }
+    if line.dot(j.g.flats[on[2]].n.unit()).abs() < 1.0e-6 { return NONE }
+    j.g.meeting(on[0], on[1], on[2])
+}
+
+// 6. Where triangles meet
+
+pub fn Job.meet(mut j: Job, pairs: [Pair]) {
+    for i in 0..j.tris.len() {
+        let t = j.tris[i]
+        t.a = j.spot[t.a]
+        t.b = j.spot[t.b]
+        t.c = j.spot[t.c]
+        if t.a == t.b || t.b == t.c || t.c == t.a {
+            t.alive = false
+        } else if j.shared[t.face] != NONE {
+            t.flat = j.shared[t.face]
+            let (axis, s) = j.g.facing(t.flat)
+            t.sign = s * j.g.left(t.a, t.b, axis, t.c)
+            t.alive = t.sign != 0
+        } else {
+            t.flat = j.g.through(t.a, t.b, t.c)
+            let (_axis, s) = j.g.facing(t.flat)
+            t.alive = s != 0
+        }
+        j.tris[i] = t
+    }
+    j.sheet = Vec.with_capacity<u64>(j.tris.len())
+    for i in 0..j.tris.len() { j.sheet.push(i) }
+    for p in pairs { if j.tris[p.a].alive && j.tris[p.b].alive { j.pair(p.a, p.b) } }
+}
+
+/// Whether a point in the plane of a triangle is in it or on its edge.
+priv fn Job.holds(mut j: Job, t: Wedge, p: u64) -> bool {
+    if p == t.a || p == t.b || p == t.c { return true }
+    let (axis, s) = j.g.facing(t.flat)
+    let turn = s * t.sign
+    j.g.left(t.a, t.b, axis, p) * turn >= 0 && j.g.left(t.b, t.c, axis, p) * turn >= 0 && j.g.left(t.c, t.a, axis, p) * turn >= 0
+}
+
+/// Whether `p`, on the line a-b, is strictly between them.
+priv fn Job.between(mut j: Job, a: u64, b: u64, p: u64) -> bool {
+    if p == a || p == b { return false }
+    let axis = j.g.long_axis(a, b)
+    let s = j.g.order(a, b, axis)
+    j.g.order(a, p, axis) == s && j.g.order(p, b, axis) == s
+}
+
+/// An axis along which two points differ.
+priv fn Exact.long_axis(mut g: Exact, a: u64, b: u64) -> u64 {
+    let d = g.spots[a].p.sub(g.spots[b].p)
+    let x = d.x.abs()
+    let y = d.y.abs()
+    let z = d.z.abs()
+    let axis = if x >= y && x >= z { 0u64 } else if y >= z { 1u64 } else { 2u64 }
+    for k in [axis, (axis + 1) % 3, (axis + 2) % 3] { if g.order(a, b, k) != 0 { return k } }
+    axis
+}
+
+/// Two triangles in one plane: whether an edge of `s` keeps `t` out. 0 no, 1 yes, 2 yes but they touch between corners.
+priv fn Job.keeps_out(mut j: Job, s: Wedge, t: Wedge, axis: u64, turn: i32) -> i32 {
+    let a = [s.a, s.b, s.c]
+    let b = [t.a, t.b, t.c]
+    for k in 0..3u64 {
+        let p = a[k]
+        let q = a[(k + 1) % 3]
+        let zero = [false, false, false]
+        let out = true
+        for i in 0..3u64 {
+            let w = j.g.left(p, q, axis, b[i]) * turn
+            if w > 0 {
+                out = false
+                break
+            }
+            zero[i] = w == 0
+        }
+        if !out { continue }
+        for i in 0..3u64 {
+            if !zero[i] { continue }
+            if j.between(p, q, b[i]) { return 2 }
+            let n = (i + 1) % 3
+            if zero[n] && (j.between(b[i], b[n], p) || j.between(b[i], b[n], q)) { return 2 }
+        }
+        return 1
+    }
+    0
+}
+
+priv fn Job.pair(mut j: Job, x: u64, y: u64) {
+    let s = j.tris[x]
+    let t = j.tris[y]
+    let a = [s.a, s.b, s.c]
+    let b = [t.a, t.b, t.c]
+    let sb = [0i32, 0, 0]
+    let sa = [0i32, 0, 0]
+    let level = s.flat == t.flat
+    if !level {
+        // Quick ways out: all of one on one side of the other, except corners they share.
+        for i in 0..3u64 { sb[i] = j.g.side(s.flat, b[i]) }
+        if apart(sb, b, a) { return }
+        for i in 0..3u64 { sa[i] = j.g.side(t.flat, a[i]) }
+        if apart(sa, a, b) { return }
+        level = sb[0] == 0 && sb[1] == 0 && sb[2] == 0
+    }
+    if level {
+        let (axis, f) = j.g.facing(s.flat)
+        let st = f * s.sign
+        let tt = j.g.left(b[0], b[1], axis, b[2])
+        let one = j.keeps_out(s, t, axis, st)
+        if one == 0 { one = j.keeps_out(t, s, axis, tt) }
+        if one != 1 { unite(mut j.sheet, x, y) }
+        return
+    }
+    let found: [u64; 4] = [NONE, NONE, NONE, NONE]
+    let n = 0u64
+    for turn in 0..2u64 {
+        let p = if turn == 0 { a } else { b }
+        let w = if turn == 0 { sa } else { sb }
+        let o = if turn == 0 { t } else { s }
+        for i in 0..3u64 {
+            let k = (i + 1) % 3
+            let at = NONE
+            if w[i] == 0 {
+                if j.holds(o, p[i]) { at = p[i] }
+            }
+            for v in [at, if w[i] * w[k] < 0 { j.pierce(p[i], p[k], o) } else { NONE }] {
+                if v == NONE || v == found[0] || v == found[1] || v == found[2] || v == found[3] { continue }
+                if n == 4 {
+                    j.trouble = j.trouble | 1
+                    continue
+                }
+                found[n] = v
+                n += 1
+            }
+        }
+    }
+    if n == 0 { return }
+    if n > 2 { j.trouble = j.trouble | 2 }
+    let u = found[0]
+    let v = if n > 1 { found[1] } else { u }
+    j.mark(x, a, u, v, t.flat)
+    j.mark(y, b, u, v, s.flat)
+}
+
+/// All on one side, but for corners the other has too.
+@inline(always) priv fn apart(w: [i32; 3], of_: [u64; 3], other: [u64; 3]) -> bool {
+    let up = false
+    let down = false
+    for i in 0..3u64 {
+        if w[i] > 0 { up = true } else if w[i] < 0 { down = true } else if of_[i] != other[0] && of_[i] != other[1] && of_[i] != other[2] { return false }
+    }
+    up != down
+}
+
+priv fn Job.mark(mut j: Job, t: u64, c: [u64; 3], u: u64, v: u64, flat: u64) {
+    if (u == c[0] || u == c[1] || u == c[2]) && (v == c[0] || v == c[1] || v == c[2]) { return }
+    j.seams.push(Seam { t: t, a: u, b: v, flat: flat })
+    j.tris[t].cut = true
+}
+
+/// Where the segment u-w, whose ends are on different sides of a triangle's plane, goes through the triangle.
+priv fn Job.pierce(mut j: Job, u: u64, w: u64, t: Wedge) -> u64 {
+    let c = [t.a, t.b, t.c]
+    let up = false
+    let down = false
+    let zero = 0u64
+    let last = 0u64
+    let other = 0u64
+    for k in 0..3u64 {
+        let s = j.g.turn(u, w, c[k], c[(k + 1) % 3])
+        if s > 0 { up = true } else if s < 0 { down = true } else {
+            zero += 1
+            other = last
+            last = k
+        }
+        if up && down { return NONE }
+    }
+    // Through two edges at once: their corner.
+    if zero == 2 { return if last - other == 1 { c[last] } else { c[0] } }
+    let key = Key { a: std.num.min(u, w), b: std.num.max(u, w), c: t.flat }
+    if j.crossed.lookup(key) is .Some(p) { return p }
+    let p = j.g.crossing(key.a, key.b, t.flat)
+    j.crossed.insert(key, p)
+    p
+}
+
+// 7. The pieces of each plane
+
+pub fn Job.pieces(mut j: Job) {
+    let n = j.tris.len()
+    for t in 0..n {
+        let r = root(mut j.sheet, t)
+        if r != t {
+            j.tris[t].cut = true
+            j.tris[r].cut = true
+        }
+    }
+    // Members and seams by sheet.
+    let member = Vec.filled<u64>(n, NONE)
+    let after_ = Vec.filled<u64>(n, NONE)
+    let seam = Vec.filled<u64>(n, NONE)
+    let after_seam = Vec.filled<u64>(j.seams.len(), NONE)
+    let t = n
+    while t > 0 {
+        t -= 1
+        if !j.tris[t].alive || !j.tris[t].cut { continue }
+        let r = root(mut j.sheet, t)
+        after_[t] = member[r]
+        member[r] = t
+    }
+    let s = j.seams.len()
+    while s > 0 {
+        s -= 1
+        let r = root(mut j.sheet, j.seams[s].t)
+        after_seam[s] = seam[r]
+        seam[r] = s
+    }
+    let local = Vec.new<u64>()
+    for t in 0..n {
+        let k = j.tris[t]
+        if !k.alive { continue }
+        if !k.cut {
+            j.loop_points.push(k.a)
+            j.loop_points.push(if k.sign > 0 { k.b } else { k.c })
+            j.loop_points.push(if k.sign > 0 { k.c } else { k.b })
+            j.loop_starts.push(j.loop_points.len())
+            j.piece_loops.push(j.loop_starts.len() - 1)
+            j.piece_flat.push(k.flat)
+            j.covers.push(Cover { t: t, sign: k.sign })
+            j.piece_covers.push(j.covers.len())
+        } else if member[t] != NONE && root(mut j.sheet, t) == t {
+            let tris = Vec.new<u64>()
+            let i = member[t]
+            while i != NONE {
+                tris.push(i)
+                i = after_[i]
+            }
+            let seams = Vec.new<Seam>()
+            i = seam[t]
+            while i != NONE {
+                seams.push(j.seams[i])
+                i = after_seam[i]
+            }
+            j.sheet_of(tris, seams, mut local)
+        }
+    }
+}
+
+/// A line in a sheet, from a to b on plane `flat`. `left` says which side of the plane is left of it. `t` is the triangle it
+/// is an edge of, and `in_` whether that is on the left.
+@derive(Copy)
+struct Line { a: u64, b: u64, flat: u64, left: i32, t: u64, in_: i32 }
+@derive(Copy)
+struct Bead { line: u64, p: u64 }
+/// Part of a line with nothing on it. `lo` < `hi`.
+@derive(Copy)
+struct Link { lo: u64, hi: u64, line: u64, left: i32, in_: i32 }
+
+priv fn Job.sheet_of(mut j: Job, tris: [u64], seams: [Seam], mut local: Vec<u64>) {
+    let flat = j.tris[tris[0]].flat
+    let (axis, up) = j.g.facing(flat)
+    let lines = Vec.with_capacity<Line>(tris.len() * 3 + seams.len())
+    let dots = Vec.new<u64>()
+    for i in tris {
+        let t = j.tris[i]
+        let turn = up * (if t.flat == flat { t.sign } else { j.g.agrees(flat, t.flat) * t.sign })
+        for e in [[t.a, t.b], [t.b, t.c], [t.c, t.a]] {
+            lines.push(Line { a: e[0], b: e[1], flat: j.g.wall(e[0], e[1], axis), left: 1, t: i, in_: turn })
+        }
+    }
+    for s in seams {
+        if s.a == s.b {
+            dots.push(s.a)
+            continue
+        }
+        let (m, c) = j.g.along(s.flat, flat)
+        let left = up * c * j.g.order(s.b, s.a, m)
+        if left == 0 { j.trouble = j.trouble | 4 }
+        lines.push(Line { a: s.a, b: s.b, flat: s.flat, left: left, t: NONE, in_: 0 })
+    }
+    // Where lines cross and touch.
+    let beads = Vec.new<Bead>()
+    for i in 0..lines.len() {
+        beads.push(Bead { line: i, p: lines[i].a })
+        beads.push(Bead { line: i, p: lines[i].b })
+    }
+    let ua = (axis + 1) % 3
+    let va = (axis + 2) % 3
+    let boxes = Vec.with_capacity<[f64; 4]>(lines.len())
+    let order = Vec.with_capacity<u64>(lines.len())
+    for l in lines {
+        let p = j.g.spots[l.a]
+        let q = j.g.spots[l.b]
+        let e = p.e + q.e
+        boxes.push([std.f64.min(p.p.on(ua), q.p.on(ua)) - e, std.f64.max(p.p.on(ua), q.p.on(ua)) + e, std.f64.min(p.p.on(va), q.p.on(va)) - e, std.f64.max(p.p.on(va), q.p.on(va)) + e])
+        order.push(order.len())
+    }
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(boxes[a][0], boxes[b][0], a, b) }
+    for x in 0..order.len() {
+        let i = order[x]
+        let end = boxes[i][1]
+        for y in (x + 1)..order.len() {
+            let k = order[y]
+            if boxes[k][0] > end { break }
+            if boxes[k][2] > boxes[i][3] || boxes[i][2] > boxes[k][3] { continue }
+            j.cross_lines(flat, std.num.min(i, k), std.num.max(i, k), lines, mut beads)
+        }
+    }
+    for p in dots {
+        let s = j.g.spots[p]
+        let u = s.p.on(ua)
+        let v = s.p.on(va)
+        for i in 0..lines.len() {
+            let b = boxes[i]
+            if u + s.e < b[0] || u - s.e > b[1] || v + s.e < b[2] || v - s.e > b[3] { continue }
+            if j.g.side(lines[i].flat, p) == 0 && j.between(lines[i].a, lines[i].b, p) { beads.push(Bead { line: i, p: p }) }
+        }
+    }
+    let links = j.links_of(lines, beads)
+    j.trace(tris, flat, up, ua, va, lines, links, mut local)
+}
+
+priv fn Job.cross_lines(mut j: Job, flat: u64, x: u64, y: u64, lines: [Line], mut beads: Vec<Bead>) {
+    let i = lines[x]
+    let k = lines[y]
+    let a = j.g.side(i.flat, k.a)
+    let b = j.g.side(i.flat, k.b)
+    if a * b > 0 { return }
+    let c = j.g.side(k.flat, i.a)
+    let d = j.g.side(k.flat, i.b)
+    if c * d > 0 { return }
+    if a == 0 && b == 0 {
+        for e in [k.a, k.b] { if j.between(i.a, i.b, e) { beads.push(Bead { line: x, p: e }) } }
+        for e in [i.a, i.b] { if j.between(k.a, k.b, e) { beads.push(Bead { line: y, p: e }) } }
+        return
+    }
+    if a != 0 && b != 0 && c != 0 && d != 0 {
+        let p = j.g.meeting(flat, i.flat, k.flat)
+        beads.push(Bead { line: x, p: p })
+        beads.push(Bead { line: y, p: p })
+        return
+    }
+    if a == 0 { beads.push(Bead { line: x, p: k.a }) }
+    if b == 0 { beads.push(Bead { line: x, p: k.b }) }
+    if c == 0 { beads.push(Bead { line: y, p: i.a }) }
+    if d == 0 { beads.push(Bead { line: y, p: i.b }) }
+}
+
+/// Lines cut at every point on them, sorted, each part as often as lines run along it.
+priv fn Job.links_of(mut j: Job, lines: [Line], beads: [Bead]) -> Vec<Link> {
+    let n = lines.len()
+    let starts = Vec.filled<u64>(n + 1, 0u64)
+    for b in beads { starts[b.line + 1] = starts[b.line + 1] + 1 }
+    for i in 0..n { starts[i + 1] = starts[i + 1] + starts[i] }
+    let fill = starts.clone()
+    let on = Vec.filled<u64>(beads.len(), 0u64)
+    for b in beads {
+        on[fill[b.line]] = b.p
+        fill[b.line] = fill[b.line] + 1
+    }
+    let links = Vec.with_capacity<Link>(beads.len())
+    for i in 0..n {
+        let l = lines[i]
+        let axis = j.g.long_axis(l.a, l.b)
+        let way = j.g.order(l.b, l.a, axis)
+        let from = starts[i]
+        let to = starts[i + 1]
+        for x in (from + 1)..to {
+            let y = x
+            while y > from && j.g.order(on[y], on[y - 1], axis) * way < 0 {
+                on.swap(y, y - 1)
+                y -= 1
+            }
+        }
+        for x in (from + 1)..to {
+            let p = on[x - 1]
+            let q = on[x]
+            if p == q { continue }
+            if p < q { links.push(Link { lo: p, hi: q, line: i, left: l.left, in_: l.in_ }) } else { links.push(Link { lo: q, hi: p, line: i, left: -l.left, in_: -l.in_ }) }
+        }
+    }
+    links.sort_by { (a: Link, b: Link) -> std.Ordering => if a.lo != b.lo { a.lo.cmp(b.lo) } else if a.hi != b.hi { a.hi.cmp(b.hi) } else { a.line.cmp(b.line) } }
+    links
+}
+
+/// Walks around every piece between the lines and says which triangles cover it.
+priv fn Job.trace(mut j: Job, tris: [u64], flat: u64, up: i32, ua: u64, va: u64, lines: [Line], links: [Link], mut local: Vec<u64>) {
+    // One edge for each run of equal links.
+    let edges = Vec.with_capacity<u64>(links.len() + 1)
+    for i in 0..links.len() { if i == 0 || links[i].lo != links[i - 1].lo || links[i].hi != links[i - 1].hi { edges.push(i) } }
+    let ne = edges.len()
+    edges.push(links.len())
+    while local.len() < j.g.spots.len() { local.push(NONE) }
+    let points = Vec.new<u64>()
+    for e in 0..ne {
+        for p in [links[edges[e]].lo, links[edges[e]].hi] {
+            if local[p] == NONE {
+                local[p] = points.len()
+                points.push(p)
+            }
+        }
+    }
+    let nv = points.len()
+    // Half edges 2e, up from lo to hi, and 2e + 1, down.
+    let tail = Vec.with_capacity<u64>(ne * 2)
+    let starts = Vec.filled<u64>(nv + 1, 0u64)
+    for e in 0..ne {
+        let l = links[edges[e]]
+        tail.push(local[l.lo])
+        tail.push(local[l.hi])
+        starts[local[l.lo] + 1] = starts[local[l.lo] + 1] + 1
+        starts[local[l.hi] + 1] = starts[local[l.hi] + 1] + 1
+    }
+    for p in points { local[p] = NONE }
+    for v in 0..nv { starts[v + 1] = starts[v + 1] + starts[v] }
+    // Around each point, turning left, from straight down.
+    let ring = Vec.filled<u64>(ne * 2, 0u64)
+    let slot = Vec.filled<u64>(ne * 2, 0u64)
+    let fill = starts.clone()
+    let half = Vec.with_capacity<i32>(ne * 2)
+    for h in 0..(ne * 2) {
+        let v = tail[h]
+        let p = points[tail[h ^ 1]]
+        let s = j.g.order(p, points[v], ua)
+        if s == 0 { s = j.g.order(p, points[v], va) }
+        half.push(if s > 0 { 0 } else { 1 })
+        let y = fill[v]
+        fill[v] = y + 1
+        ring[y] = h
+        while y > starts[v] {
+            let o = ring[y - 1]
+            let before = half[h] < half[o]
+            if half[h] == half[o] {
+                let l = links[edges[o / 2]]
+                let way = if o % 2 == 0 { l.left } else { -l.left }
+                let side = way * j.g.side(lines[l.line].flat, p)
+                if side == 0 { j.trouble = j.trouble | 8 }
+                before = side < 0
+            }
+            if !before { break }
+            ring[y] = o
+            ring[y - 1] = h
+            y -= 1
+        }
+    }
+    for y in 0..(ne * 2) { slot[ring[y]] = y }
+    let loop_of = Vec.filled<u64>(ne * 2, NONE)
+    let first = Vec.new<u64>()
+    for h in 0..(ne * 2) {
+        if loop_of[h] != NONE { continue }
+        let k = h
+        while loop_of[k] == NONE {
+            loop_of[k] = first.len()
+            let back = k ^ 1
+            let v = tail[back]
+            let y = slot[back]
+            k = ring[if y == starts[v] { starts[v + 1] - 1 } else { y - 1 }]
+        }
+        first.push(h)
+    }
+    // The loop around the outside of each connected part goes the other way. It is found at the part's lowest point.
+    let up_ = Vec.with_capacity<u64>(nv)
+    for v in 0..nv { up_.push(v) }
+    for e in 0..ne { unite(mut up_, tail[e * 2], tail[e * 2 + 1]) }
+    let lowest = Vec.filled<u64>(nv, NONE)
+    for v in 0..nv {
+        let r = root(mut up_, v)
+        let o = lowest[r]
+        if o == NONE {
+            lowest[r] = v
+            continue
+        }
+        let s = j.g.order(points[v], points[o], ua)
+        if s == 0 { s = j.g.order(points[v], points[o], va) }
+        if s < 0 { lowest[r] = v }
+    }
+    let nl = first.len()
+    let outer = Vec.filled<bool>(nl, false)
+    let parts = Vec.new<u64>()
+    for r in 0..nv {
+        if lowest[r] == NONE { continue }
+        parts.push(r)
+        outer[loop_of[ring[starts[lowest[r] + 1] - 1]]] = true
+    }
+    // Which piece each loop bounds. The last piece is the outside.
+    let piece = Vec.filled<u64>(nl, NONE)
+    let count = 0u64
+    for l in 0..nl {
+        if !outer[l] {
+            piece[l] = count
+            count += 1
+        }
+    }
+    let outside = count
+    if parts.len() == 1 {
+        for l in 0..nl { if outer[l] { piece[l] = outside } }
+    } else {
+        j.nest(points, tail, links, edges, lines, loop_of, outer, parts, lowest, mut up_, ring, starts, ua, va, outside, mut piece)
+    }
+    let covers = Vec.new<Vec<u64>>()
+    if tris.len() == 1 {
+        for _p in 0..count { covers.push(tris.to_vec()) }
+        covers.push([])
+    } else {
+        covers = j.spread_covers(lines, links, edges, loop_of, piece, count)
+    }
+    // Loops by piece.
+    let head = Vec.filled<u64>(count + 1, NONE)
+    let next = Vec.filled<u64>(nl, NONE)
+    let l = nl
+    while l > 0 {
+        l -= 1
+        next[l] = head[piece[l]]
+        head[piece[l]] = l
+    }
+    for p in 0..count {
+        // Triangles that cancel out leave nothing there.
+        let these = Vec.with_capacity<Cover>(covers[p].len())
+        for t in covers[p] {
+            let k = j.tris[t]
+            these.push(Cover { t: t, sign: if k.flat == flat { k.sign } else { k.sign * j.g.agrees(flat, k.flat) } })
+        }
+        if !j.counts(these) { continue }
+        l = head[p]
+        while l != NONE {
+            let from = j.loop_points.len()
+            let h = first[l]
+            loop {
+                j.loop_points.push(points[tail[h]])
+                let back = h ^ 1
+                let v = tail[back]
+                let y = slot[back]
+                h = ring[if y == starts[v] { starts[v + 1] - 1 } else { y - 1 }]
+                if h == first[l] { break }
+            }
+            if up < 0 { turn_around(mut j.loop_points, from) }
+            j.loop_starts.push(j.loop_points.len())
+            l = next[l]
+        }
+        j.piece_loops.push(j.loop_starts.len() - 1)
+        j.piece_flat.push(flat)
+        j.covers.append_copy(these)
+        j.piece_covers.push(j.covers.len())
+    }
+}
+
+/// Whether some shape goes around the two sides of a piece a different number of times.
+priv fn Job.counts(j: Job, these: [Cover]) -> bool {
+    for a in these {
+        let sum = 0i32
+        for b in these { if j.shape[j.tris[a.t].face] == j.shape[j.tris[b.t].face] { sum += b.sign } }
+        if sum != 0 { return true }
+    }
+    false
+}
+
+/// Reverses the end of a list.
+priv fn turn_around(mut s: Vec<u64>, from: u64) {
+    let n = s.len() - from
+    for k in 0..(n / 2) { s.swap(from + k, from + n - 1 - k) }
+}
+
+/// Parts of a sheet inside pieces of others: the innermost loop around each part.
+priv fn Job.nest(mut j: Job, points: [u64], tail: [u64], links: [Link], edges: [u64], lines: [Line], loop_of: [u64], outer: [bool], parts: [u64], lowest: [u64], mut up_: Vec<u64>, ring: [u64], starts: [u64], ua: u64, va: u64, outside: u64, mut piece: Vec<u64>) {
+    let ne = tail.len() / 2
+    let around = Vec.filled<i64>(outer.len(), 0i64)
+    let touched = Vec.new<u64>()
+    let depth = Vec.filled<u64>(tail.len(), 0u64)
+    let inside = Vec.new<Pair>()
+    for r in parts {
+        let v = points[lowest[r]]
+        let s = j.g.spots[v]
+        let v1 = s.p.on(va)
+        for e in 0..ne {
+            let a = points[tail[e * 2]]
+            let b = points[tail[e * 2 + 1]]
+            let p = j.g.spots[a]
+            let q = j.g.spots[b]
+            let r1 = p.e + q.e + s.e
+            if std.f64.min(p.p.on(va), q.p.on(va)) - r1 > v1 || std.f64.max(p.p.on(va), q.p.on(va)) + r1 < v1 || std.f64.min(p.p.on(ua), q.p.on(ua)) - r1 > s.p.on(ua) { continue }
+            if root(mut up_, tail[e * 2]) == r { continue }
+            let above = j.g.order(a, v, va) > 0
+            if above == (j.g.order(b, v, va) > 0) { continue }
+            let l = links[edges[e]]
+            let left = l.left * j.g.side(lines[l.line].flat, v)
+            // Only edges on the low side. Up the edge has the point on its right, down on its left.
+            if (above && left < 0) || (!above && left > 0) { continue }
+            let w = if above { 1i64 } else { -1i64 }
+            for h in [e * 2, e * 2 + 1] {
+                let k = loop_of[h]
+                if around[k] == 0 { touched.push(k) }
+                around[k] = around[k] + (if h % 2 == 0 { w } else { -w })
+            }
+        }
+        for k in touched {
+            if around[k] != 0 && !outer[k] {
+                inside.push(Pair { a: r, b: k })
+                depth[r] = depth[r] + 1
+            }
+            around[k] = 0
+        }
+        touched.clear()
+    }
+    // A loop of the part that is itself deepest is the innermost.
+    let part_of = Vec.filled<u64>(outer.len(), 0u64)
+    for h in 0..tail.len() { part_of[loop_of[h]] = root(mut up_, tail[h]) }
+    let best = Vec.filled<u64>(tail.len(), NONE)
+    for i in inside {
+        let b = best[i.a]
+        if b == NONE || depth[part_of[i.b]] > depth[part_of[b]] { best[i.a] = i.b }
+    }
+    for r in parts {
+        let l = loop_of[ring[starts[lowest[r] + 1] - 1]]
+        piece[l] = if best[r] == NONE { outside } else { piece[best[r]] }
+    }
+}
+
+/// From the outside in: crossing an edge of a triangle goes into it or out of it.
+priv fn Job.spread_covers(mut j: Job, lines: [Line], links: [Link], edges: [u64], loop_of: [u64], piece: [u64], count: u64) -> Vec<Vec<u64>> {
+    let ne = edges.len() - 1
+    let head = Vec.filled<u64>(count + 1, NONE)
+    let next = Vec.filled<u64>(ne * 2, NONE)
+    for h in 0..(ne * 2) {
+        let p = piece[loop_of[h]]
+        next[h] = head[p]
+        head[p] = h
+    }
+    let covers = Vec.new<Vec<u64>>()
+    for _p in 0..=count { covers.push([]) }
+    let seen = Vec.filled<bool>(count + 1, false)
+    seen[count] = true
+    let left: Vec<u64> = [count]
+    while left.len() > 0 {
+        let p = left[left.len() - 1]
+        left.truncate(left.len() - 1)
+        let h = head[p]
+        while h != NONE {
+            let q = piece[loop_of[h ^ 1]]
+            if !seen[q] {
+                seen[q] = true
+                left.push(q)
+                let set = covers[p].clone()
+                // The other side is left of the upward half when h is the downward one.
+                let way = if h % 2 == 1 { 1 } else { -1 }
+                for i in edges[h / 2]..edges[h / 2 + 1] {
+                    let l = links[i]
+                    if l.in_ == 0 { continue }
+                    let t = lines[l.line].t
+                    if l.in_ * way > 0 { set.push(t) } else { set.retain { x => x != t } }
+                }
+                covers[q] = move set
+            }
+            h = next[h]
+        }
+    }
+    for c in 0..=count { if !seen[c] { j.trouble = j.trouble | 16 } }
+    for c in 0..=count { covers[c].sort() }
+    covers
+}
+
+// 8. How often each shape goes around each piece
+
+/// For each side of each piece, the state there: how often each shape goes around it.
+pub struct States {
+    /// Front, then back, of each piece. The front is where the plane's normal points.
+    at: Vec<u64>
+    /// Whether the result is solid there.
+    solid: Vec<bool>
+    // The states, as shapes and how often each goes around, without those that don't.
+    starts: Vec<u64>
+    shape: Vec<u64>
+    times: Vec<i64>
+    head: Vec<u64>
+    next: Vec<u64>
+}
+
+@overflow(wrap) priv fn States.name(mut s: States, shape: [u64], times: [i64], how: i32, shapes: u64) -> u64 {
+    let h = 7u64
+    for i in 0..shape.len() { h = (h ^ shape[i] * 0x9E3779B97F4A7C15 ^ times[i].to_u64() * 0xC2B2AE3D27D4EB4F) * 0x165667B19E3779F9 }
+    let c = (h ^ h >> 31) % 1024
+    let k = s.head[c]
+    while k != NONE {
+        let from = s.starts[k]
+        if s.starts[k + 1] - from == shape.len() {
+            let same = true
+            for i in 0..shape.len() { if s.shape[from + i] != shape[i] || s.times[from + i] != times[i] { same = false } }
+            if same { return k }
+        }
+        k = s.next[k]
+    }
+    let in_ = 0u64
+    let first = false
+    for i in 0..shape.len() {
+        if times[i] > 0 {
+            in_ += 1
+            if shape[i] == 0 { first = true }
+        }
+        s.shape.push(shape[i])
+        s.times.push(times[i])
+    }
+    s.starts.push(s.shape.len())
+    s.next.push(s.head[c])
+    s.head[c] = s.next.len() - 1
+    s.solid.push(if how == UNION { in_ > 0 } else if how == DIFFERENCE { first && in_ == 1 } else { in_ == shapes })
+    s.next.len() - 1
+}
+
+/// The pieces around one edge, turning left around the way from its lower point to its higher.
+struct Rims {
+    piece: Vec<u64>
+    up: Vec<bool>
+    left: Vec<u64>
+    right: Vec<u64>
+}
+
+pub fn Job.wind(mut j: Job, how: i32, shapes: u64) -> States {
+    let count = j.piece_flat.len()
+    let s = States { at: Vec.filled<u64>(count * 2, NONE), solid: [], starts: [0], shape: [], times: [], head: Vec.filled<u64>(1024, NONE), next: [] }
+    let rims = j.rims()
+    let steps = Map.new<Key, u64>()
+    let row = Vec.filled<i64>(shapes, 0i64)
+    let near = Vec.new<u64>()
+    // Connected pieces, each set walked from one of them.
+    let part = Vec.filled<bool>(count, false)
+    for f in 0..count {
+        if part[f] { continue }
+        let set: Vec<u64> = [f]
+        part[f] = true
+        let i = 0u64
+        while i < set.len() {
+            for k in j.loop_starts[j.piece_loops[set[i]]]..j.loop_starts[j.piece_loops[set[i] + 1]] {
+                let o = rims.piece[rims.left[k]]
+                if !part[o] {
+                    part[o] = true
+                    set.push(o)
+                }
+                o = rims.piece[rims.right[k]]
+                if !part[o] {
+                    part[o] = true
+                    set.push(o)
+                }
+            }
+            i += 1
+        }
+        let (start, side) = j.look(set, mut row, mut near)
+        let shape = Vec.new<u64>()
+        let times = Vec.new<i64>()
+        for k in 0..shapes {
+            if row[k] != 0 {
+                shape.push(k)
+                times.push(row[k])
+            }
+        }
+        s.at[start * 2 + side] = s.name(shape, times, how, shapes)
+        let left: Vec<u64> = [start]
+        j.over(mut s, mut steps, start, how, shapes)
+        while left.len() > 0 {
+            let p = left[left.len() - 1]
+            left.truncate(left.len() - 1)
+            for k in j.loop_starts[j.piece_loops[p]]..j.loop_starts[j.piece_loops[p + 1]] {
+                for turn in 0..2u64 {
+                    let o = if turn == 0 { rims.left[k] } else { rims.right[k] }
+                    let q = rims.piece[o]
+                    let mine = if rims.up[k] == (turn == 0) { 0u64 } else { 1u64 }
+                    let its = if rims.up[o] == (turn == 0) { 1u64 } else { 0u64 }
+                    let state = s.at[p * 2 + mine]
+                    if s.at[q * 2 + its] == NONE {
+                        s.at[q * 2 + its] = state
+                        j.over(mut s, mut steps, q, how, shapes)
+                        left.push(q)
+                    } else if s.at[q * 2 + its] != state {
+                        j.trouble = j.trouble | 32
+                    }
+                }
+            }
+        }
+    }
+    s
+}
+
+/// The state on the other side of a piece.
+priv fn Job.over(mut j: Job, mut s: States, mut steps: Map<Key, u64>, f: u64, how: i32, shapes: u64) {
+    let from = if s.at[f * 2] != NONE { 0u64 } else { 1u64 }
+    if s.at[f * 2 + 1 - from] != NONE { return }
+    let way = if from == 0 { 1i64 } else { -1i64 }
+    let c0 = j.piece_covers[f]
+    let c1 = j.piece_covers[f + 1]
+    let state = s.at[f * 2 + from]
+    let key = Key { a: state, b: 0, c: 0 }
+    if c1 - c0 == 1 {
+        let c = j.covers[c0]
+        key.b = j.shape[j.tris[c.t].face]
+        key.c = if c.sign.to_i64() * way > 0 { 1 } else { 0 }
+        if steps.lookup(key) is .Some(to) {
+            s.at[f * 2 + 1 - from] = to
+            return
+        }
+    }
+    let shape = Vec.new<u64>()
+    let times = Vec.new<i64>()
+    for i in s.starts[state]..s.starts[state + 1] {
+        shape.push(s.shape[i])
+        times.push(s.times[i])
+    }
+    for k in c0..c1 {
+        let c = j.covers[k]
+        let which = j.shape[j.tris[c.t].face]
+        let i = 0u64
+        while i < shape.len() && shape[i] < which { i += 1 }
+        if i == shape.len() || shape[i] != which {
+            shape.push(0)
+            times.push(0i64)
+            let y = shape.len() - 1
+            while y > i {
+                shape[y] = shape[y - 1]
+                times[y] = times[y - 1]
+                y -= 1
+            }
+            shape[i] = which
+            times[i] = 0
+        }
+        times[i] = times[i] + c.sign.to_i64() * way
+    }
+    let n = 0u64
+    for i in 0..shape.len() {
+        if times[i] == 0 { continue }
+        shape[n] = shape[i]
+        times[n] = times[i]
+        n += 1
+    }
+    shape.truncate(n)
+    times.truncate(n)
+    let to = s.name(shape, times, how, shapes)
+    if c1 - c0 == 1 { steps.insert(key, to) }
+    s.at[f * 2 + 1 - from] = to
+}
+
+priv fn Job.rims(mut j: Job) -> Rims {
+    let n = j.loop_points.len()
+    let r = Rims { piece: Vec.filled<u64>(n, 0u64), up: Vec.filled<bool>(n, false), left: Vec.filled<u64>(n, 0u64), right: Vec.filled<u64>(n, 0u64) }
+    let base = Vec.filled<u64>(n, 0u64)
+    let tip = Vec.filled<u64>(n, 0u64)
+    // Edges by lower point, and the rims of each as a chain.
+    let head = Vec.filled<u64>(j.g.spots.len(), NONE)
+    let next = Vec.filled<u64>(n, NONE)
+    let chain = Vec.filled<u64>(n, NONE)
+    let size = Vec.filled<u64>(n, 0u64)
+    for f in 0..j.piece_flat.len() {
+        for l in j.piece_loops[f]..j.piece_loops[f + 1] {
+            let from = j.loop_starts[l]
+            let to = j.loop_starts[l + 1]
+            for k in from..to {
+                let a = j.loop_points[k]
+                let b = j.loop_points[if k + 1 == to { from } else { k + 1 }]
+                r.piece[k] = f
+                r.up[k] = a < b
+                let lo = std.num.min(a, b)
+                let hi = std.num.max(a, b)
+                base[k] = lo
+                tip[k] = hi
+                let e = head[lo]
+                while e != NONE && tip[e] != hi { e = next[e] }
+                if e == NONE {
+                    next[k] = head[lo]
+                    head[lo] = k
+                    size[k] = 1
+                } else {
+                    chain[k] = chain[e]
+                    chain[e] = k
+                    size[e] = size[e] + 1
+                }
+            }
+        }
+    }
+    let around = Vec.new<u64>()
+    for k in 0..n {
+        if size[k] == 0 { continue }
+        if size[k] == 1 { j.trouble = j.trouble | 64 }
+        around.clear()
+        let e = k
+        while e != NONE {
+            around.push(e)
+            e = chain[e]
+        }
+        if around.len() > 2 {
+            around.sort()
+            j.fan(mut around, r, base[k], tip[k])
+        }
+        let m = around.len()
+        for i in 0..m {
+            let a = around[i]
+            let b = around[if i + 1 == m { 0 } else { i + 1 }]
+            r.left[a] = b
+            r.right[b] = a
+        }
+    }
+    r
+}
+
+/// Sorts pieces around the edge from `lo` to `hi`, turning left.
+priv fn Job.fan(mut j: Job, mut around: Vec<u64>, r: Rims, lo: u64, hi: u64) {
+    let first = around[0]
+    let group = Vec.filled<i32>(around.len(), 0i32)
+    for i in 1..around.len() {
+        let c = j.swing(first, around[i], r, lo, hi)
+        if c == 0 {
+            let same = j.g.agrees(j.piece_flat[r.piece[first]], j.piece_flat[r.piece[around[i]]]) > 0
+            if same == (r.up[first] == r.up[around[i]]) { j.trouble = j.trouble | 128 }
+        }
+        group[i] = if c > 0 { 1 } else if c == 0 { 2 } else { 3 }
+        let x = around[i]
+        let g = group[i]
+        let y = i
+        while y > 1 {
+            let before = g < group[y - 1]
+            if g == group[y - 1] { before = j.swing(x, around[y - 1], r, lo, hi) > 0 }
+            if !before { break }
+            around[y] = around[y - 1]
+            group[y] = group[y - 1]
+            y -= 1
+        }
+        around[y] = x
+        group[y] = g
+    }
+}
+
+/// 1 when piece `y` is left of piece `x` around the edge by less than half a turn, -1 by more, 0 when they line up.
+priv fn Job.swing(mut j: Job, x: u64, y: u64, r: Rims, lo: u64, hi: u64) -> i32 {
+    let (axis, s) = j.g.along(j.piece_flat[r.piece[x]], j.piece_flat[r.piece[y]])
+    if s == 0 { return 0 }
+    s * j.g.order(hi, lo, axis) * (if r.up[x] == r.up[y] { 1 } else { -1 })
+}
+
+/// Counts how often each shape goes around one side of one piece of a connected set. Returns the piece and the side.
+/// The ray starts a step off the piece, up first, then sideways, too short a step to cross anything, and goes along X.
+priv fn Job.look(mut j: Job, set: [u64], mut row: Vec<i64>, mut near: Vec<u64>) -> (u64, u64) {
+    let tries = 0u64
+    for f in set {
+        let ear = j.ear(f)
+        if ear[0] == NONE { continue }
+        for weights in 0..6u64 {
+            let q = j.g.place(j.g.blend(ear[0], ear[1], ear[2], weights))
+            tries += 1
+            if !j.shoot(f, q, mut row, mut near) && tries < 60 { continue }
+            let up = 0i32
+            for k in [2u64, 1u64, 0u64] { if up == 0 { up = j.g.leans(j.piece_flat[f], k) } }
+            return (f, if up > 0 { 0 } else { 1 })
+        }
+    }
+    // Every piece has a corner another reaches into.
+    j.trouble = j.trouble | 256
+    for k in 0..row.len() { row[k] = 0 }
+    (set[0], 0)
+}
+
+/// Three corners of a piece whose triangle is all inside it.
+priv fn Job.ear(mut j: Job, f: u64) -> [u64; 3] {
+    let from = j.loop_starts[j.piece_loops[f]]
+    let to = j.loop_starts[j.piece_loops[f + 1]]
+    if to - from == 3 { return [j.loop_points[from], j.loop_points[from + 1], j.loop_points[from + 2]] }
+    let (axis, up) = j.g.facing(j.piece_flat[f])
+    for l in j.piece_loops[f]..j.piece_loops[f + 1] {
+        let first = j.loop_starts[l]
+        let n = j.loop_starts[l + 1] - first
+        for k in 0..std.num.min(n, 64) {
+            let a = j.loop_points[first + k]
+            let b = j.loop_points[first + (k + 1) % n]
+            let c = j.loop_points[first + (k + 2) % n]
+            if a == c || j.g.left(a, b, axis, c) * up <= 0 { continue }
+            let free = true
+            for i in from..to {
+                let p = j.loop_points[i]
+                if p == a || p == b || p == c { continue }
+                if j.g.left(a, b, axis, p) * up >= 0 && j.g.left(b, c, axis, p) * up >= 0 && j.g.left(c, a, axis, p) * up >= 0 {
+                    free = false
+                    break
+                }
+            }
+            if free { return [a, b, c] }
+        }
+    }
+    [NONE, NONE, NONE]
+}
+
+/// False when another surface touches the point, so that a step off it isn't next to the piece.
+priv fn Job.shoot(mut j: Job, f: u64, q: u64, mut row: Vec<i64>, mut near: Vec<u64>) -> bool {
+    for k in 0..row.len() { row[k] = 0 }
+    let s = j.g.spots[q]
+    let r = s.e + 1.0
+    j.tree.touching(s.p.sub(v3(r, r, r)), v3(std.f64.INFINITY, s.p.y + r, s.p.z + r), mut near)
+    let sheet = root(mut j.sheet, j.covers[j.piece_covers[f]].t)
+    for i in near {
+        let t = j.tris[i]
+        if !t.alive { continue }
+        let v = j.g.side(t.flat, q) * t.sign
+        if v == 0 && root(mut j.sheet, i) != sheet && j.holds(t, q) { return false }
+        let w = 0i32
+        for e in [[t.a, t.b], [t.b, t.c], [t.c, t.a]] {
+            let above = j.g.order(e[0], q, 2) > 0
+            if above == (j.g.order(e[1], q, 2) > 0) { continue }
+            let left = j.g.left(e[0], e[1], 0, q)
+            if left == 0 { left = j.g.order(e[1], e[0], 1) }
+            if left == 0 { left = if above { 1 } else { -1 } }
+            if !above && left > 0 { w += 1 } else if above && left < 0 { w -= 1 }
+        }
+        if w == 0 { continue }
+        for k in [2u64, 1u64, 0u64] { if v == 0 { v = j.g.leans(t.flat, k) * t.sign } }
+        if v * w < 0 {
+            let which = j.shape[t.face]
+            row[which] = row[which] + w.to_i64()
+        }
+    }
+    true
+}

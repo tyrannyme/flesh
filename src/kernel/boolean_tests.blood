@@ -1,0 +1,72 @@
+namespace modeler
+
+priv fn moved(m: Mesh, x: f64, y: f64, z: f64) -> Mesh {
+    let out = m.clone()
+    for v in 0..m.verts() {
+        out.co[v * 3] = m.co[v * 3] + x
+        out.co[v * 3 + 1] = m.co[v * 3 + 1] + y
+        out.co[v * 3 + 2] = m.co[v * 3 + 2] + z
+    }
+    out
+}
+
+/// Closed, without trouble, and of this volume.
+priv fn holds_up(c: Carved, volume: f64) -> bool {
+    for t in c.mesh.twins() { if t == NONE { return false } }
+    c.trouble == 0 && (c.mesh.volume() - volume).abs() < 1.0e-7
+}
+
+test "a corner cut from a box leaves nine faces" {
+    let a = box(2.0, 2.0, 2.0)
+    let b = moved(a, 1.0, 1.0, 1.0)
+    let cut = boolean([a.clone(), b.clone()], DIFFERENCE)
+    assert holds_up(cut, 7.0)
+    assert cut.mesh.faces() == 9
+    assert cut.mesh.verts() == 14
+    let both = boolean([a.clone(), b.clone()], INTERSECTION)
+    assert holds_up(both, 1.0)
+    assert both.mesh.faces() == 6
+    let all = boolean([move a, move b], UNION)
+    assert holds_up(all, 15.0)
+    assert all.mesh.faces() == 12
+}
+
+test "a square notch through a box leaves the faces a person would draw" {
+    // The notch is flush with nothing: it sticks out of the top, the front and the back.
+    let cut = boolean([box(4.0, 2.0, 2.0), moved(box(1.0, 2.0, 3.0), 0.0, 1.0, 0.0)], DIFFERENCE)
+    assert holds_up(cut, 14.0)
+    assert cut.mesh.faces() == 10
+    assert cut.mesh.verts() == 16
+}
+
+test "a hole through a box splits two faces in two" {
+    let cut = boolean([box(4.0, 1.0, 4.0), box(1.0, 2.0, 1.0)], DIFFERENCE)
+    assert holds_up(cut, 15.0)
+    assert cut.mesh.faces() == 4 + 4 + 4
+    assert cut.mesh.verts() == 16
+}
+
+test "the same shape twice" {
+    let a = box(1.0, 2.0, 3.0)
+    let same = boolean([a.clone(), a.clone()], UNION)
+    assert holds_up(same, 6.0)
+    assert same.mesh.co == a.co
+    assert same.mesh.corners == a.corners
+    assert boolean([a.clone(), a.clone()], INTERSECTION).mesh.faces() == 6
+    let none = boolean([a.clone(), a.clone()], DIFFERENCE)
+    assert none.mesh.faces() == 0
+    assert none.trouble == 0
+}
+
+test "boxes side by side, on an edge and on a corner" {
+    let a = box(1.0, 1.0, 1.0)
+    let side = boolean([a.clone(), moved(a, 1.0, 0.0, 0.0)], UNION)
+    assert holds_up(side, 2.0)
+    assert side.mesh.faces() == 10
+    let edge = boolean([a.clone(), moved(a, 1.0, 1.0, 0.0)], UNION)
+    assert holds_up(edge, 2.0)
+    assert edge.mesh.verts() == 16
+    let corner = boolean([a.clone(), moved(a, 1.0, 1.0, 1.0)], UNION)
+    assert holds_up(corner, 2.0)
+    assert corner.mesh.verts() == 16
+}

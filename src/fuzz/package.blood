@@ -1,0 +1,6 @@
+Package {
+    name: "fuzz"
+    version: "0.1.0"
+    entry: "fuzz.main"
+    deps: [Dep { name: "modeler" }]
+}

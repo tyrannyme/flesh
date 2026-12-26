@@ -1,0 +1,57 @@
+namespace modeler
+
+priv fn num(x: f64) -> Big { Big.of(x) }
+
+test "numbers of any length add, subtract and multiply" {
+    let a = num(4294967295.0)
+    let b = num(-9007199254740992.0)
+    let c = a.mul(b).mul(b).add(num(7.0))
+    // (a b b + 7) - a b b = 7
+    let d = c.sub(b.mul(a).mul(b))
+    assert d.sign() == 1
+    assert d.sub(num(7.0)).sign() == 0
+    assert c.add(b).sub(c).sub(b).sign() == 0
+    assert num(3.0).sub(num(5.0)).sign() == -1
+    assert num(-3.0).mul(num(-5.0)).sub(num(15.0)).sign() == 0
+}
+
+test "a point too close to a plane to tell in floats is still on the right side" {
+    let g = Exact.new(16)
+    let a = g.whole(v3(0.0, 0.0, 0.0))
+    let b = g.whole(v3(3000000000001.0, 1.0, 1000000000007.0))
+    let c = g.whole(v3(7.0, 3000000000011.0, 999999999989.0))
+    let q = g.through(a, b, c)
+    assert g.side(q, a) == 0
+    let up = g.whole(v3(0.0, 0.0, 1.0))
+    assert g.side(q, up) == 1
+    // The third of the triangle, and the same point by another way.
+    let third = g.blend(a, b, c, 0)
+    let m = g.place(third)
+    assert g.side(q, m) == 0
+    let w = g.wall(a, m, 2)
+    let edge = g.crossing(b, c, w)
+    assert g.side(q, edge) == 0
+    let (axis, s) = g.along(q, w)
+    assert s != 0
+    assert g.order(a, m, axis) != 0
+    assert g.left(a, m, 2, edge) == 0
+    assert g.left(a, m, 2, c) == 1
+    assert g.left(a, m, 2, b) == -1
+}
+
+test "one place reached two ways is one point" {
+    let g = Exact.new(16)
+    let a = g.whole(v3(0.0, 0.0, 0.0))
+    let b = g.whole(v3(100.0, 0.0, 0.0))
+    let c = g.whole(v3(0.0, 100.0, 0.0))
+    let d = g.whole(v3(100.0, 100.0, 0.0))
+    let floor = g.through(a, b, c)
+    let one = g.wall(a, d, 2)
+    let two = g.wall(b, c, 2)
+    let m = g.crossing(b, c, one)
+    assert m == g.crossing(a, d, two)
+    assert m == g.meeting(floor, one, two)
+    assert m == g.whole(v3(50.0, 50.0, 0.0))
+    let third = g.crossing(b, c, g.wall(a, g.whole(v3(1.0, 2.0, 0.0)), 2))
+    assert third == g.meeting(floor, two, g.wall(a, g.whole(v3(7.0, 14.0, 0.0)), 2))
+}

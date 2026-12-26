@@ -1,0 +1,153 @@
+namespace modeler
+
+/// Boxes in a tree, to find those that touch without comparing all of them. They are sorted along a Morton curve (Morton,
+/// 1966) and halved from there.
+pub struct Boxes {
+    low: Vec<V3>
+    high: Vec<V3>
+    /// The boxes, in the order of the leaves.
+    order: Vec<u64>
+    nodes: Vec<Node>
+}
+
+@derive(Copy)
+priv struct Node { low: V3, high: V3, from: u64, to: u64, right: u64 }
+
+const LEAF: u64 = 4
+
+@overflow(wrap) @inline(always) priv fn apart3(n: u64) -> u64 {
+    let x = n & 0x1fffff
+    x = (x | x << 32) & 0x1f00000000ffff
+    x = (x | x << 16) & 0x1f0000ff0000ff
+    x = (x | x << 8) & 0x100f00f00f00f00f
+    x = (x | x << 4) & 0x10c30c30c30c30c3
+    (x | x << 2) & 0x1249249249249249
+}
+
+@inline(always) pub fn V3.least(a: V3, b: V3) -> V3 { v3(std.f64.min(a.x, b.x), std.f64.min(a.y, b.y), std.f64.min(a.z, b.z)) }
+@inline(always) pub fn V3.most(a: V3, b: V3) -> V3 { v3(std.f64.max(a.x, b.x), std.f64.max(a.y, b.y), std.f64.max(a.z, b.z)) }
+
+pub fn Boxes.new(move low: Vec<V3>, move high: Vec<V3>) -> Boxes {
+    let n = low.len()
+    let b = Boxes { low: move low, high: move high, order: Vec.with_capacity<u64>(n), nodes: Vec.with_capacity<Node>(n) }
+    if n == 0 { return b }
+    let from = b.low[0]
+    let to = b.high[0]
+    for i in 0..n {
+        from = from.least(b.low[i])
+        to = to.most(b.high[i])
+    }
+    let size = std.f64.max(to.x - from.x, std.f64.max(to.y - from.y, to.z - from.z))
+    let s = if size > 0.0 { 1023.0 / size } else { 0.0 }
+    let keys = Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        let p = b.low[i].add(b.high[i]).mul(0.5).sub(from).mul(s)
+        keys.push((apart3(p.x.to_u64()) << 2 | apart3(p.y.to_u64()) << 1 | apart3(p.z.to_u64())) << 32 | i)
+    }
+    keys.sort_unstable()
+    for k in keys { b.order.push(k & 0xffffffff) }
+    let _root = b.grow(0, n)
+    b
+}
+
+priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64) -> u64 {
+    let at = b.nodes.len()
+    let z = v3(0.0, 0.0, 0.0)
+    b.nodes.push(Node { low: z, high: z, from: from, to: to, right: 0 })
+    if to - from <= LEAF {
+        let low = b.low[b.order[from]]
+        let high = b.high[b.order[from]]
+        for k in from..to {
+            low = low.least(b.low[b.order[k]])
+            high = high.most(b.high[b.order[k]])
+        }
+        b.nodes[at].low = low
+        b.nodes[at].high = high
+        return at
+    }
+    let middle = (from + to) / 2
+    let l = b.grow(from, middle)
+    let r = b.grow(middle, to)
+    b.nodes[at].low = b.nodes[l].low.least(b.nodes[r].low)
+    b.nodes[at].high = b.nodes[l].high.most(b.nodes[r].high)
+    b.nodes[at].right = r
+    at
+}
+
+@inline(always) priv fn meets(al: V3, ah: V3, bl: V3, bh: V3) -> bool {
+    al.x <= bh.x && bl.x <= ah.x && al.y <= bh.y && bl.y <= ah.y && al.z <= bh.z && bl.z <= ah.z
+}
+
+@derive(Copy)
+pub struct Pair { a: u64, b: u64 }
+
+/// Every two boxes that touch, once.
+pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
+    let out = Vec.with_capacity<Pair>(b.low.len() * 8)
+    if b.nodes.len() == 0 { return out }
+    let left: Vec<Pair> = [Pair { a: 0, b: 0 }]
+    while left.len() > 0 {
+        let p = left[left.len() - 1]
+        left.truncate(left.len() - 1)
+        let x = b.nodes[p.a]
+        if p.a == p.b {
+            if x.right == 0 {
+                for i in x.from..x.to {
+                    let s = b.order[i]
+                    for k in (i + 1)..x.to {
+                        let t = b.order[k]
+                        if meets(b.low[s], b.high[s], b.low[t], b.high[t]) { out.push(Pair { a: s, b: t }) }
+                    }
+                }
+            } else {
+                left.push(Pair { a: p.a + 1, b: p.a + 1 })
+                left.push(Pair { a: x.right, b: x.right })
+                left.push(Pair { a: p.a + 1, b: x.right })
+            }
+            continue
+        }
+        let y = b.nodes[p.b]
+        if !meets(x.low, x.high, y.low, y.high) { continue }
+        if x.right == 0 && y.right == 0 {
+            for i in x.from..x.to {
+                let s = b.order[i]
+                let sl = b.low[s]
+                let sh = b.high[s]
+                if !meets(sl, sh, y.low, y.high) { continue }
+                for k in y.from..y.to {
+                    let t = b.order[k]
+                    if meets(sl, sh, b.low[t], b.high[t]) { out.push(Pair { a: s, b: t }) }
+                }
+            }
+        } else if y.right == 0 || (x.right != 0 && x.to - x.from >= y.to - y.from) {
+            left.push(Pair { a: p.a + 1, b: p.b })
+            left.push(Pair { a: x.right, b: p.b })
+        } else {
+            left.push(Pair { a: p.a, b: p.b + 1 })
+            left.push(Pair { a: p.a, b: y.right })
+        }
+    }
+    out
+}
+
+/// Every box that touches the one given.
+pub fn Boxes.touching(b: Boxes, low: V3, high: V3, mut out: Vec<u64>) {
+    out.clear()
+    if b.nodes.len() == 0 { return }
+    let left: Vec<u64> = [0]
+    while left.len() > 0 {
+        let at = left[left.len() - 1]
+        left.truncate(left.len() - 1)
+        let x = b.nodes[at]
+        if !meets(x.low, x.high, low, high) { continue }
+        if x.right == 0 {
+            for i in x.from..x.to {
+                let s = b.order[i]
+                if meets(b.low[s], b.high[s], low, high) { out.push(s) }
+            }
+        } else {
+            left.push(x.right)
+            left.push(at + 1)
+        }
+    }
+}

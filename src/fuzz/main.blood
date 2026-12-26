@@ -1,0 +1,20 @@
+namespace fuzz
+
+/// Tries random booleans: `fuzz COUNT FIRST_SEED`. Prints every seed that failed and why.
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        let count = if a.len() > 0 { std.num.parse_u64(a[0])? } else { 10000 }
+        let first = if a.len() > 1 { std.num.parse_u64(a[1])? } else { 0 }
+        let bad = 0u64
+        let from = std.perf.now_ns()
+        for seed in first..(first + count) {
+            let v = judge(seed)
+            if v.why.len() == 0 { continue }
+            bad += 1
+            if bad <= 40 { std.sys.Stdio.write_out("seed $seed, way ${v.how}: ${v.why}\n")? }
+        }
+        let ms = (std.perf.now_ns() - from) / 1000000
+        std.sys.Stdio.write_out("$count cases from $first, $bad failed, ${count * 1000 / std.num.max(ms, 1)} a second\n")?
+    }
+}
