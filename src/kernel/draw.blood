@@ -33,6 +33,7 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
     let x1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.x, std.f64.max(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
     let y0 = std.f64.clamp(std.f64.ceil(std.f64.min(a.y, std.f64.min(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
     let y1 = std.f64.clamp(std.f64.ceil(std.f64.max(a.y, std.f64.max(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
+    if x0 >= x1 || y0 >= y1 { return }
     let k = 1.0 / area
     let ux = (c.y - a.y) * k
     let uy = (a.x - c.x) * k
@@ -226,17 +227,25 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     let reach = std.f64.max(high.sub(low).length() / 2.0, 1.0e-6)
     let many = SKY * 2
     let s = Sky.new(many)
+    let at = Vec.filled<V3>(m.verts(), v3(0.0, 0.0, 0.0))
     for k in 0..many {
         let y = 1.0 - 2.0 * (k.to_f64() + 0.5) / many.to_f64()
         let (sin, cos) = std.f64.sin_cos(k.to_f64() * 2.399963229728653)
         let flat = std.f64.sqrt(1.0 - y * y)
         let from = Shade.new(v3(flat * cos, y, flat * sin), mid, reach * 1.03, MAP, 0)
         s.push(from, 4.0 / many.to_f64())
-        for t in 0..(tri.len() / 3) {
-            if !through[t] { cover(mut s.depth, k * MAP * MAP, MAP, from.of(m.corner(tri[t * 3])), from.of(m.corner(tri[t * 3 + 1])), from.of(m.corner(tri[t * 3 + 2]))) }
-        }
+        seen_from(m, from, mut at)
+        cover_all(m, tri, through, at, mut s.depth, k * MAP * MAP)
     }
     s
+}
+
+@overflow(wrap) @inline(never) priv fn seen_from(m: Mesh, from: Shade, mut at: [V3]) { for v in 0..at.len() { at[v] = from.of(m.at(v)) } }
+
+@overflow(wrap) @inline(never) priv fn cover_all(m: Mesh, tri: [u64], through: [bool], at: [V3], mut depth: [f32], start: u64) {
+    for t in 0..through.len() {
+        if !through[t] { cover(mut depth, start, MAP, at[m.corners[tri[t * 3]]], at[m.corners[tri[t * 3 + 1]]], at[m.corners[tri[t * 3 + 2]]]) }
+    }
 }
 
 /// What arrives from the sky at a point that faces `n`: 1 for open ground.
@@ -261,16 +270,13 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
         let v = std.simd.f32x4.load_slice(s.vx, k) * px + std.simd.f32x4.load_slice(s.vy, k) * py + std.simd.f32x4.load_slice(s.vz, k) * pz + std.simd.f32x4.load_slice(s.v0, k)
         let z = dx * px + dy * py + dz * pz + std.simd.f32x4.load_slice(s.z0, k)
         // A point off the edge of a map reads its rim, which is always empty.
-        let uu = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max(u, zero), top))
-        let vv = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max(v, zero), top))
-        let cc = std.simd.f32x4.to_array(c)
-        let zz = std.simd.f32x4.to_array(z)
-        for i in 0..4u64 {
-            if cc[i] > 0.0f32 {
-                let at = (k + i) * MAP * MAP + vv[i].to_u64() * MAP + uu[i].to_u64()
-                if s.depth[at] <= zz[i] + off { sum = sum + cc[i] }
-            }
-        }
+        let uu = std.simd.f32x4.to_i32(std.simd.f32x4.min(std.simd.f32x4.max(u, zero), top))
+        let vv = std.simd.f32x4.to_i32(std.simd.f32x4.min(std.simd.f32x4.max(v, zero), top))
+        let at = std.simd.i32x4.to_array(vv * std.simd.i32x4.splat(MAP.to_i32()) + uu)
+        let o = k * MAP * MAP
+        let there = std.simd.f32x4.from_array([s.depth[o + at[0].to_u64()], s.depth[o + MAP * MAP + at[1].to_u64()], s.depth[o + MAP * MAP * 2 + at[2].to_u64()], s.depth[o + MAP * MAP * 3 + at[3].to_u64()]])
+        let got = std.simd.f32x4.to_array(std.simd.f32x4.select(there <= z + std.simd.f32x4.splat(off), c, zero))
+        sum = sum + got[0] + got[1] + got[2] + got[3]
         k += 4
     }
     sum.to_f64()

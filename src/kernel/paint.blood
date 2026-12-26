@@ -254,40 +254,38 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, u
     u.less(u, 0.0)
 }
 
-/// Where a pixel is far from the one beside it, an edge runs through it: four places inside it are worked out, so that the edge
-/// is smooth and not made of steps.
-@overflow(wrap) @inline(never) priv fn Easel.smooth(mut e: Easel, sh: Sheet, mut clouds: [Cloud], tones: [u8], mut edges: [u8]) {
+/// Marks where a pixel is far from the one beside it: an edge of the paint runs through both.
+@overflow(wrap) @inline(never) priv fn Easel.edges_in(e: Easel, sh: Sheet, tones: [u8], mut edges: [u8], y: u64) {
     let size = sh.size
-    for y in 0..size {
-        for x in 0..size {
-            let k = y * size + x
-            if sh.seen[k] == 0u32 { continue }
-            if x + 1 < size && sh.seen[k + 1] != 0u32 && e.apart(tones, k, k + 1) {
-                edges[k] = 1u8
-                edges[k + 1] = 1u8
-            }
-            if y + 1 < size && sh.seen[k + size] != 0u32 && e.apart(tones, k, k + size) {
-                edges[k] = 1u8
-                edges[k + size] = 1u8
-            }
+    for x in 0..size {
+        let k = y * size + x
+        if sh.seen[k] == 0u32 { continue }
+        if x + 1 < size && sh.seen[k + 1] != 0u32 && e.apart(tones, k, k + 1) {
+            edges[k] = 1u8
+            edges[k + 1] = 1u8
+        }
+        if y + 1 < size && sh.seen[k + size] != 0u32 && e.apart(tones, k, k + size) {
+            edges[k] = 1u8
+            edges[k + size] = 1u8
         }
     }
-    for k in 0..(size * size) {
-        if edges[k] == 0u8 { continue }
-        let u = sh.at(k)
-        let across = e.quarter(sh, k, u, 1, k % size)
-        let down = e.quarter(sh, k, u, size, k / size)
-        let sum = Ink { color: v3(0.0, 0.0, 0.0), rough: 0.0, metal: 0.0, glow: v3(0.0, 0.0, 0.0), high: 0.0 }
-        for s in 0..4u64 {
-            let place = u.plus(across, if s & 1 != 0 { 1.0 } else { -1.0 }).plus(down, if s & 2 != 0 { 1.0 } else { -1.0 })
-            let one = e.use.on(mut clouds, e.stuff[e.of[k].to_u64()], e.tones, place)
-            sum.color = sum.color.add(v3(std.f64.clamp(one.color.x, 0.0, 1.0) / 4.0, std.f64.clamp(one.color.y, 0.0, 1.0) / 4.0, std.f64.clamp(one.color.z, 0.0, 1.0) / 4.0))
-            sum.glow = sum.glow.add(v3(one.glow.x / 4.0, one.glow.y / 4.0, one.glow.z / 4.0))
-            sum.rough = sum.rough + one.rough / 4.0
-            sum.metal = sum.metal + one.metal / 4.0
-        }
-        e.keep(k, u.open, sum)
+}
+
+/// Works out four places inside a pixel with an edge in it, so that the edge is smooth and not made of steps.
+@overflow(wrap) @inline(never) priv fn Easel.smooth(mut e: Easel, sh: Sheet, mut clouds: [Cloud], k: u64) {
+    let u = sh.at(k)
+    let across = e.quarter(sh, k, u, 1, k % sh.size)
+    let down = e.quarter(sh, k, u, sh.size, k / sh.size)
+    let sum = Ink { color: v3(0.0, 0.0, 0.0), rough: 0.0, metal: 0.0, glow: v3(0.0, 0.0, 0.0), high: 0.0 }
+    for s in 0..4u64 {
+        let place = u.plus(across, if s & 1 != 0 { 1.0 } else { -1.0 }).plus(down, if s & 2 != 0 { 1.0 } else { -1.0 })
+        let one = e.use.on(mut clouds, e.stuff[e.of[k].to_u64()], e.tones, place)
+        sum.color = sum.color.add(v3(std.f64.clamp(one.color.x, 0.0, 1.0) / 4.0, std.f64.clamp(one.color.y, 0.0, 1.0) / 4.0, std.f64.clamp(one.color.z, 0.0, 1.0) / 4.0))
+        sum.glow = sum.glow.add(v3(one.glow.x / 4.0, one.glow.y / 4.0, one.glow.z / 4.0))
+        sum.rough = sum.rough + one.rough / 4.0
+        sum.metal = sum.metal + one.metal / 4.0
     }
+    e.keep(k, u.open, sum)
 }
 
 /// Lays the model out anew, wears it, and gives the mesh, then the pictures as `Canvas.give` does, and the colour that every
@@ -351,7 +349,8 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, u
     for y in 0..size { e.bytes(y, false) }
     let tones = e.canvas.colors.clone()
     let edges = Vec.filled<u8>(all, 0u8)
-    e.smooth(sheet, mut clouds, tones, mut edges)
+    for y in 0..size { e.edges_in(sheet, tones, mut edges, y) }
+    for k in 0..all { if edges[k] != 0u8 { e.smooth(sheet, mut clouds, k) } }
     for y in 0..size { e.bytes(y, true) }
     out.mesh(sheet.mesh)
     for s in e.stuff { for x in [s.full.x, s.full.y, s.full.z] { out.f.push(x) } }
@@ -462,13 +461,8 @@ priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: [u32], size: u64, mut 
 /// that order.
 @overflow(wrap) @inline(never) priv fn past_the_edge(mut done: Vec<u8>, size: u64) -> Vec<u32> {
     let all = Vec.new<u32>()
-    // From every pixel at the edge of what is filled, so that the inside and the empty parts cost nothing.
-    for k in 0..(size * size) {
-        if done[k] == 1u8 { continue }
-        let near = false
-        each_around(k, size) { (o: u64) -> () => if done[o] == 1u8 { near = true } }
-        if near { all.push(k.to_u32()) }
-    }
+    let near = Vec.filled<u8>(size + 2, 0u8)
+    for y in 0..size { edge_of_row(done, size, y, mut near, mut all) }
     for k in all { done[k.to_u64()] = 2u8 }
     let from = 0u64
     for mark in [3u8, 4u8, 5u8] {
@@ -486,32 +480,64 @@ priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: [u32], size: u64, mut 
     all
 }
 
+/// The empty pixels of a row beside a filled one. `near` is room for the row, with one more at each end.
+@overflow(wrap) @inline(never) priv fn edge_of_row(done: [u8], size: u64, y: u64, mut near: [u8], mut all: Vec<u32>) {
+    let here = y * size
+    let above = if y > 0 { here - size } else { here }
+    let below = if y + 1 < size { here + size } else { here }
+    for x in 0..size { near[x + 1] = done[above + x] | done[here + x] | done[below + x] }
+    for x in 0..size { if done[here + x] == 0u8 && (near[x] | near[x + 1] | near[x + 2]) != 0u8 { all.push((here + x).to_u32()) } }
+}
+
 /// Carries colours a few pixels past the edge of what is painted, and their average everywhere else, so no seam shows.
-@overflow(wrap) @inline(never) priv fn spread(mut rgb: [u8], done: [u8], past: [u32], size: u64) {
-    let sum: [u64; 3] = [0, 0, 0]
-    let count = 0u64
-    for k in 0..(size * size) {
-        if done[k] != 1u8 { continue }
-        count += 1
-        for q in 0..3u64 { sum[q] = sum[q] + rgb[k * 3 + q].to_u64() }
-    }
-    for p in past {
-        let k = p.to_u64()
-        let near: [u64; 3] = [0, 0, 0]
-        let n = 0u64
-        each_around(k, size) { (o: u64) -> () =>
-            if done[o] != 0u8 && done[o] < done[k] {
-                for q in 0..3u64 { near[q] = near[q] + rgb[o * 3 + q].to_u64() }
-                n += 1
-            }
-        }
-        for q in 0..3u64 { rgb[k * 3 + q] = (near[q] / n).to_u8() }
-    }
-    count = std.num.max(count, 1)
+@overflow(wrap) priv fn spread(mut rgb: [u8], done: [u8], past: [u32], size: u64) {
+    let sum = [0u64, 0u64, 0u64, 0u64]
+    for y in 0..size { total(rgb, done, y * size, (y + 1) * size, mut sum) }
+    for p in past { carry(mut rgb, done, size, p.to_u64()) }
+    let count = std.num.max(sum[3], 1)
     let mean = [(sum[q] / count).to_u8() for q in 0..3u64]
-    for k in 0..(size * size) {
+    for y in 0..size { fill_in(mut rgb, done, y * size, (y + 1) * size, mean) }
+}
+
+/// Adds up the colours of the painted pixels, and counts them.
+@overflow(wrap) @inline(never) priv fn total(rgb: [u8], done: [u8], from: u64, to: u64, mut sum: [u64]) {
+    let (r, g, b, n) = (0u64, 0u64, 0u64, 0u64)
+    for k in from..to {
+        if done[k] != 1u8 { continue }
+        r += rgb[k * 3].to_u64()
+        g += rgb[k * 3 + 1].to_u64()
+        b += rgb[k * 3 + 2].to_u64()
+        n += 1
+    }
+    sum[0] = sum[0] + r
+    sum[1] = sum[1] + g
+    sum[2] = sum[2] + b
+    sum[3] = sum[3] + n
+}
+
+@overflow(wrap) @inline(never) priv fn carry(mut rgb: [u8], done: [u8], size: u64, k: u64) {
+    let (r, g, b, n) = (0u32, 0u32, 0u32, 0u32)
+    let mark = done[k]
+    each_around(k, size) { (o: u64) -> () =>
+        if done[o] != 0u8 && done[o] < mark {
+            r += rgb[o * 3].to_u32()
+            g += rgb[o * 3 + 1].to_u32()
+            b += rgb[o * 3 + 2].to_u32()
+            n += 1u32
+        }
+    }
+    rgb[k * 3] = (r / n).to_u8()
+    rgb[k * 3 + 1] = (g / n).to_u8()
+    rgb[k * 3 + 2] = (b / n).to_u8()
+}
+
+@overflow(wrap) @inline(never) priv fn fill_in(mut rgb: [u8], done: [u8], from: u64, to: u64, mean: [u8]) {
+    let (r, g, b) = (mean[0], mean[1], mean[2])
+    for k in from..to {
         if done[k] != 0u8 { continue }
-        for q in 0..3u64 { rgb[k * 3 + q] = mean[q] }
+        rgb[k * 3] = r
+        rgb[k * 3 + 1] = g
+        rgb[k * 3 + 2] = b
     }
 }
 

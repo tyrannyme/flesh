@@ -53,18 +53,18 @@ pub struct Sheet {
 
 @inline(always) pub fn Sheet.face(s: Sheet, k: u64) -> u64 { s.owner[s.tri[(s.seen[k].to_u64() - 1) * 3]] }
 
-/// How much of the second and the third corner of triangle `t` there is in the middle of pixel `k`.
-@overflow(wrap) @inline(always) priv fn laid_at(place: [Laid], tri: [u64], size: u64, t: u64, k: u64) -> (f64, f64) {
+/// How much of the second and the third corner of triangle `t` there is in the middle of a pixel.
+@overflow(wrap) @inline(always) priv fn laid_at(place: [Laid], tri: [u64], t: u64, x: u64, y: u64) -> (f64, f64) {
     let (pa, pb, pc) = (place[tri[t * 3]], place[tri[t * 3 + 1]], place[tri[t * 3 + 2]])
     let area = (pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u)
-    let px = (k % size).to_f64() + 0.5 - pa.u
-    let py = (k / size).to_f64() + 0.5 - pa.v
+    let px = x.to_f64() + 0.5 - pa.u
+    let py = y.to_f64() + 0.5 - pa.v
     ((px * (pc.v - pa.v) - py * (pc.u - pa.u)) / area, (py * (pb.u - pa.u) - px * (pb.v - pa.v)) / area)
 }
 
 @overflow(wrap) pub fn Sheet.at(sh: Sheet, k: u64) -> Under {
     let t = sh.seen[k].to_u64() - 1
-    let (s, q) = laid_at(sh.place, sh.tri, sh.size, t, k)
+    let (s, q) = laid_at(sh.place, sh.tri, t, k % sh.size, k / sh.size)
     let w = 1.0 - s - q
     let (a, b, c) = (sh.tri[t * 3], sh.tri[t * 3 + 1], sh.tri[t * 3 + 2])
     Under {
@@ -78,7 +78,7 @@ pub struct Sheet {
 /// Where the middle of a pixel lies in space.
 @overflow(wrap) pub fn Sheet.point(sh: Sheet, k: u64) -> V3 {
     let t = sh.seen[k].to_u64() - 1
-    let (s, q) = laid_at(sh.place, sh.tri, sh.size, t, k)
+    let (s, q) = laid_at(sh.place, sh.tri, t, k % sh.size, k / sh.size)
     sh.mesh.corner(sh.tri[t * 3]).mul(1.0 - s - q).add(sh.mesh.corner(sh.tri[t * 3 + 1]).mul(s)).add(sh.mesh.corner(sh.tri[t * 3 + 2]).mul(q))
 }
 
@@ -111,7 +111,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     for y in y0..y1 {
         for x in x0..x1 {
             let k = y * size + x
-            let (s, q) = laid_at(place, tri, size, t, k)
+            let (s, q) = laid_at(place, tri, t, x, y)
             if s < -1.0e-9 || q < -1.0e-9 || s + q > 1.0 + 1.0e-9 { continue }
             if seen[k] == 0u32 {
                 seen[k] = (t + 1).to_u32()
@@ -119,7 +119,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
             }
             let o = seen[k].to_u64() - 1
             if chart_of[owner[tri[o * 3]]] != chart { continue }
-            let (os, oq) = laid_at(place, tri, size, o, k)
+            let (os, oq) = laid_at(place, tri, o, x, y)
             let p = m.corner(a).mul(1.0 - s - q).add(m.corner(b).mul(s)).add(m.corner(c).mul(q))
             let under = m.corner(tri[o * 3]).mul(1.0 - os - oq).add(m.corner(tri[o * 3 + 1]).mul(os)).add(m.corner(tri[o * 3 + 2]).mul(oq))
             if under.sub(p).length() > far { clash = true }
@@ -214,7 +214,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     for k in (y * sh.size)..((y + 1) * sh.size) {
         if sh.seen[k] == 0u32 { continue }
         let t = sh.seen[k].to_u64() - 1
-        let (s, q) = laid_at(sh.place, sh.tri, sh.size, t, k)
+        let (s, q) = laid_at(sh.place, sh.tri, t, k % sh.size, k / sh.size)
         let (a, b, c) = (sh.tri[t * 3], sh.tri[t * 3 + 1], sh.tri[t * 3 + 2])
         sh.chart[k] = (chart_of[sh.owner[a]] + 1).to_u32()
         sh.way[k] = sh.normals[a].mul(1.0 - s - q).add(sh.normals[b].mul(s)).add(sh.normals[c].mul(q)).unit()
