@@ -1,0 +1,426 @@
+namespace flesh
+
+// Fewer triangles with the same look: the edge whose loss moves the surface least is shrunk to a point, again and again. How much it
+// moves is the sum of squared distances to the planes around it, and the new point is where that is least (Garland and Heckbert,
+// 1997). An edge that would fold the surface over or pinch it stays.
+
+/// Where a surface ends, or its material, colour or picture does, it is held in place this many times more than elsewhere.
+const HEM: f64 = 10.0
+/// On flat ground every edge costs nothing. This little of its length keeps the triangles there from turning into needles.
+const LENGTH: f64 = 1.0e-7
+
+/// The sum of squared distances to some planes, as a function of place: `x A x + 2 b x + c`.
+@derive(Copy)
+priv struct Planes { xx: f64, xy: f64, xz: f64, yy: f64, yz: f64, zz: f64, b: V3, c: f64 }
+
+const NO_PLANES: Planes = Planes { xx: 0.0, xy: 0.0, xz: 0.0, yy: 0.0, yz: 0.0, zz: 0.0, b: V3 { x: 0.0, y: 0.0, z: 0.0 }, c: 0.0 }
+
+@inline(always) priv fn plane(n: V3, d: f64, w: f64) -> Planes {
+    Planes { xx: n.x * n.x * w, xy: n.x * n.y * w, xz: n.x * n.z * w, yy: n.y * n.y * w, yz: n.y * n.z * w, zz: n.z * n.z * w, b: n.mul(d * w), c: d * d * w }
+}
+@inline(always) priv fn Planes.and(p: Planes, q: Planes) -> Planes {
+    Planes { xx: p.xx + q.xx, xy: p.xy + q.xy, xz: p.xz + q.xz, yy: p.yy + q.yy, yz: p.yz + q.yz, zz: p.zz + q.zz, b: p.b.add(q.b), c: p.c + q.c }
+}
+@inline(always) priv fn Planes.off(q: Planes, p: V3) -> f64 {
+    let a = v3(q.xx * p.x + q.xy * p.y + q.xz * p.z, q.xy * p.x + q.yy * p.y + q.yz * p.z, q.xz * p.x + q.yz * p.y + q.zz * p.z)
+    std.f64.max(a.dot(p) + 2.0 * q.b.dot(p) + q.c, 0.0)
+}
+
+@derive(Copy)
+priv struct Shrink { cost: f64, a: u64, b: u64, seen: u64 }
+
+@inline(always) priv fn Shrink.before(p: Shrink, q: Shrink) -> bool {
+    if p.cost != q.cost { return p.cost < q.cost }
+    if p.a != q.a { return p.a < q.a }
+    if p.b != q.b { return p.b < q.b }
+    p.seen < q.seen
+}
+
+/// The cheapest edges first.
+@overflow(wrap) priv fn push(mut heap_: Vec<Shrink>, s: Shrink) {
+    heap_.push(s)
+    let i = heap_.len() - 1
+    while i > 0 {
+        let up = (i - 1) / 2
+        if !s.before(heap_[up]) { break }
+        heap_[i] = heap_[up]
+        i = up
+    }
+    heap_[i] = s
+}
+@overflow(wrap) priv fn pop(mut heap_: Vec<Shrink>) -> Shrink {
+    let first = heap_[0]
+    let n = heap_.len() - 1
+    let s = heap_[n]
+    heap_.truncate(n)
+    if n == 0 { return first }
+    let i = 0u64
+    while i * 2 + 1 < n {
+        let k = i * 2 + 1
+        if k + 1 < n && heap_[k + 1].before(heap_[k]) { k += 1 }
+        if !heap_[k].before(s) { break }
+        heap_[i] = heap_[k]
+        i = k
+    }
+    heap_[i] = s
+    first
+}
+
+priv struct Work {
+    at: Vec<V3>
+    /// Points of each triangle. A lost one has `NONE` first.
+    tri: Vec<u64>
+    /// The triangles' corners around each point, as linked lists.
+    head: Vec<u64>
+    tail: Vec<u64>
+    next: Vec<u64>
+    planes: Vec<Planes>
+    /// How often each point has changed.
+    age: Vec<u64>
+    rim: Vec<bool>
+    mark: Vec<u64>
+    marks: u64
+}
+
+@overflow(wrap) pub fn simplify(m: Mesh, want: u64) -> Mesh {
+    let from = m.triangles()
+    let n = from.len() / 3
+    let nv = m.verts()
+    let bare = Mesh { co: m.co.clone(), starts: [i * 3 for i in 0..(n + 1)], corners: [m.corners[c] for c in from], layers: [] }
+    let owner = m.owners()
+    // In a box of size 1 around 0, where sums of squares are at their most exact.
+    let least = v3(1.0e300, 1.0e300, 1.0e300)
+    let most = least.mul(-1.0)
+    for v in 0..nv {
+        least = least.least(m.at(v))
+        most = most.most(m.at(v))
+    }
+    let mid = least.add(most).mul(0.5)
+    let size = std.f64.max(most.sub(least).length(), 1.0e-300)
+
+    // What mixes, side by side for each corner: colours and places in pictures.
+    let wide = 0u64
+    for l in m.layers { if l.on == ON_CORNER && l.mixes && l.id != NORMAL { wide += l.width } }
+    let row = Vec.with_capacity<f64>(from.len() * wide)
+    for c in from {
+        for l in m.layers {
+            if l.on == ON_CORNER && l.mixes && l.id != NORMAL { for k in 0..l.width { row.push(l.data[c * l.width + k]) } }
+        }
+    }
+    let point = Vec.new<Layer>()
+    for l in m.layers { if l.on == ON_VERTEX { point.push(l.clone()) } }
+
+    let w = Work {
+        at: [m.at(v).sub(mid).mul(1.0 / size) for v in 0..nv], tri: bare.corners.clone(), head: Vec.filled<u64>(nv, NONE), tail: Vec.filled<u64>(nv, NONE),
+        next: Vec.filled<u64>(n * 3, NONE), planes: Vec.filled<Planes>(nv, NO_PLANES), age: Vec.filled<u64>(nv, 0u64), rim: Vec.filled<bool>(nv, false),
+        mark: Vec.filled<u64>(nv, 0u64), marks: 0,
+    }
+    for c in 0..(n * 3) {
+        let v = w.tri[c]
+        if w.head[v] == NONE { w.head[v] = c } else { w.next[w.tail[v]] = c }
+        w.tail[v] = c
+    }
+    let made = m.find(MATERIAL)
+    let twin = bare.twins()
+    let heap_ = Vec.with_capacity<Shrink>(n * 3)
+    for t in 0..n {
+        let up = w.at[w.tri[t * 3 + 1]].sub(w.at[w.tri[t * 3]]).cross(w.at[w.tri[t * 3 + 2]].sub(w.at[w.tri[t * 3]]))
+        let area = up.length()
+        let u = up.unit()
+        let flat = plane(u, 0.0 - u.dot(w.at[w.tri[t * 3]]), area)
+        for k in 0..3u64 {
+            let c = t * 3 + k
+            let e = t * 3 + (k + 1) % 3
+            let (a, b) = (w.tri[c], w.tri[e])
+            w.planes[a] = w.planes[a].and(flat)
+            let d = twin[c]
+            let hem = d == NONE
+            if hem {
+                w.rim[a] = true
+                w.rim[b] = true
+            } else {
+                let g = d - d % 3 + (d % 3 + 1) % 3
+                if made is .Some(l) { hem = m.layers[l].data[owner[from[c]]] != m.layers[l].data[owner[from[d]]] }
+                for i in 0..wide { if (row[c * wide + i] - row[g * wide + i]).abs() > 1.0e-6 || (row[e * wide + i] - row[d * wide + i]).abs() > 1.0e-6 { hem = true } }
+            }
+            if hem {
+                // A wall that stands on the edge.
+                let along = w.at[b].sub(w.at[a])
+                let side = along.cross(u).unit()
+                let wall = plane(side, 0.0 - side.dot(w.at[a]), along.dot(along) * HEM)
+                w.planes[a] = w.planes[a].and(wall)
+                w.planes[b] = w.planes[b].and(wall)
+            }
+        }
+    }
+    for c in 0..(n * 3) {
+        if twin[c] != NONE && twin[c] < c { continue }
+        let (a, b) = (w.tri[c], w.tri[c - c % 3 + (c % 3 + 1) % 3])
+        w.offer(a, b, mut heap_)
+    }
+    let left = n
+    let near = Vec.new<u64>()
+    while left > want && heap_.len() > 0 {
+        let s = pop(mut heap_)
+        let (a, b) = (s.a, s.b)
+        if w.head[a] == NONE || w.head[b] == NONE || w.age[a] + w.age[b] != s.seen { continue }
+        let to = w.best(a, b)
+        if !w.may(a, b, to) { continue }
+        // Everything else about the new point is as far between the two as it is itself.
+        let along = w.at[b].sub(w.at[a])
+        let long = along.dot(along)
+        let t = if long > 0.0 { std.f64.clamp(to.sub(w.at[a]).dot(along) / long, 0.0, 1.0) } else { 0.5 }
+        for l in 0..point.len() {
+            let width = point[l].width
+            for k in 0..width {
+                let (x, y) = (point[l].data[a * width + k], point[l].data[b * width + k])
+                point[l].data[a * width + k] = if point[l].mixes { x + (y - x) * t } else if t > 0.5 { y } else { x }
+            }
+        }
+        if wide > 0 { w.blend(a, b, t, wide, mut row) }
+        let c = w.head[b]
+        while c != NONE {
+            let f = c - c % 3
+            if w.tri[f] != NONE {
+                if w.tri[f] == a || w.tri[f + 1] == a || w.tri[f + 2] == a {
+                    w.tri[f] = NONE
+                    left -= 1
+                } else { w.tri[c] = a }
+            }
+            c = w.next[c]
+        }
+        w.next[w.tail[a]] = w.head[b]
+        w.tail[a] = w.tail[b]
+        w.head[b] = NONE
+        w.at[a] = to
+        w.planes[a] = w.planes[a].and(w.planes[b])
+        w.rim[a] = w.rim[a] || w.rim[b]
+        w.age[a] = w.age[a] + w.age[b] + 1
+        w.tidy(a)
+        w.around_(a, mut near)
+        for v in near { w.offer(a, v, mut heap_) }
+    }
+
+    let out = Mesh.empty()
+    let name = Vec.filled<u64>(nv, NONE)
+    let olds = Vec.new<u64>()
+    let kept = Vec.new<u64>()
+    for t in 0..n {
+        if w.tri[t * 3] == NONE { continue }
+        kept.push(t)
+        for c in (t * 3)..(t * 3 + 3) {
+            let v = w.tri[c]
+            if name[v] == NONE {
+                name[v] = out.vert(if w.age[v] == 0 { m.at(v) } else { w.at[v].mul(size).add(mid) })
+                olds.push(v)
+            }
+            out.corners.push(name[v])
+        }
+        out.starts.push(out.corners.len())
+    }
+    let first = 0u64
+    let points = 0u64
+    for l in m.layers {
+        if l.id == NORMAL { continue }
+        let data = Vec.new<f64>()
+        if l.on == ON_VERTEX {
+            for v in olds { for k in 0..l.width { data.push(point[points].data[v * l.width + k]) } }
+            points += 1
+        } else if l.on == ON_FACE {
+            for t in kept { for k in 0..l.width { data.push(l.data[owner[from[t * 3]] * l.width + k]) } }
+        } else if l.mixes {
+            for t in kept { for c in (t * 3)..(t * 3 + 3) { for k in 0..l.width { data.push(row[c * wide + first + k]) } } }
+            first += l.width
+        } else {
+            // About the edge that starts here, so nothing for one that the triangle has and its face hadn't.
+            for t in kept {
+                for k in 0..3u64 {
+                    let (c, d) = (from[t * 3 + k], from[t * 3 + (k + 1) % 3])
+                    let f = owner[c]
+                    let own = d == (if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 })
+                    for i in 0..l.width { data.push(if own { l.data[c * l.width + i] } else { 0.0 }) }
+                }
+            }
+        }
+        out.layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: move data })
+    }
+    out
+}
+
+/// Puts the edge from `a` to `b` among those that may go.
+priv fn Work.offer(mut w: Work, a: u64, b: u64, mut heap_: Vec<Shrink>) {
+    let (low, high) = (std.num.min(a, b), std.num.max(a, b))
+    let along = w.at[b].sub(w.at[a])
+    let q = w.planes[a].and(w.planes[b])
+    let cost = q.off(w.best(low, high)) + along.dot(along) * LENGTH * (q.xx + q.yy + q.zz)
+    push(mut heap_, Shrink { cost: cost, a: low, b: high, seen: w.age[a] + w.age[b] })
+}
+
+/// Where the one point for `a` and `b` is best.
+priv fn Work.best(w: Work, a: u64, b: u64) -> V3 {
+    let q = w.planes[a].and(w.planes[b])
+    let (p, r) = (w.at[a], w.at[b])
+    let mid = p.add(r).mul(0.5)
+    let x = q.yy * q.zz - q.yz * q.yz
+    let y = q.xz * q.yz - q.xy * q.zz
+    let z = q.xy * q.yz - q.xz * q.yy
+    let det = q.xx * x + q.xy * y + q.xz * z
+    let sum = q.xx + q.yy + q.zz
+    if det > sum * sum * sum * 1.0e-5 {
+        // How far from the middle, so that rounding stays small.
+        let g = v3(q.xx * mid.x + q.xy * mid.y + q.xz * mid.z, q.xy * mid.x + q.yy * mid.y + q.yz * mid.z, q.xz * mid.x + q.yz * mid.y + q.zz * mid.z).add(q.b)
+        let d = v3(
+            x * g.x + y * g.y + z * g.z,
+            y * g.x + (q.xx * q.zz - q.xz * q.xz) * g.y + (q.xy * q.xz - q.xx * q.yz) * g.z,
+            z * g.x + (q.xy * q.xz - q.xx * q.yz) * g.y + (q.xx * q.yy - q.xy * q.xy) * g.z,
+        ).mul(-1.0 / det)
+        let long = r.sub(p)
+        if d.dot(d) <= long.dot(long) { return mid.add(d) }
+    }
+    let (i, j, k) = (q.off(p), q.off(r), q.off(mid))
+    if k <= i && k <= j { mid } else if i <= j { p } else { r }
+}
+
+/// Forgets the lost triangles around `a`.
+@overflow(wrap) priv fn Work.tidy(mut w: Work, a: u64) {
+    let last = NONE
+    let c = w.head[a]
+    w.head[a] = NONE
+    while c != NONE {
+        let after = w.next[c]
+        if w.tri[c - c % 3] != NONE {
+            if last == NONE { w.head[a] = c } else { w.next[last] = c }
+            last = c
+        }
+        c = after
+    }
+    w.tail[a] = last
+    if last != NONE { w.next[last] = NONE }
+}
+
+/// The points that share an edge with `a`.
+@overflow(wrap) priv fn Work.around_(mut w: Work, a: u64, mut out: Vec<u64>) {
+    out.clear()
+    w.marks += 1
+    let c = w.head[a]
+    while c != NONE {
+        let f = c - c % 3
+        if w.tri[f] != NONE {
+            for k in f..(f + 3) {
+                let v = w.tri[k]
+                if v != a && w.mark[v] != w.marks {
+                    w.mark[v] = w.marks
+                    out.push(v)
+                }
+            }
+        }
+        c = w.next[c]
+    }
+}
+
+@overflow(wrap) priv fn Work.faces_at(w: Work, v: u64) -> u64 {
+    let n = 0u64
+    let c = w.head[v]
+    while c != NONE {
+        if w.tri[c - c % 3] != NONE { n += 1 }
+        c = w.next[c]
+    }
+    n
+}
+
+/// Whether `a` and `b` can become one point at `to` without a fold or a pinch.
+@overflow(wrap) priv fn Work.may(mut w: Work, a: u64, b: u64, to: V3) -> bool {
+    let shared = 0u64
+    for (v, other) in [(a, b), (b, a)] {
+        let c = w.head[v]
+        while c != NONE {
+            let f = c - c % 3
+            if w.tri[f] != NONE {
+                let (p, q) = (w.tri[f + (c - f + 1) % 3], w.tri[f + (c - f + 2) % 3])
+                if p == other || q == other {
+                    shared += 1
+                    // A corner with only one more triangle would be left with two, back to back.
+                    if w.faces_at(if p == other { q } else { p }) == 3 { return false }
+                } else {
+                    let (x, y) = (w.at[p], w.at[q])
+                    let was = x.sub(w.at[v]).cross(y.sub(w.at[v]))
+                    let is = x.sub(to).cross(y.sub(to))
+                    let (i, j) = (was.length(), is.length())
+                    // Turned by more than 75 degrees, or shrunk to a line.
+                    if i > 0.0 && !(was.dot(is) > 0.25 * i * j) { return false }
+                    let (s, t, u) = (x.sub(to), y.sub(to), y.sub(x))
+                    if j < 1.0e-4 * (s.dot(s) + t.dot(t) + u.dot(u)) && i >= j { return false }
+                }
+            }
+            c = w.next[c]
+        }
+    }
+    shared /= 2
+    if shared == 0 || shared > 2 { return false }
+    // Two points on the hem may only meet along it.
+    if w.rim[a] && w.rim[b] && shared == 2 { return false }
+    // The points beside both must be just those of the triangles that go.
+    let near = Vec.new<u64>()
+    w.around_(a, mut near)
+    let both = 0u64
+    let c = w.head[b]
+    let twice_ = w.marks
+    w.marks += 1
+    while c != NONE {
+        let f = c - c % 3
+        if w.tri[f] != NONE {
+            for k in f..(f + 3) {
+                let v = w.tri[k]
+                if v != b && w.mark[v] == twice_ {
+                    w.mark[v] = w.marks
+                    both += 1
+                }
+            }
+        }
+        c = w.next[c]
+    }
+    both == shared
+}
+
+/// Mixes what the corners at `a` and `b` say, each along the side of the edge it belongs to.
+@overflow(wrap) priv fn Work.blend(w: Work, a: u64, b: u64, t: f64, wide: u64, mut row: Vec<f64>) {
+    // The corners of the triangles that go: at a, then at b.
+    let sides: Vec<u64> = []
+    let c = w.head[a]
+    while c != NONE {
+        let f = c - c % 3
+        if w.tri[f] != NONE { for k in f..(f + 3) { if w.tri[k] == b {
+            sides.push(c)
+            sides.push(k)
+        } } }
+        c = w.next[c]
+    }
+    let old = Vec.with_capacity<f64>(sides.len() * wide)
+    for s in sides { for i in 0..wide { old.push(row[s * wide + i]) } }
+    for end in 0..2u64 {
+        let c = w.head[if end == 0 { a } else { b }]
+        while c != NONE {
+            if w.tri[c - c % 3] != NONE {
+                let best = 0u64
+                let least = 1.0e300
+                for s in 0..(sides.len() / 2) {
+                    let d = 0.0f64
+                    for i in 0..wide {
+                        let x = row[c * wide + i] - old[(s * 2 + end) * wide + i]
+                        d = d + x * x
+                    }
+                    if d < least {
+                        least = d
+                        best = s
+                    }
+                }
+                let much = if end == 0 { t } else { 1.0 - t }
+                for i in 0..wide {
+                    let step = old[(best * 2 + 1 - end) * wide + i] - old[(best * 2 + end) * wide + i]
+                    row[c * wide + i] = row[c * wide + i] + step * much
+                }
+            }
+            c = w.next[c]
+        }
+    }
+}

@@ -1,0 +1,54 @@
+namespace flesh
+
+/// Moves every point toward the middle of its neighbours along the edges, `times` over, all at once each time. `pull` is how far each
+/// goes, from 0 to 1.
+@overflow(wrap) pub fn relax(mut m: Mesh, pull: [f64], times: u64) {
+    let n = m.verts()
+    let ends = edges(m)
+    let count = Vec.filled<f64>(n, 0.0)
+    for v in ends { count[v] = count[v] + 1.0 }
+    let sum = Vec.filled<f64>(n * 3, 0.0)
+    for _k in 0..times {
+        for x in 0..(n * 3) { sum[x] = 0.0 }
+        for e in 0..(ends.len() / 2) {
+            let (a, b) = (ends[e * 2] * 3, ends[e * 2 + 1] * 3)
+            for k in 0..3u64 {
+                sum[a + k] = sum[a + k] + m.co[b + k]
+                sum[b + k] = sum[b + k] + m.co[a + k]
+            }
+        }
+        for v in 0..n {
+            if count[v] == 0.0 { continue }
+            for k in (v * 3)..(v * 3 + 3) { m.co[k] = m.co[k] + (sum[k] / count[v] - m.co[k]) * pull[v] }
+        }
+    }
+    // Normals set by hand are no longer true.
+    let kept = Vec.new<Layer>()
+    for l in m.layers { if l.id != NORMAL { kept.push(l.clone()) } }
+    m.layers = move kept
+}
+
+/// The two ends of every edge, each edge once.
+@overflow(wrap) priv fn edges(m: Mesh) -> Vec<u64> {
+    let head = Vec.filled<u64>(m.verts(), NONE)
+    let next = Vec.new<u64>()
+    let out = Vec.new<u64>()
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            let a = m.corners[c]
+            let b = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
+            let (low, high) = (std.num.min(a, b), std.num.max(a, b))
+            let k = head[low]
+            while k != NONE {
+                if out[k * 2 + 1] == high { break }
+                k = next[k]
+            }
+            if k != NONE { continue }
+            next.push(head[low])
+            head[low] = out.len() / 2
+            out.push(low)
+            out.push(high)
+        }
+    }
+    out
+}

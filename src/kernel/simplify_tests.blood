@@ -1,0 +1,23 @@
+namespace flesh
+
+test "a ball of fewer triangles is still whole and still round" {
+    let ball = ico(1.0, 16)
+    let made = simplify(ball, 500)
+    assert made.faces() == 500
+    assert whole(made)
+    assert (made.volume() / ball.volume() - 1.0).abs() < 0.01
+    for v in 0..made.verts() { assert (made.at(v).length() - 1.0).abs() < 0.02 }
+}
+
+test "a box cut into many squares needs only its corners" {
+    let m = remesh(box(1.0, 1.0, 1.0), 0.09).mesh
+    let made = simplify(m, 400)
+    assert whole(made)
+    assert (made.volume() / m.volume() - 1.0).abs() < 0.001
+}
+
+test "asked for less than there can be, it stops and stays whole" {
+    let made = simplify(ico(1.0, 4), 0)
+    assert made.faces() >= 4 && made.faces() < 20
+    assert whole(made)
+}

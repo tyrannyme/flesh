@@ -1,0 +1,86 @@
+namespace flesh
+
+/// Every edge has two faces that agree, and the faces around every point are one fan.
+priv fn whole(m: Mesh) -> bool {
+    let twin = m.twins()
+    let owner = m.owners()
+    let around_ = Vec.filled<u64>(m.verts(), 0u64)
+    for c in 0..m.corners.len() {
+        if twin[c] == NONE { return false }
+        around_[m.corners[c]] = around_[m.corners[c]] + 1
+    }
+    for c in 0..m.corners.len() {
+        let n = 0u64
+        let k = c
+        while true {
+            n += 1
+            let f = owner[k]
+            k = twin[if k == m.starts[f] { m.starts[f + 1] - 1 } else { k - 1 }]
+            if k == c { break }
+        }
+        if n != around_[m.corners[c]] { return false }
+    }
+    true
+}
+
+priv fn heap(mut into: Mesh, m: Mesh, by: V3) {
+    let first = into.verts()
+    for v in 0..m.verts() { let _ = into.vert(m.at(v).add(by)) }
+    for f in 0..m.faces() {
+        let loop_ = [m.corners[c] + first for c in m.starts[f]..m.starts[f + 1]]
+        into.face(loop_)
+    }
+}
+
+test "two balls that overlap become one skin of the right size" {
+    let two = Mesh.empty()
+    let ball = ico(1.0, 12)
+    heap(mut two, ball, v3(0.0, 0.0, 0.0))
+    heap(mut two, ball, v3(1.0, 0.0, 0.0))
+    let made = remesh(two, 0.05)
+    assert made.trouble == 0
+    assert whole(made.mesh)
+    // Two balls without the lens they share: 2 * 4/3 pi - 5/12 pi.
+    assert (made.mesh.volume() - 7.0686).abs() < 0.05
+    assert made.mesh.verts() + 2 == made.mesh.faces() * 2 - made.mesh.faces() + 4
+}
+
+test "a box on the grid's own lines keeps its size" {
+    let made = remesh(box(1.0, 2.0, 0.5), 0.125)
+    assert made.trouble == 0
+    assert whole(made.mesh)
+    // All it loses is its edges, cut off by less than a cell.
+    assert made.mesh.volume() < 1.0 && made.mesh.volume() > 0.92
+}
+
+test "a shape with a hole is refused, and so are cells it slips through" {
+    let m = box(1.0, 1.0, 1.0)
+    // Lines of the grid that run right along the diagonals of its sides.
+    for k in 0..40u64 { assert remesh(m, 0.03 + k.to_f64() * 0.005).trouble == 0 }
+    let open = Mesh.empty()
+    for v in 0..m.verts() { let _ = open.vert(m.at(v)) }
+    for f in 1..m.faces() { open.face([m.corners[c] for c in m.starts[f]..m.starts[f + 1]]) }
+    assert remesh(open, 0.1).trouble == 1
+    assert remesh(m, 1.0e-5).trouble == 2
+    assert remesh(box(0.1, 0.1, 0.1), 7.0).trouble == 0 || remesh(box(0.1, 0.1, 0.1), 7.0).trouble == 3
+}
+
+test "whatever is thrown together comes out whole" {
+    let seed = 7u64
+    for _round in 0..60u64 {
+        let m = Mesh.empty()
+        for _k in 0..9u64 {
+            let r: Vec<f64> = []
+            for _i in 0..6u64 {
+                seed = (seed * 48271) % 2147483647
+                r.push(seed.to_f64() / 2147483647.0)
+            }
+            heap(mut m, box(0.1 + r[0], 0.1 + r[1], 0.1 + r[2]), v3(r[3] * 2.0, r[4] * 2.0, r[5] * 2.0))
+        }
+        let made = remesh(m, 0.17)
+        assert made.trouble == 0
+        assert whole(made.mesh)
+        assert made.mesh.volume() > 0.0
+        assert whole(simplify(made.mesh, made.mesh.faces() / 2))
+    }
+}

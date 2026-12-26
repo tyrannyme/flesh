@@ -84,6 +84,10 @@ const NORMALS: i32 = 40
 const WEIGHTED: i32 = 41
 const TRIANGLES: i32 = 42
 const FOLLOW: i32 = 43
+const REMESH: i32 = 44
+const RELAX: i32 = 45
+const SIMPLIFY: i32 = 46
+const SHELTER: i32 = 47
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -196,6 +200,34 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             for _k in 0..(bones * 2) { ends.push(r.point()) }
             let m = r.mesh()
             follow(m, ends, on, mut out)
+        }
+        REMESH => {
+            let step = r.num()
+            let m = r.mesh()
+            let made = remesh(m, step)
+            out.i.push(made.trouble)
+            out.mesh(made.mesh)
+        }
+        RELAX => {
+            let times = r.count()
+            let n = r.count()
+            let pull = r.nums(n)
+            let m = r.mesh()
+            relax(mut m, pull, times)
+            out.mesh(m)
+        }
+        SIMPLIFY => {
+            let want = r.count()
+            let m = r.mesh()
+            out.mesh(simplify(m, want))
+        }
+        SHELTER => {
+            let rays = r.count()
+            let n = r.count()
+            let reach = r.num()
+            let at = r.nums(n * 6)
+            let m = r.mesh()
+            shelter(m, at, reach, rays, mut out.f)
         }
         _ => { return false }
     }

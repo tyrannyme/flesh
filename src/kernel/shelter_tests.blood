@@ -1,0 +1,18 @@
+namespace flesh
+
+test "a place at the foot of a wall sees half the sky, and none of it from under a lid" {
+    let m = Mesh.empty()
+    // A tall wall beside the place, and far away a lid.
+    m.co = [0.0, -50.0, 0.0, 0.0, 50.0, 0.0, 0.0, 50.0, 50.0, 0.0, -50.0, 50.0, 99.0, -1.0, 1.0, 101.0, -1.0, 1.0, 101.0, 1.0, 1.0, 99.0, 1.0, 1.0]
+    m.face([0, 1, 2, 3])
+    m.face([4, 5, 6, 7])
+    let out = Vec.new<f64>()
+    let up: Vec<f64> = [0.001, 0.0, 0.0, 0.0, 0.0, 1.0, 100.0, 0.0, 0.99, 0.0, 0.0, 1.0, 100.0, 0.0, 0.5, 0.0, 0.0, 1.0]
+    shelter(m, up, 40.0, 256, mut out)
+    assert (out[0] - 0.5).abs() < 0.03
+    assert out[1] < 0.01
+    // A lid further than the light is felt for hides nothing.
+    let near = Vec.new<f64>()
+    shelter(m, up, 0.3, 256, mut near)
+    assert near[2] == 1.0
+}
