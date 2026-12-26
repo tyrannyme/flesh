@@ -1,0 +1,59 @@
+import { call, op } from "./kernel.ts";
+import type { Part } from "./glb.ts";
+import type { Shape } from "./shape.ts";
+
+const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
+  parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
+
+/** A length people can read, to the millimetre or finer on something small. */
+export const metres = (x: number, size = 1): string => {
+  const digits = size < 0.02 ? 4 : size < 10 ? 3 : 2;
+  return String(+x.toFixed(digits));
+};
+
+export interface Report {
+  size: readonly [number, number, number];
+  parts: { name: string; size: readonly [number, number, number]; low: number; high: number }[];
+  /** What is probably not meant, in plain words. */
+  notes: string[];
+}
+
+/** Measures a finished model, and names what looks like a mistake. */
+export function check(parts: Part[]): Report {
+  const all = flat(parts);
+  const low = [Infinity, Infinity, Infinity];
+  const high = [-Infinity, -Infinity, -Infinity];
+  for (const { shape } of all)
+    for (let a = 0; a < 3; a++) {
+      low[a] = Math.min(low[a]!, shape.bounds.low[a]!);
+      high[a] = Math.max(high[a]!, shape.bounds.high[a]!);
+    }
+  const size = [high[0]! - low[0]!, high[1]! - low[1]!, high[2]! - low[2]!] as const;
+  const big = Math.max(...size);
+  const notes: string[] = [];
+  const n = (x: number) => `${metres(x, big)} m`;
+  if (Math.abs(low[1]!) > big * 0.005) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
+  for (const [i, { name, shape }] of all.entries()) {
+    const r = call(op.measure, [], [], [shape.mesh]);
+    const volume = r.f[6]!;
+    const open = r.i[0]!;
+    if (!open && volume < 0) notes.push(`${name} is inside out: its faces look inward.`);
+    if (all.length > 1) {
+      // Boxes that stay apart are certain to leave a gap. Ones that meet may still.
+      const gap = Math.min(
+        ...all.map(({ shape: other }, j) => {
+          if (i === j) return Infinity;
+          let sum = 0;
+          for (let a = 0; a < 3; a++) sum += Math.max(0, shape.bounds.low[a]! - other.bounds.high[a]!, other.bounds.low[a]! - shape.bounds.high[a]!) ** 2;
+          return Math.sqrt(sum);
+        }),
+      );
+      if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
+    }
+  }
+  return {
+    size,
+    parts: all.map(({ name, shape }) => ({ name, size: shape.size, low: shape.bounds.low[1], high: shape.bounds.high[1] })),
+    notes,
+  };
+}

@@ -1,0 +1,121 @@
+# Making models with modeler
+
+Write a TypeScript file, run it, look at the picture, change it.
+
+```ts
+import { box, rod } from "modeler";
+
+const seat = box(0.46, 0.05, 0.44).round(0.018).up(0.45).color("#8f5f3a");
+const legs = rod(0.45, 0.022).taper(1.4).under(seat, 0.02).corners(0.36, 0.34).color("#5d3c26");
+const back = box(0.46, 0.46, 0.04).round(0.018).tilt(-8).on(seat, 0.01).back(0.22).color("#8f5f3a");
+
+export default { seat, legs, back };
+```
+
+`modeler chair.ts` writes `chair.glb` and `chair.png`: the model from the front, the side, the back and above. It prints
+the size of the model and of every part, and a line starting with `!` for what looks like a mistake. **Open the picture
+every time.** A run takes about a second.
+
+## How it thinks
+
+- Metres. Y is up, the front faces +Z, and +X is on the right in the front view. The model stands on y = 0.
+- A new shape is centred on the origin.
+- Nothing changes a shape. Every method gives a new one: `const leg = rod(0.4, 0.02); leg.left(0.1); leg.right(0.1)` is
+  one leg and two moved copies.
+- Export the parts by name. Names become the parts of the file, and `{ arm: { hand, sleeve } }` puts parts inside a part.
+  Give a part of its own to whatever a game moves, hides or swaps. Everything else can be joined.
+- A part turns around the place it was made at. `.pivot(x, y, z)` puts that somewhere else, such as a hinge.
+- The same script always gives the same file. `Math.random` is refused: `const chance = random(7)`, then `chance()` gives
+  numbers from 0 to 1.
+
+## Shapes
+
+| Write | Get |
+| --- | --- |
+| `box(width, height, depth)` | a box |
+| `ball(radius, sides?)` | a round ball. `.scale(1, 0.6, 1)` flattens it |
+| `drum(radius, height, sides?)` | an upright cylinder. 6 sides make a nut, 4 a post |
+| `cone(radius, height, top?, sides?)` | a cone, or a bucket with a `top` radius |
+| `rod(length, radius, sides?)` | an upright bar |
+| `rod(from, to, radius, sides?)` | a bar between two points |
+| `ring(radius, thick, sides?)` | a ring lying flat. `.tilt(90)` stands it up |
+| `tube(points, radius, sides?, { closed, up, outline })` | a tube along points. `radius` may be a list, one for each point, to swell and thin: horns, tails, handles, hair. `[across, up]` pairs make it flat: straps, leaves |
+| `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one |
+| `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
+| `star(points, radius, inner, depth)` | a star seen from the front |
+| `loft([ring, ring, …], { open, closed, colors })` | a skin over rings of points with the same count: hulls, bodies, anything whose cross-section changes |
+| `rock(radius, split?)` | a ball of even triangles. `.move()` its points for stones and gems |
+| `mesh(points, faces)` | your own. Faces list their points counter-clockwise from outside |
+
+`mirrored([[x, y], …])` turns the right half of an outline, from the bottom up, into the whole one.
+
+## Placing
+
+| Write | Get |
+| --- | --- |
+| `.up .down .left .right .front .back (metres)`, `.at(x, y, z)` | moved by that much |
+| `.on(other, sink?)`, `.under .rightOf .leftOf .inFrontOf .behind` | against another shape, centred on it. `sink` pushes it in, so no gap shows |
+| `.stand()` | its lowest point on the ground |
+| `.tilt(degrees)`, `.spin(degrees)`, `.lean(degrees)` | the top toward the front, around Y counter-clockwise from above, the top to the right |
+| `.turn(axis, degrees)` | around `"x"`, `"y"`, `"z"` or any `[x, y, z]` |
+| `.scale(x, y?, z?)` | bigger or smaller |
+
+Turning and scaling happen around the origin, not around the shape. So **turn first, move after**: `.lean(20).up(1)`.
+`shape.bounds.low`, `.bounds.high`, `.size` and `.middle` are `[x, y, z]`, for placing one thing by another.
+
+## Many
+
+`.mirror("x")` keeps it and adds its mirror image: build the right side once. `.corners(width, depth)` puts four at the
+corners of a rectangle. `.around(count)` makes a ring around the Y axis: move it out first. `.row(count, [x, y, z])` is a
+row with that step. `join(a, b, …)` puts shapes together as one. `each(parts, (shape, name) => …)` changes every part.
+
+## Form
+
+| Write | Get |
+| --- | --- |
+| `.round(radius, steps?)` | soft edges, wherever faces meet at more than 40 degrees |
+| `.chamfer(width)` | cut edges |
+| `a.cut(b, …)` | a without b: holes, slots, a hollow. Let b stick out, so no thin skin is left |
+| `a.union(b, …)` | one closed solid, without the walls inside |
+| `a.keep(b, …)` | only where both are |
+| `.taper(top)` | narrower toward the top, to that share of its width |
+| `.twist(degrees)` | the top turned against the bottom. Needs rings along its height |
+| `.move(([x, y, z]) => [x, y, z])` | any bend you can write |
+
+Round before you cut, or cut before you round: a rounded cut edge needs the cut first.
+
+## Colour and material
+
+```ts
+box(1, 1, 1).color("#c65b3a");                       // one colour
+box(1, 1, 1).color("#3a2a22", "#c65b3a", "#f0b070"); // a fade from the bottom to the top
+ball(1, 32).paint(([x, y, z]) => (y > 0.5 ? "#ffffff" : undefined));      // by place, blending
+rock(1, 6).paintFaces(([x, y, z]) => (x > 0 ? "#ffffff" : "#222222"));    // by face, with clean edges
+drum(1, 2).color("#777777").metal(0.3);              // .rough(0 to 1), .metal(rough), .glow(color, strength), .glass(clear)
+
+const gold = material("gold", "#e0a83c", { metal: 1, rough: 0.35 });
+ring(0.3, 0.05).of(gold);
+```
+
+A `material` has a name, and a game finds it by that name: use one for whatever may be recoloured or animated. For
+everything else, `.color()` is enough, and one material for the whole model draws fastest.
+
+`lathe` and `loft` take `colors`, one for each step of the profile. A list in place of a colour repeats around it:
+`["#fff", "#222"]` is a checker.
+
+Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens all of them, `.flat()` none.
+
+## What makes it good
+
+- **Silhouette first.** It should be known by its outline. Get the big forms and their proportions right, look, and only
+  then add detail. Push proportions a little further than life.
+- **No bare boxes.** Real things have soft edges: `.round()` nearly everything, by 2 to 8% of its thickness. A sharp edge
+  is a choice.
+- **Parts go into each other.** Sink them a little. Nothing floats and nothing only touches.
+- **Three sizes of detail:** one or two big forms, some middle ones, a few small ones where the eye should land. Leave
+  calm places between them.
+- **Few colours, chosen:** three to five that belong together, one of them for the accent. Darker toward the ground.
+  Not grey, unless it is meant to be.
+- **Spend triangles where they show.** 24 sides for what is round and near, 8 to 12 for what is small. Most props need
+  500 to 5,000 triangles.
+- **Look at all four pictures.** Ask of each: what would a stranger say this is? What looks wrong?

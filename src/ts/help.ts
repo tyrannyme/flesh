@@ -1,0 +1,93 @@
+import * as words from "./index.ts";
+
+/** What people call things elsewhere, and what to write here. */
+const HERE: Record<string, string> = {
+  cylinder: "drum(radius, height), or rod(from, to, radius) for a bar between two points",
+  cube: "box(width, height, depth)",
+  sphere: "ball(radius), or rock(radius) for even triangles",
+  icosphere: "rock(radius, split)",
+  torus: "ring(radius, thick)",
+  capsule: "rod(length, radius).round(radius)",
+  pyramid: "cone(radius, height, top, 4)",
+  plane: "box(width, 0.01, depth), or plate(outline, depth)",
+  extrude: "plate(outline, depth)",
+  prism: "plate(outline, depth), or drum(radius, height, sides)",
+  polygon: "plate(outline, depth)",
+  revolve: "lathe(profile, sides)",
+  pipe: "tube(path, radius)",
+  sweep: "tube(path, radius, sides, { outline })",
+  curve: "tube(path, radius)",
+  polyhedron: "mesh(points, faces)",
+  merge: "join(a, b), or export { a, b } to keep them as parts of their own",
+  group: "join(a, b), or export { a, b } to keep them as parts of their own",
+  combine: "join(a, b), or a.union(b) to cut the inside away",
+  add: "join(a, b), or a.union(b) to cut the inside away",
+  subtract: "a.cut(b)",
+  difference: "a.cut(b)",
+  intersect: "a.keep(b)",
+  intersection: "a.keep(b)",
+  translate: ".at(x, y, z), or .up .down .left .right .front .back",
+  position: ".at(x, y, z), or .up .down .left .right .front .back",
+  moveTo: ".at(x, y, z), or .on(other) to rest it on a shape",
+  rotate: '.turn("x", degrees), or .tilt .spin .lean',
+  rotateX: ".tilt(degrees)",
+  rotateY: ".spin(degrees)",
+  rotateZ: ".lean(degrees), clockwise from the front",
+  bevel: ".round(radius) for a soft edge, .chamfer(width) for a cut one",
+  fillet: ".round(radius)",
+  clone: "the shape again: nothing changes it, so it can be used twice",
+  copy: "the shape again: nothing changes it, so it can be used twice",
+  array: ".row(count, [x, y, z]) or .around(count)",
+  repeat: ".row(count, [x, y, z]) or .around(count)",
+  radial: ".around(count)",
+  colour: ".color(...)",
+  setColor: '.color("#rrggbb")',
+  tint: '.color("#rrggbb")',
+  gradient: '.color("#bottom", "#top")',
+  roughness: ".rough(0.8)",
+  metallic: ".metal()",
+  metalness: ".metal()",
+  emissive: '.glow("#rrggbb", strength)',
+  emission: '.glow("#rrggbb", strength)',
+  opacity: ".glass(clear)",
+  transparent: ".glass(clear)",
+  smoothShade: ".smooth()",
+  shadeSmooth: ".smooth()",
+  flatShade: ".flat()",
+  bend: ".move(([x, y, z]) => [x, y, z])",
+  deform: ".move(([x, y, z]) => [x, y, z])",
+  origin: ".pivot(x, y, z)",
+  setOrigin: ".pivot(x, y, z)",
+  center: ".at(x, y, z): shapes start centred on the origin",
+  ground: ".stand()",
+};
+
+const own = (o: object) => Object.getOwnPropertyNames(o);
+/** Every word a script can use: the exports, and what a shape can do. */
+const all = (): string[] => {
+  const some = words.box(1, 1, 1);
+  return [...Object.keys(words), ...own(Object.getPrototypeOf(some)), ...own(some)].filter((w) => w !== "constructor" && w !== "mesh" && w !== "Shape");
+};
+
+function steps(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/** An error's message, with what to write instead where a script used a word that isn't there. */
+export function explain(error: Error): string {
+  const text = error.message;
+  const word =
+    /export named '(\w+)'/.exec(text)?.[1] ?? /^(\w+) is not defined/.exec(text)?.[1] ?? /(?:^|\.)(\w+) is not a function/.exec(text)?.[1];
+  if (!word) return text;
+  const real = all();
+  if (real.includes(word)) return word in words ? `${word} is there, but this script doesn't import it. Add it to: import { ${word} } from "modeler"` : text;
+  if (HERE[word]) return `There is no ${word}. Write ${HERE[word]}.`;
+  const near = real.map((w) => [steps(word.toLowerCase(), w.toLowerCase()), w] as const).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1))[0]!;
+  return near[0] <= Math.max(1, word.length / 3) ? `There is no ${word}. Did you mean ${near[1]}?` : /not a function/.test(text) ? `There is no ${word}. \`modeler guide\` lists every word.` : text;
+}
