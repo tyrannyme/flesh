@@ -47,7 +47,7 @@ others hide.
 | `rod(length, radius, sides?)` | an upright bar |
 | `rod(from, to, radius, sides?)` | a bar between two points |
 | `ring(radius, thick, sides?)` | a ring lying flat. `.tilt(90)` stands it up |
-| `tube(points, radius, sides?, { closed, up, outline })` | a tube along points. `radius` may be a list, one for each point, to swell and thin: horns, tails, handles, hair. `[across, up]` pairs make it flat: straps, leaves |
+| `tube(points, radius, sides?, { smooth, closed, up, outline })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, one for each point, to swell and thin: horns, tails, handles, hair. `[across, up]` pairs make it flat: straps, leaves. An `outline` of `[x, y]` points makes a rail or a moulding |
 | `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one |
 | `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
 | `star(points, radius, inner, depth)` | a star seen from the front |
@@ -56,7 +56,8 @@ others hide.
 | `rock(radius, split?)` | a ball of even triangles. `.move()` its points for stones and gems |
 | `mesh(points, faces)` | your own. Faces list their points counter-clockwise from outside |
 
-`mirrored([[x, y], …])` turns the right half of an outline, from the bottom up, into the whole one.
+`mirrored([[x, y], …])` turns the right half of an outline, from the bottom up, into the whole one. `curve(points, steps?)` gives a
+smooth line through a few points, for the outline of a `plate`, a `lathe` or a `loft`.
 
 ## Placing
 
@@ -66,7 +67,9 @@ others hide.
 | `.on(other, sink?)`, `.under .rightOf .leftOf .inFrontOf .behind` | against another shape, centred on it. `sink` pushes it in, so no gap shows |
 | `.stand()` | its lowest point on the ground |
 | `.tilt(degrees)`, `.spin(degrees)`, `.lean(degrees)` | the top toward the front, around Y counter-clockwise from above, the top to the right |
-| `.turn(axis, degrees)` | around `"x"`, `"y"`, `"z"` or any `[x, y, z]` |
+| `.turn(axis, degrees, about?)` | around `"x"`, `"y"`, `"z"` or any `[x, y, z]`, through the origin or through the point `about`: `arm.turn("z", 25, shoulder)` |
+| `spot.onto(cap, [x, y], out?)` | laid on the surface of `cap` where you see `x`, `y` from the front, and bent to follow it: spots, eyes, badges, patches, buttons. `[x, y, z]` is the place nearest to that point, for the back and the top. Make it around the origin with its front to +Z |
+| `belly.near([x, y], out?)` | that point of its surface, `out` above it. A list of points gives a list: `tube(belly.near(points), 0.01)` is a strap |
 | `.scale(x, y?, z?)` | bigger or smaller |
 
 Turning and scaling happen around the origin, not around the shape. So **turn first, move after**: `.lean(20).up(1)`.
@@ -74,7 +77,8 @@ Turning and scaling happen around the origin, not around the shape. So **turn fi
 
 ## Many
 
-`.mirror("x")` keeps it and adds its mirror image: build the right side once. `.corners(width, depth)` puts four at the
+`.mirror("x")` keeps it and adds its mirror image: build the right side once. `.flip("x")` is the mirror image alone, for a left arm
+that is a part of its own. `.corners(width, depth)` puts four at the
 corners of a rectangle. `.around(count)` makes a ring around the Y axis: move it out first. `.row(count, [x, y, z])` is a
 row with that step. `join(a, b, …)` puts shapes together as one. `each(parts, (shape, name) => …)` changes every part.
 

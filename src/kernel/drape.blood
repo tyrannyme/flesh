@@ -1,0 +1,275 @@
+namespace flesh
+
+// Laying one shape on another: a spot on a dome, an eye on a face, a badge on a belly. A flat place in front of the shape is
+// carried along the surface, step by step, so that it keeps its size however the surface bends.
+
+/// A surface to find places on.
+struct Ground { co: Vec<[V3; 3]>, normals: Vec<V3>, tri: Vec<u64>, tree: Boxes, wide: f64 }
+
+/// A place on a surface, and the way it faces there.
+@derive(Copy)
+struct Foot { at: V3, up: V3 }
+
+/// The place of the surface that is seen from the front at `x`, `y`.
+@overflow(wrap) priv fn Ground.front(g: Ground, x: f64, y: f64) -> Option<V3> {
+    let best: Option<V3> = .None
+    let near = -1.0e300
+    for t in g.co {
+        let (a, b, c) = (t[0], t[1], t[2])
+        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        if area.abs() < 1.0e-18 { continue }
+        let s = ((x - a.x) * (c.y - a.y) - (y - a.y) * (c.x - a.x)) / area
+        let q = ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / area
+        if s < -1.0e-9 || q < -1.0e-9 || s + q > 1.0 + 1.0e-9 { continue }
+        let z = a.z + (b.z - a.z) * s + (c.z - a.z) * q
+        if z > near {
+            near = z
+            best = .Some(v3(x, y, z))
+        }
+    }
+    best
+}
+
+priv fn Ground.new(m: Mesh) -> Ground {
+    let tri = m.triangles()
+    let co = Vec.with_capacity<[V3; 3]>(tri.len() / 3)
+    let normals = Vec.with_capacity<V3>(tri.len())
+    let soft = m.corner_normals()
+    let low = Vec.with_capacity<V3>(tri.len() / 3)
+    let high = Vec.with_capacity<V3>(tri.len() / 3)
+    let part = Vec.with_capacity<u64>(tri.len() / 3)
+    let sum = 0.0f64
+    for t in 0..(tri.len() / 3) {
+        let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+        co.push([a, b, c])
+        low.push(a.least(b).least(c))
+        high.push(a.most(b).most(c))
+        part.push(0)
+        sum = sum + high[t].sub(low[t]).length()
+        for k in 0..3u64 { normals.push(soft[tri[t * 3 + k]]) }
+    }
+    let wide = sum / std.f64.max(co.len().to_f64(), 1.0)
+    Ground { co: move co, normals: move normals, tri: move tri, tree: Boxes.new(move low, move high, part), wide: wide }
+}
+
+/// The place on the surface nearest to `p`. `guess` is about how far away it is.
+@overflow(wrap) priv fn Ground.under(g: Ground, p: V3, guess: f64, mut list: Vec<u64>) -> Foot {
+    let r = std.f64.max(guess, 1.0e-9)
+    let best = NONE
+    let at = p
+    let least = 1.0e300
+    for _round in 0..200u64 {
+        let d = v3(r, r, r)
+        g.tree.touching(p.sub(d), p.add(d), mut list)
+        for t in list {
+            let q = nearest(g.co[t], p)
+            let far = q.sub(p).length()
+            // The first of those as near, so that the order in which they are found doesn't matter.
+            if far < least || (far == least && t < best) {
+                least = far
+                best = t
+                at = q
+            }
+        }
+        if best != NONE && least <= r { break }
+        r = r * 2.0
+    }
+    if best == NONE { return Foot { at: p, up: v3(0.0, 1.0, 0.0) } }
+    let s = shares(g.co[best], at)
+    let up = g.normals[best * 3].mul(s[0]).add(g.normals[best * 3 + 1].mul(s[1])).add(g.normals[best * 3 + 2].mul(s[2])).unit()
+    Foot { at: at, up: up }
+}
+
+/// The nearest place of the surface for each point, `above` it, or with `front` the place that is seen there from the front. Gives
+/// the number of a point where nothing is seen, or how many there are.
+pub fn feet(m: Mesh, points: [f64], front: bool, above: f64, mut out: Vec<f64>) -> u64 {
+    let g = Ground.new(m)
+    let list = Vec.new<u64>()
+    for k in 0..(points.len() / 3) {
+        let from = v3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2])
+        if front { if g.front(from.x, from.y) is .Some(p) { from = p } else { return k } }
+        let f = g.under(from, g.wide, mut list)
+        let p = f.at.add(f.up.mul(above))
+        for x in [p.x, p.y, p.z] { out.push(x) }
+    }
+    points.len() / 3
+}
+
+const STEPS: u64 = 8
+
+/// Where `p` of the shape goes: x to the right and y up along the surface from `from`, then z out of it.
+@overflow(wrap) priv fn Ground.carry(g: Ground, from: Foot, right: V3, up: V3, p: V3, mut list: Vec<u64>) -> V3 {
+    let far = std.f64.sqrt(p.x * p.x + p.y * p.y)
+    if far == 0.0 { return from.at.add(from.up.mul(p.z)) }
+    let way = right.mul(p.x / far).add(up.mul(p.y / far))
+    let step = far / STEPS.to_f64()
+    let here = from
+    for _k in 0..STEPS {
+        let next = g.under(here.at.add(way.mul(step)), step * 0.5, mut list)
+        let along = way.sub(next.up.mul(way.dot(next.up)))
+        if along.length() > 1.0e-6 { way = along.unit() }
+        here = next
+    }
+    here.at.add(here.up.mul(p.z))
+}
+
+/// Lays `m`, made around the origin with its front to +Z, on `on` at the place nearest to `place`, `above` it. Up stays up, and on
+/// a surface that looks up or down, up points to the back. Edges are split where the surface bends under them. Gives the mesh, then
+/// where its origin went.
+@overflow(wrap) pub fn drape(m: Mesh, on: Mesh, place: V3, above: f64) -> (Mesh, V3) {
+    let g = Ground.new(on)
+    let list = Vec.new<u64>()
+    let from = g.under(place, g.wide, mut list)
+    from.at = from.at.add(from.up.mul(above))
+    let base = Foot { at: from.at.sub(from.up.mul(above)), up: from.up }
+    let sky = v3(0.0, 1.0, 0.0)
+    let up = sky.sub(base.up.mul(sky.dot(base.up)))
+    if up.length() < 0.05 {
+        let back = v3(0.0, 0.0, if base.up.y > 0.0 { -1.0 } else { 1.0 })
+        up = back.sub(base.up.mul(back.dot(base.up)))
+    }
+    up = up.unit()
+    let right = up.cross(base.up).unit()
+    let shape = m.in_triangles()
+    let laid = Vec.with_capacity<V3>(m.verts())
+    let low = v3(1.0e300, 1.0e300, 0.0)
+    let high = v3(-1.0e300, -1.0e300, 0.0)
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        low = low.least(p)
+        high = high.most(p)
+        laid.push(g.carry(base, right, up, v3(p.x, p.y, p.z + above), mut list))
+    }
+    let slack = std.f64.max(high.x - low.x, high.y - low.y) * 0.006
+    for round in 0..5u64 {
+        let split = false
+        let (ends, of) = shape.edges()
+        let mark = Vec.with_capacity<bool>(ends.len())
+        let mids = Vec.with_capacity<V3>(ends.len())
+        for e in ends {
+            let (a, b) = e
+            let p = shape.at(a).add(shape.at(b)).mul(0.5)
+            let q = g.carry(base, right, up, v3(p.x, p.y, p.z + above), mut list)
+            let bent = q.sub(laid[a].add(laid[b]).mul(0.5)).length() > slack
+            split = split || bent
+            mark.push(bent)
+            mids.push(q)
+        }
+        if !split {
+            // Nothing bends, so its faces stay as they were.
+            if round == 0 { shape = m.clone() }
+            break
+        }
+        for e in 0..ends.len() { if mark[e] { laid.push(mids[e]) } }
+        shape = shape.halved(ends, of, mark)
+    }
+    for v in 0..shape.verts() {
+        shape.co[v * 3] = laid[v].x
+        shape.co[v * 3 + 1] = laid[v].y
+        shape.co[v * 3 + 2] = laid[v].z
+    }
+    (move shape, from.at)
+}
+
+/// The same mesh, with a triangle for each part of a face.
+priv fn Mesh.in_triangles(m: Mesh) -> Mesh {
+    let tri = m.triangles()
+    let owner = m.owners()
+    let made = Mesh { co: m.co.clone(), starts: [], corners: [m.corners[c] for c in tri], layers: [] }
+    for t in 0..(tri.len() / 3 + 1) { made.starts.push(t * 3) }
+    for l in m.layers {
+        let data = if l.on == ON_VERTEX { l.data.clone() } else { Vec.new<f64>() }
+        if l.on == ON_FACE { for t in 0..(tri.len() / 3) { for k in 0..l.width { data.push(l.data[owner[tri[t * 3]] * l.width + k]) } } }
+        if l.on == ON_CORNER { for c in tri { for k in 0..l.width { data.push(l.data[c * l.width + k]) } } }
+        made.layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: move data })
+    }
+    made
+}
+
+/// Every edge once, by its two ends, and which edge starts at each corner.
+@overflow(wrap) priv fn Mesh.edges(m: Mesh) -> (Vec<(u64, u64)>, Vec<u64>) {
+    let head = Vec.filled<u64>(m.verts(), NONE)
+    let next = Vec.new<u64>()
+    let ends = Vec.new<(u64, u64)>()
+    let of = Vec.with_capacity<u64>(m.corners.len())
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            let a = m.corners[c]
+            let b = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
+            let (low, high) = (std.num.min(a, b), std.num.max(a, b))
+            let k = head[low]
+            while k != NONE {
+                if ends[k].1 == high { break }
+                k = next[k]
+            }
+            if k == NONE {
+                k = ends.len()
+                ends.push((low, high))
+                next.push(head[low])
+                head[low] = k
+            }
+            of.push(k)
+        }
+    }
+    (move ends, move of)
+}
+
+/// A mesh of triangles with the marked edges cut in half. The new points come after the old ones, in the order of their edges.
+@overflow(wrap) priv fn Mesh.halved(m: Mesh, ends: [(u64, u64)], of: [u64], mark: [bool]) -> Mesh {
+    let made = Mesh { co: m.co.clone(), starts: [0], corners: [], layers: [] }
+    let mid = Vec.filled<u64>(ends.len(), NONE)
+    for e in 0..ends.len() { if mark[e] { mid[e] = made.vert(m.at(ends[e].0).add(m.at(ends[e].1)).mul(0.5)) } }
+    // For each new corner the two old ones it lies between, and for each new face the old one.
+    let between = Vec.new<(u64, u64)>()
+    let from = Vec.new<u64>()
+    for f in 0..m.faces() {
+        let s = m.starts[f]
+        // The corners and the middles of the marked edges, around the triangle.
+        let ring = Vec.with_capacity<(u64, u64, u64)>(6)
+        for k in 0..3u64 {
+            ring.push((m.corners[s + k], s + k, s + k))
+            if mid[of[s + k]] != NONE { ring.push((mid[of[s + k]], s + k, s + (k + 1) % 3)) }
+        }
+        // Cuts off the corners between two middles, then fans out what is left.
+        let rest = Vec.with_capacity<(u64, u64, u64)>(6)
+        let n = ring.len()
+        for k in 0..n {
+            let (before, here, after) = (ring[(k + n - 1) % n], ring[k], ring[(k + 1) % n])
+            if n == 3 || here.1 != here.2 || before.1 == before.2 || after.1 == after.2 { rest.push(here) } else {
+                for x in [before, here, after] {
+                    made.corners.push(x.0)
+                    between.push((x.1, x.2))
+                }
+                made.starts.push(made.corners.len())
+                from.push(f)
+            }
+        }
+        // From a middle, so that no triangle lies on one edge.
+        let first = 0u64
+        for k in 0..rest.len() { if rest[k].1 != rest[k].2 { first = k } }
+        for k in 1..(rest.len() - 1) {
+            for x in [rest[first], rest[(first + k) % rest.len()], rest[(first + k + 1) % rest.len()]] {
+                made.corners.push(x.0)
+                between.push((x.1, x.2))
+            }
+            made.starts.push(made.corners.len())
+            from.push(f)
+        }
+    }
+    for l in m.layers {
+        let data = Vec.new<f64>()
+        if l.on == ON_FACE { for f in from { for k in 0..l.width { data.push(l.data[f * l.width + k]) } } }
+        if l.on == ON_CORNER { for b in between { for k in 0..l.width { data.push(half_way(l, b.0, b.1, k)) } } }
+        if l.on == ON_VERTEX {
+            for x in l.data { data.push(x) }
+            for e in 0..ends.len() { if mark[e] { for k in 0..l.width { data.push(half_way(l, ends[e].0, ends[e].1, k)) } } }
+        }
+        made.layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: move data })
+    }
+    made
+}
+
+@inline priv fn half_way(l: Layer, a: u64, b: u64, k: u64) -> f64 {
+    let x = l.data[a * l.width + k]
+    if l.mixes { (x + l.data[b * l.width + k]) * 0.5 } else { x }
+}

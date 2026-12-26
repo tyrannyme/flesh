@@ -86,6 +86,8 @@ const UNWRAP: i32 = 23
 const JUDGE: i32 = 24
 const WORN: i32 = 25
 const FINISH: i32 = 26
+const DRAPE: i32 = 27
+const FEET: i32 = 28
 const NORMALS: i32 = 40
 const WEIGHTED: i32 = 41
 const TRIANGLES: i32 = 42
@@ -160,6 +162,21 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         }
         WORN => worn(mut r, mut out)
         FINISH => finish(mut r, mut out)
+        DRAPE => {
+            let place = r.point()
+            let above = r.num()
+            let m = r.mesh()
+            let (made, at) = drape(m, r.mesh(), place, above)
+            out.mesh(made)
+            for x in [at.x, at.y, at.z] { out.f.push(x) }
+        }
+        FEET => {
+            let n = r.count()
+            let above = r.num()
+            let front = r.int() != 0
+            let points = r.nums(n * 3)
+            out.i.push(feet(r.mesh(), points, front, above, mut out.f).to_i32())
+        }
         BEVEL => {
             let steps = r.count()
             // 0 for flat strips, 1 for round ones, 2 for a square step inward.

@@ -1,0 +1,28 @@
+namespace flesh
+
+test "a plate laid on a ball follows it, and stays closed" {
+    let m = box(0.8, 0.8, 0.02)
+    let on = ico(1.0, 16)
+    let (made, at) = drape(m, on, v3(0.3, 2.0, 1.0), 0.0)
+    assert (at.length() - 1.0).abs() < 0.02
+    assert made.faces() > 50
+    for v in 0..made.verts() { assert (made.at(v).length() - 1.0).abs() < 0.03 }
+    for t in made.twins() { assert t != NONE }
+    for f in 0..made.faces() {
+        let mid = v3(0.0, 0.0, 0.0)
+        for c in made.starts[f]..made.starts[f + 1] { mid = mid.add(made.corner(c).mul(1.0 / 3.0)) }
+        assert mid.length() > 0.98
+    }
+    assert made.volume() > 0.8 * 0.8 * 0.02 * 0.95 && made.volume() < 0.8 * 0.8 * 0.02 * 1.1
+}
+
+test "a plate laid on a flat side keeps its faces" {
+    let m = box(0.2, 0.3, 0.02)
+    let (made, at) = drape(m, box(2.0, 2.0, 2.0), v3(0.1, 0.2, 5.0), 0.01)
+    assert made.faces() == 6
+    assert (at.z - 1.01).abs() < 1.0e-9
+    for v in 0..8u64 {
+        let (p, q) = (m.at(v), made.at(v))
+        assert (q.x - p.x - 0.1).abs() < 1.0e-9 && (q.y - p.y - 0.2).abs() < 1.0e-9 && (q.z - p.z - 1.01).abs() < 1.0e-9
+    }
+}

@@ -292,11 +292,47 @@ export class Shape {
   inFrontOf = (other: Shape, sink = 0) => this.#beside(2, true, other, sink);
   behind = (other: Shape, sink = 0) => this.#beside(2, false, other, sink);
 
+  /** Lays it on the surface of another shape, bent to follow it: a spot on a dome, an eye on a face, a badge, a patch, a buckle.
+   * Make it around the origin with its front to +Z. What is at the origin goes to `place`: `[x, y]` is what you see there from the
+   * front, and `[x, y, z]` the nearest point of the surface. `out` lifts it off, and below 0 sinks it in. */
+  onto(other: Shape, place: Point | Flat, out = 0): Shape {
+    if (!(other instanceof Shape)) throw new Error("onto: say what it goes on first, then where: spot.onto(cap, [0.1, 0.9]).");
+    const [w, h] = this.size;
+    const [x, y] = this.middle;
+    if (Math.max(Math.abs(x), Math.abs(y)) > Math.max(w, h)) throw new Error(`onto: this shape lies at ${x.toFixed(3)}, ${y.toFixed(3)}, away from the origin. Make it around [0, 0, 0] with its front to +Z, and onto() takes it to its place.`);
+    const r = call(op.drape, [...other.#found("onto", [place], 0)[0]!, need("onto", "out", out)], [], [this.mesh, other.mesh]);
+    return new Shape(r.mesh(), [r.num(), r.num(), r.num()]);
+  }
+  /** The point of its surface that you see at `[x, y]` from the front, or the one nearest to `[x, y, z]`, `out` above it. A list
+   * gives a list: a path for a strap around a belly, places for rivets on a dome. */
+  near(p: Point | Flat, out?: number): Point;
+  near(p: readonly (Point | Flat)[], out?: number): Point[];
+  near(p: Point | Flat | readonly (Point | Flat)[], out = 0): Point | Point[] {
+    need("near", "out", out);
+    return typeof p[0] === "number" ? this.#found("near", [p as Point], out)[0]! : this.#found("near", p as Point[], out);
+  }
+  #found(name: string, all: readonly (Point | Flat)[], out: number): Point[] {
+    const flat = all[0]?.length === 2;
+    for (const p of all) {
+      if (!Array.isArray(p) || p.length !== (flat ? 2 : 3)) throw new Error(`${name}: a place is [x, y], as seen from the front, or [x, y, z], near the surface. This is ${JSON.stringify(p)}.`);
+      p.forEach((x, a) => need(name, "xyz"[a]!, x));
+    }
+    const r = call(op.feet, [out, ...all.flatMap(([x, y, z = 0]) => [x, y, z])], [all.length, flat ? 1 : 0], [this.mesh]);
+    const seen = r.int();
+    if (seen < all.length) {
+      const { low, high } = this.bounds;
+      const span = (a: 0 | 1) => `${low[a].toFixed(3)} to ${high[a].toFixed(3)}`;
+      throw new Error(`${name}: seen from the front, nothing of that shape is at ${all[seen]!.join(", ")}. It goes from ${span(0)} across and ${span(1)} up.`);
+    }
+    return all.map(() => [r.num(), r.num(), r.num()]);
+  }
+
   // Which way it faces
 
-  /** Turns it by degrees around an axis through the origin, right-handed. */
-  turn(axis: "x" | "y" | "z" | Point, degrees: number): Shape {
+  /** Turns it by degrees around an axis through the origin, right-handed, or through `about`: a shoulder, a hinge. */
+  turn(axis: "x" | "y" | "z" | Point, degrees: number, about?: Point): Shape {
     need("turn", "degrees", degrees);
+    if (about) return this.at(-about[0], -about[1], -about[2]).turn(axis, degrees).at(about[0], about[1], about[2]);
     const [x, y, z] = typeof axis === "string" ? ([+(axis === "x"), +(axis === "y"), +(axis === "z")] as const) : unit(axis);
     const c = cos(degrees * RAD);
     const s = sin(degrees * RAD);
@@ -927,17 +963,67 @@ export type Size = number | Flat;
 const circle = (n: number) => Array.from({ length: n }, (_, i): Flat => [cos((2 * Math.PI * i) / n), sin((2 * Math.PI * i) / n)]);
 
 /** A round tube along points. `radius` is one number, one for each point, or [across, up] pairs for a flatter one. */
-export function tube(path: readonly Point[], radius: Size | readonly Size[], sides = 12, options: { closed?: boolean; up?: Point; outline?: readonly Flat[] } = {}): Shape {
+export function tube(path: readonly Point[], radius: Size | readonly Size[], sides = 12, options: { closed?: boolean; up?: Point; outline?: readonly Flat[]; smooth?: boolean | number } = {}): Shape {
   if (path.length < 2) throw new Error("tube: the path needs at least 2 points.");
   const flatPair = Array.isArray(radius) && radius.length === 2 && typeof radius[0] === "number" && path.length !== 2;
   const sizes = Array.isArray(radius) && !flatPair ? (radius as Size[]) : path.map(() => radius as Size);
   if (sizes.length !== path.length) throw new Error(`tube: ${path.length} points but ${sizes.length} radii. Give one number, or one for each point.`);
+  if (options.smooth) {
+    const { smooth, ...rest } = options;
+    const steps = smooth === true ? 6 : smooth;
+    // The thickness goes along with the points.
+    const both = curve(path.map((p, k) => [...p, ...(typeof sizes[k] === "number" ? [sizes[k], sizes[k]] : sizes[k]!)] as number[]), steps, { closed: rest.closed, by: 3 });
+    return tube(both.map((p) => [p[0]!, p[1]!, p[2]!]), both.map((p) => [Math.max(p[3]!, 0), Math.max(p[4]!, 0)] as [number, number]), sides, rest);
+  }
   const outline = options.outline ?? circle(sides);
   return made(
     op.sweep,
     [...(options.up ?? [0, 1, 0]), ...path.flat(), ...sizes.flatMap((s) => (typeof s === "number" ? [s, s] : s)), ...outline.flat()],
     [path.length, outline.length, options.closed ? 1 : 0],
   );
+}
+
+/** A smooth curve through all the points, with `steps` pieces between two of them: for the path of a `tube`, and for the outline of
+ * a `plate` or a `lathe`. (Catmull and Rom, 1974, with the spacing of Yuksel and others, 2011, which never loops.) */
+export function curve<P extends readonly number[]>(points: readonly P[], steps = 6, { closed = false, by }: { closed?: boolean; by?: number } = {}): P[] {
+  if (points.length < 2) throw new Error("curve: it needs at least 2 points.");
+  need("curve", "steps", steps, 1);
+  const n = points.length;
+  const width = points[0]!.length;
+  points.forEach((p, k) => {
+    if (p.length !== width) throw new Error(`curve: point ${k + 1} has ${p.length} numbers and the first has ${width}.`);
+    for (const x of p) need("curve", `a number of point ${k + 1}`, x);
+  });
+  // Past an open end, the curve goes on as it came.
+  const at = (k: number): readonly number[] => {
+    if (closed) return points[(k + n) % n]!;
+    if (k < 0) return points[0]!.map((x, a) => 2 * x - points[1]![a]!);
+    if (k >= n) return points[n - 1]!.map((x, a) => 2 * x - points[n - 2]![a]!);
+    return points[k]!;
+  };
+  const apart = (p: readonly number[], q: readonly number[]) => Math.sqrt(Math.sqrt(p.slice(0, by).reduce((s, x, a) => s + (x - q[a]!) * (x - q[a]!), 0))) || 1e-9;
+  const out: P[] = [];
+  const last = closed ? n : n - 1;
+  for (let k = 0; k < last; k++) {
+    const [a, b, c, d] = [at(k - 1), at(k), at(k + 1), at(k + 2)];
+    const t1 = apart(a, b);
+    const t2 = t1 + apart(b, c);
+    const t3 = t2 + apart(c, d);
+    for (let s = 0; s < steps; s++) {
+      const t = t1 + ((t2 - t1) * s) / steps;
+      if (!s) {
+        out.push([...b] as unknown as P);
+        continue;
+      }
+      out.push(b.map((_, q) => {
+        const blend = (x: number, y: number, from: number, to: number) => (x * (to - t) + y * (t - from)) / (to - from);
+        const [ab, bc, cd] = [blend(a[q]!, b[q]!, 0, t1), blend(b[q]!, c[q]!, t1, t2), blend(c[q]!, d[q]!, t2, t3)];
+        return blend(blend(ab, bc, 0, t2), blend(bc, cd, t1, t3), t1, t2);
+      }) as unknown as P);
+    }
+  }
+  if (!closed) out.push([...points[n - 1]!] as unknown as P);
+  return out;
 }
 
 /** A straight round bar: between two points, or upright and centred when given a length. */

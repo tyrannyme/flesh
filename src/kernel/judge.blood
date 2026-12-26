@@ -381,7 +381,7 @@ const FLICKER: f64 = 0.0005
 }
 
 /// The point of a triangle nearest to `p` (Ericson, Real-Time Collision Detection, 2005, 5.1.5).
-@overflow(wrap) priv fn nearest(y: [V3; 3], p: V3) -> V3 {
+@overflow(wrap) pub fn nearest(y: [V3; 3], p: V3) -> V3 {
     let (a, b, c) = (y[0], y[1], y[2])
     let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
     let (d1, d2) = (ab.dot(ap), ac.dot(ap))
@@ -411,7 +411,7 @@ const FLICKER: f64 = 0.0005
 }
 
 /// How much of each corner of a triangle there is at a point of it.
-@inline priv fn shares(y: [V3; 3], p: V3) -> [f64; 3] {
+@inline pub fn shares(y: [V3; 3], p: V3) -> [f64; 3] {
     let up = y[1].sub(y[0]).cross(y[2].sub(y[0]))
     let all = up.dot(up)
     if all <= 0.0 { return [1.0, 0.0, 0.0] }
