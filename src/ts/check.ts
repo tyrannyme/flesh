@@ -34,6 +34,7 @@ export function check(parts: Part[]): Report {
   const facts: { triangles: number; pieces: number; closed: boolean }[] = [];
   const n = (x: number) => `${metres(x, big)} m`;
   if (Math.abs(low[1]!) > big * 0.005) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
+  const alone: string[] = [];
   for (const [i, { name, shape }] of all.entries()) {
     const r = call(op.measure, [], [], [shape.mesh]);
     const volume = r.f[6]!;
@@ -50,9 +51,12 @@ export function check(parts: Part[]): Report {
           return Math.sqrt(sum);
         }),
       );
-      if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
+      if (gap > big * 0.002) alone.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
     }
   }
+  // Every part on its own is a kit laid out, not a model with something loose.
+  if (alone.length === all.length && all.length > 1) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
+  else notes.push(...alone);
   return {
     size,
     parts: all.map(({ name, shape }, i) => ({
