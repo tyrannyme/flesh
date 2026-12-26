@@ -128,6 +128,9 @@ function unpack(file: Uint8Array, still: boolean): Model {
     if (!kept.has(key)) kept.set(key, { name: json.images[source].name ?? `Image ${source}`, png: view(json.images[source].bufferView).bytes.slice(), hard });
     return { [what]: kept.get(key)! };
   };
+  // A shape has one set of UVs: the one its material's pictures use, and the first where none does.
+  const sets: number[] = (json.materials ?? []).map((m: any) =>
+    (m.pbrMetallicRoughness?.baseColorTexture ?? m.normalTexture ?? m.pbrMetallicRoughness?.metallicRoughnessTexture ?? m.emissiveTexture)?.texCoord ?? 0);
   const looks: number[] = (json.materials ?? []).map((m: any) => {
     const pbr = m.pbrMetallicRoughness ?? {};
     const strength = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1;
@@ -169,7 +172,8 @@ function unpack(file: Uint8Array, still: boolean): Model {
       const nor = p.attributes.NORMAL === undefined ? undefined : numbers(p.attributes.NORMAL);
       const col = p.attributes.COLOR_0 === undefined ? undefined : numbers(p.attributes.COLOR_0);
       const cw = col ? col.length / (pos.length / 3) : 0;
-      const uv = p.attributes.TEXCOORD_0 === undefined ? undefined : numbers(p.attributes.TEXCOORD_0);
+      const places = p.attributes[`TEXCOORD_${sets[p.material ?? -1] ?? 0}`] ?? p.attributes.TEXCOORD_0;
+      const uv = places === undefined ? undefined : numbers(places);
       const order = p.indices === undefined ? Float64Array.from({ length: pos.length / 3 }, (_, i) => i) : numbers(p.indices);
       const look = looks[p.material ?? -1] ?? 0;
       if (col) painted = true;
