@@ -41,7 +41,7 @@ try {
   const to = path.join(path.dirname(file), name);
   fs.writeFileSync(`${to}.glb`, bytes);
   fs.writeFileSync(`${to}.png`, image);
-  const { size, parts: list, notes } = check(parts);
+  const { size, parts: list, notes, ideas } = check(parts);
   const big = Math.max(...size);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
   console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${(bytes.length / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
@@ -79,6 +79,7 @@ try {
     drawn.push(`${to}-close.png`);
   }
   for (const note of notes) console.log(`! ${note}`);
+  for (const idea of ideas) console.log(`? ${idea}`);
   console.log(`${to}.glb\n${drawn.join("\n")}`);
 } catch (error) {
   const { explain } = await import("./help.ts");

@@ -3,17 +3,17 @@
 Write a TypeScript file, run it, look at the picture, change it.
 
 ```ts
-import { box, rod } from "modeler";
+import { box, rod, worn } from "modeler";
 
 const seat = box(0.46, 0.05, 0.44).round(0.018).up(0.45).color("#8f5f3a");
 const legs = rod(0.45, 0.022).taper(1.4).under(seat, 0.02).corners(0.36, 0.34).color("#5d3c26");
 const back = box(0.46, 0.46, 0.04).round(0.018).tilt(-8).on(seat, 0.01).back(0.22).color("#8f5f3a");
 
-export default { seat, legs, back };
+export default worn({ seat, legs, back }, 0.4);
 ```
 
 `modeler chair.ts` writes `chair.glb` and `chair.png`: the model from the front, the side, the back and above. It prints
-the size of the model and of every part, and a line starting with `!` for what looks like a mistake. **Open the picture
+the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.** A run takes about a second.
 
 For a closer look, `modeler chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
@@ -97,13 +97,27 @@ box(1, 1, 1).color("#3a2a22", "#c65b3a", "#f0b070"); // a fade from the bottom t
 ball(1, 32).paint(([x, y, z]) => (y > 0.5 ? "#ffffff" : undefined));      // by place, blending
 rock(1, 6).paintFaces(([x, y, z]) => (x > 0 ? "#ffffff" : "#222222"));    // by face, with clean edges
 drum(1, 2).color("#777777").metal(0.3);              // .rough(0 to 1), .metal(rough), .glow(color, strength), .glass(clear)
+ball(0.1).glow(["#d9571a", "#ffe08a", "#f4701c"], 2); // a fade of light from the bottom to the top: a flame, a neon tube
 
 const gold = material("gold", "#e0a83c", { metal: 1, rough: 0.35 });
 ring(0.3, 0.05).of(gold);
 ```
 
-A `material` has a name, and a game finds it by that name: use one for whatever may be recoloured or animated. For
-everything else, `.color()` is enough, and one material for the whole model draws fastest.
+A `material` has a name, and a game finds it by that name: use one for whatever may be recoloured or animated. Paint and wear
+on it are a share of its own colour, so they stay when a game changes that. For everything else, `.color()` is enough, and one material for the whole model draws fastest.
+
+### Worn, not new
+
+One colour and one shine all over is what makes a model look flat, metal most of all. End with `worn`:
+
+```ts
+export default worn({ body, door, glass, handle }, 0.5);
+```
+
+It paints the whole model in one picture: grime in corners and where parts meet, edges rubbed lighter, dirt near the ground,
+and on metal, tarnish in blotches with a shine that comes and goes. Glass and what glows stay clean. 0.3 is looked after, 0.5
+used, 0.8 old. `{ size: 512 }` makes a smaller picture for a small prop, and `{ seed: 3 }` moves the blotches. Colour and
+paint first, then `worn` last. Leave it out only where the brief wants clean, flat colour, such as a toy or a sign.
 
 ### Painted pictures
 
@@ -122,7 +136,8 @@ Give back a colour, or `{ color, rough, metal, glow }` with any of them, so rust
 brightest at its heart.
 
 `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `rough` and `metal`. `mix(a, b, amount)` blends two
-colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. Join what belongs together first, colour its parts, and
+colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. `here.material.name` says what is being painted, and
+`paint(model, f, 1024)` paints all the parts of a model in one picture. Join what belongs together first, colour its parts, and
 paint once: one picture for a whole prop is best. Keep it quiet: broad, soft changes read better in a game than speckles.
 Hard shapes, such as a stripe or a badge, come out sharper as geometry.
 
@@ -141,6 +156,10 @@ Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens al
 - **Parts go into each other.** Sink them a little. Nothing floats and nothing only touches.
 - **Three sizes of detail:** one or two big forms, some middle ones, a few small ones where the eye should land. Leave
   calm places between them.
+- **Show how it is made.** Rivets, hinge pins, a latch and the catch it falls into, a rim around every hole, a lip where a
+  lid sits, a strap and its buckle. These small parts are what make a thing believable.
+- **No surface is one colour and one shine.** Finish with `worn`, and paint what is special: grain, a glaze that pooled, a
+  worn step.
 - **Few colours, chosen:** three to five that belong together, one of them for the accent. Darker toward the ground.
   Not grey, unless it is meant to be.
 - **Spend triangles where they show.** 24 sides for what is round and near, 8 to 12 for what is small. Most props need

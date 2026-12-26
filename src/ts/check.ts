@@ -16,6 +16,8 @@ export interface Report {
   parts: { name: string; size: readonly [number, number, number]; low: number; high: number; triangles: number; pieces: number; closed: boolean; materials: string[]; origin: Point }[];
   /** What is probably not meant, in plain words. */
   notes: string[];
+  /** What would make it better. */
+  ideas: string[];
 }
 
 /** Measures a finished model, and names what looks like a mistake. */
@@ -57,8 +59,15 @@ export function check(parts: Part[]): Report {
   // Every part on its own is a kit laid out, not a model with something loose.
   if (alone.length === all.length && all.length > 1) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
   else notes.push(...alone);
+  const ideas: string[] = [];
+  const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
+  const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));
+  const metal = bare.filter((m) => m.metal > 0.5);
+  if (bare.length && bare.length === [...used].filter((m) => !m.glass && !m.glow.some((x) => x > 0)).length)
+    ideas.push(`${metal.length ? `The metal${metal[0]!.name ? ` "${metal[0]!.name}"` : ""} has one colour and one shine all over` : "Every surface has one shine all over"}, which looks flat. Unless it should look new, finish with \`worn(model, 0.5)\`.`);
   return {
     size,
+    ideas,
     parts: all.map(({ name, shape }, i) => ({
       name, size: shape.size, low: shape.bounds.low[1], high: shape.bounds.high[1], ...facts[i]!, origin: shape.origin,
       materials: [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])].map((k) => materials[k]!.name).filter(Boolean),
