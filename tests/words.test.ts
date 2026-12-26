@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ball, box, curve, drum, tube } from "../src/ts/index.ts";
+import { ball, box, curve, drum, loft, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
+import { linear, type Shape } from "../src/ts/shape.ts";
 import { check, isKit } from "../src/ts/check.ts";
 import { pieces } from "../src/ts/picture.ts";
 import { partsOf } from "../src/ts/script.ts";
@@ -57,4 +58,17 @@ test("a kit is known by its pieces, whatever parts they hold, and each piece fil
   assert.deepEqual([width, height], [960, 960]);
   const tall = (from: number) => Array.from({ length: 480 }, (_, y) => y).filter((y) => Array.from({ length: 480 }, (_, x) => (y * width + x + from) * 3).some((k) => Math.abs(rgb[k]! - rgb[0]!) > 60)).length;
   assert.ok(tall(0) > 240 && tall(480) > 160, `${tall(0)} and ${tall(480)} pixels high`);
+});
+
+test("fewer radii than points and fewer colours than rings are spread evenly", () => {
+  const path = Array.from({ length: 11 }, (_, k) => [0, k / 10, 0] as const);
+  const wide = (s: Shape, y: number) => Math.max(...s.points.filter((p) => Math.abs(p[1] - y) < 1e-6).map((p) => p[0]));
+  const horn = tube(path, [0.1, 0.3, 0.1]);
+  assert.ok(Math.abs(wide(horn, 0) - 0.1) < 1e-9 && Math.abs(wide(horn, 0.5) - 0.3) < 1e-9 && Math.abs(wide(horn, 0.2) - 0.18) < 1e-9);
+  assert.ok(Math.abs(wide(tube(path, [0.2]), 0.7) - 0.2) < 1e-9);
+  const rings = path.map(([, y]) => [[0, y, 0], [0.1, y, 0], [0, y, -0.1]] as const);
+  const seen: number[] = [];
+  loft(rings, { colors: ["#000000", "#ffffff"] }).paint(([, y], here) => (Math.abs(y - 0.5) < 1e-6 && seen.push(linear(here.color)[0]), here.color));
+  assert.ok(seen.length && seen.every((x) => Math.abs(x - 0.5) < 1e-6), `${seen}`);
+  assert.throws(() => tube(path, []), /empty/);
 });

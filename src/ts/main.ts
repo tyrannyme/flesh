@@ -26,7 +26,7 @@ if (!file || args.includes("--help")) {
                        say it again for each place you want to see: one run shows them all
   --beside old.glb     also this model above that one, at one scale, and how far they are apart
   --only door,frame    also a picture of these parts alone, to see what the others hide
-  --from front,left,30 the extra picture from these sides: front, back, left, right, top, below, or degrees around, where 90 is right
+  --from front,left,30 the extra picture from these sides: front, back, left, right, above, below, or degrees around, where 90 is right
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
 `);
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
@@ -113,10 +113,10 @@ try {
       const far = (end: "low" | "high", pick: (...x: number[]) => number): Point => [pick(...near.map((b) => b[end][0])), pick(...near.map((b) => b[end][1])), pick(...near.map((b) => b[end][2]))];
       return { low: far("low", Math.min), high: far("high", Math.max) };
     };
-    const sides: Record<string, Point> = { front: [0, 0.12, 1], back: [0, 0.12, -1], right: [1, 0.12, 0], left: [-1, 0.12, 0], top: [0, 1, 0.001], below: [0, -1, 0.001] };
+    const sides: Record<string, Point> = { front: [0, 0.12, 1], back: [0, 0.12, -1], right: [1, 0.12, 0], left: [-1, 0.12, 0], top: [0, 1, 0.001], above: [0, 1, 0.001], below: [0, -1, 0.001] };
     const from = values["--from"]?.split(",").map((side): Point => {
       const turn = (Number(side) * Math.PI) / 180;
-      if (!sides[side] && (!side || !Number.isFinite(turn))) throw new Error(`--from ${side}: it takes front, back, left, right, top, below, or degrees around: --from front,30.`);
+      if (!sides[side] && (!side || !Number.isFinite(turn))) throw new Error(`--from ${side}: it takes front, back, left, right, above, below, or degrees around: --from front,30.`);
       return sides[side] ?? [Math.sin(turn), 0.3, Math.cos(turn)];
     });
     // One row for each close-up.

@@ -50,7 +50,7 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `rod(length, radius, sides?)` | an upright bar |
 | `rod(from, to, radius, sides?)` | a bar between two points |
 | `ring(radius, thick, sides?)` | a ring lying flat. `.tilt(90)` stands it up |
-| `tube(points, radius, sides?, { smooth, closed, up, outline })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, one for each point, to swell and thin: horns, tails, handles, hair. `[across, up]` pairs make it flat: straps, leaves. An `outline` of `[x, y]` points makes a rail or a moulding |
+| `tube(points, radius, sides?, { smooth, closed, up, outline })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[across, up]` pairs make it flat: straps, leaves. An `outline` of `[x, y]` points makes a rail or a moulding |
 | `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one |
 | `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
 | `star(points, radius, inner, depth)` | a star seen from the front |
@@ -200,7 +200,7 @@ turns soft, because the whole model shares one picture.
 
 `lathe` and `loft` take `colors`: one for each point or ring to blend between them, or one fewer, for each step, to get clean
 bands. A list in place of a colour repeats around it:
-`["#fff", "#222"]` is a checker.
+`["#fff", "#222"]` is a checker. Any other number is spread evenly from the first ring to the last, so three colours are enough for 40 rings.
 
 Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens all of them, `.flat()` none.
 

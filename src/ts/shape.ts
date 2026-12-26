@@ -961,16 +961,27 @@ export function unit(p: Point): Point {
 
 const made = (what: number, floats: ArrayLike<number>, ints: ArrayLike<number> = []) => new Shape(call(what, floats, ints).mesh());
 
+/** Where the `k`-th of `count` things lies among `among` others laid out evenly beside them: after which one, and how far to the next. */
+function spread(k: number, count: number, among: number): [number, number] {
+  const at = count > 1 ? (k * (among - 1)) / (count - 1) : 0;
+  return [Math.floor(at), at - Math.floor(at)];
+}
+
 type Bands = readonly (Color | readonly Color[])[];
 function bands(what: string, shape: Shape, pole: readonly boolean[], sides: number, colors: Bands | undefined): Shape {
   if (!colors) return shape;
   const rings = pole.length;
-  if (colors.length !== rings - 1 && colors.length !== rings)
-    throw new Error(`${what}: there are ${colors.length} colours for ${rings} ${what === "lathe" ? "points" : "rings"}. Give ${rings}, one for each, to blend between them, or ${rings - 1}, one for each step, for clean bands.`);
+  if (!colors.length) throw new Error(`${what}: colors is empty. Give one for each ${what === "lathe" ? "point" : "ring"}, or leave it out.`);
   const list = (k: number) => (Array.isArray(colors[k]) && typeof colors[k]![0] !== "number" ? colors[k] : [colors[k]]) as Color[];
-  if (colors.length === rings) {
+  if (colors.length !== rings - 1) {
+    // Any other number of them is spread evenly from the first ring to the last.
+    const at = (k: number, i: number): Color => {
+      const [from, part] = spread(k, rings, colors.length);
+      const [a, b] = [list(from), list(part ? from + 1 : from)];
+      return part ? mix(a[i % a.length]!, b[i % b.length]!, part) : a[i % a.length]!;
+    };
     // A ring that is one point has one vertex, and any other has one for each side.
-    const each = pole.flatMap((p, k) => Array.from({ length: p ? 1 : sides }, (_, i) => list(k)[i % list(k).length]!));
+    const each = pole.flatMap((p, k) => Array.from({ length: p ? 1 : sides }, (_, i) => at(k, i)));
     let c = 0;
     return shape.paint(() => each[shape.mesh.corners[c++]!]);
   }
@@ -1026,12 +1037,20 @@ export function ring(radius: number, thick: number, sides = 32, around = 12): Sh
 export type Size = number | Flat;
 const circle = (n: number) => Array.from({ length: n }, (_, i): Flat => [cos((2 * Math.PI * i) / n), sin((2 * Math.PI * i) / n)]);
 
-/** A round tube along points. `radius` is one number, one for each point, or [across, up] pairs for a flatter one. */
+/** A round tube along points. `radius` is one number, one for each point, or [across, up] pairs for a flatter one. A list of
+ * three or more that is not as long as the points is spread evenly along them. */
 export function tube(path: readonly Point[], radius: Size | readonly Size[], sides = 12, options: { closed?: boolean; up?: Point; outline?: readonly Flat[]; smooth?: boolean | number } = {}): Shape {
   if (path.length < 2) throw new Error("tube: the path needs at least 2 points.");
   const flatPair = Array.isArray(radius) && radius.length === 2 && typeof radius[0] === "number" && path.length !== 2;
-  const sizes = Array.isArray(radius) && !flatPair ? (radius as Size[]) : path.map(() => radius as Size);
-  if (sizes.length !== path.length) throw new Error(`tube: ${path.length} points but ${sizes.length} radii. Give one number, or one for each point.`);
+  const said = Array.isArray(radius) && !flatPair ? (radius as Size[]) : [radius as Size];
+  if (!said.length) throw new Error("tube: the list of radii is empty. Give one number, or one for each point.");
+  // Any other number of them than there are points is spread evenly from one end to the other.
+  const sizes = path.map((_, k): Size => {
+    const [from, part] = spread(k, path.length, said.length);
+    if (!part) return said[from]!;
+    const [a, b] = [said[from]!, said[from + 1]!].map((x) => (typeof x === "number" ? [x, x] : x)) as [Flat, Flat];
+    return [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
+  });
   if (options.smooth) {
     const { smooth, ...rest } = options;
     const steps = smooth === true ? 6 : smooth;
