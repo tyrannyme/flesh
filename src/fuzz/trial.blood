@@ -240,9 +240,76 @@ fn same(a: modeler.Mesh, b: modeler.Mesh) -> bool {
 
 pub struct Verdict { why: str, how: i32 }
 
+/// Gives every corner its own place as data, and every face its number.
+fn marked(m: modeler.Mesh) -> modeler.Mesh {
+    let out = m.clone()
+    let place = Vec.with_capacity<f64>(m.corners.len() * 3)
+    let number = Vec.with_capacity<f64>(m.faces())
+    for v in m.corners { for x in 0..3u64 { place.push(m.co[v * 3 + x]) } }
+    for f in 0..m.faces() { number.push(f.to_f64()) }
+    out.layers = []
+    out.layers.push(modeler.Layer { id: 40, on: modeler.ON_CORNER, width: 3, mixes: true, data: move place })
+    out.layers.push(modeler.Layer { id: 41, on: modeler.ON_FACE, width: 1, mixes: false, data: move number })
+    out
+}
+
+/// Whether data followed the cuts: every corner's data is still its place, on the plane of the face it names, which faces
+/// the same way, or the other way when it was cut away.
+fn strayed(c: modeler.Carved, shapes: [modeler.Mesh], how: i32, size: f64) -> str {
+    let m = c.mesh
+    if m.faces() == 0 { return "" }
+    if m.layers.len() != 2 { return "layers lost" }
+    let n = m.normals()
+    let slack = 1.0e-5 * size
+    for f in 0..m.faces() {
+        if m.layers[1].data[f] != c.face[f].to_f64() { return "face $f has the number of another" }
+        let s = c.shape[f]
+        let old = shapes[s].area2(c.face[f]).unit()
+        let way = if how == modeler.DIFFERENCE && s > 0 { -1.0 } else { 1.0 }
+        for k in m.starts[f]..m.starts[f + 1] {
+            let p = m.corner(k)
+            let d = modeler.v3(m.layers[0].data[k * 3], m.layers[0].data[k * 3 + 1], m.layers[0].data[k * 3 + 2]).sub(p)
+            if d.length() > slack { return "face $f has data ${d.length()} from its corner" }
+        }
+        // A face that was itself bent or tiny has no clear way.
+        if m.area2(f).length() > 1.0e-4 * size * size && old.dot(n[f]) * way < 0.9 { return "face $f turned by ${old.dot(n[f])}" }
+    }
+    ""
+}
+
+/// Points on straight edges that no shape came with.
+fn needless(m: modeler.Mesh, shapes: [modeler.Mesh], size: f64) -> str {
+    let one = Vec.filled<u64>(m.verts(), modeler.NONE)
+    let two = Vec.filled<u64>(m.verts(), modeler.NONE)
+    let more = Vec.filled<bool>(m.verts(), false)
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            let a = m.corners[c]
+            let b = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
+            for e in [[a, b], [b, a]] {
+                let v = e[0]
+                if one[v] == modeler.NONE { one[v] = e[1] } else if one[v] != e[1] { if two[v] == modeler.NONE { two[v] = e[1] } else if two[v] != e[1] { more[v] = true } }
+            }
+        }
+    }
+    for v in 0..m.verts() {
+        if more[v] || one[v] == modeler.NONE || two[v] == modeler.NONE { continue }
+        let p = m.at(v)
+        let a = m.at(one[v]).sub(p)
+        let b = m.at(two[v]).sub(p)
+        if a.unit().cross(b.unit()).length() > 1.0e-8 { continue }
+        let came = false
+        for s in shapes { for x in 0..s.verts() { if s.at(x).sub(p).length() < 1.0e-6 * size { came = true } } }
+        if !came { return "point $v at ${p.x} ${p.y} ${p.z} is on a straight edge" }
+    }
+    ""
+}
+
 /// Runs a case all three ways. `why` is empty when everything held.
 pub fn judge(seed: u64) -> Verdict {
-    let shapes = shapes_of(seed)
+    let plain = shapes_of(seed)
+    let shapes = Vec.new<modeler.Mesh>()
+    for s in plain { shapes.push(marked(s)) }
     let n = shapes.len()
     let size = 0.0f64
     let low = modeler.v3(1.0e300, 1.0e300, 1.0e300)
@@ -265,6 +332,10 @@ pub fn judge(seed: u64) -> Verdict {
         for w in c.wrong { if w == modeler.OPEN { return Verdict { why: "an input came out open", how: how } } }
         if c.trouble > 0 { return Verdict { why: "trouble ${c.trouble}", how: how } }
         let f = flaw(c.mesh, size)
+        if f.len() > 0 { return Verdict { why: move f, how: how } }
+        f = strayed(c, shapes, how, size)
+        if f.len() > 0 { return Verdict { why: move f, how: how } }
+        f = needless(c.mesh, shapes, size)
         if f.len() > 0 { return Verdict { why: move f, how: how } }
         if seed % 16 == 0 {
             let again = modeler.boolean(shapes, how)

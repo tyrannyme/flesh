@@ -55,6 +55,7 @@ pub fn boolean(shapes: [Mesh], how: i32) -> Carved {
     k.straighten(j)
     k.faces(j)
     k.sew()
+    k.unpin()
     k.dress(j, shapes)
 }
 
@@ -924,6 +925,88 @@ priv fn Skin.sew(mut k: Skin) {
         for c in 0..n { k.vert.push(name[root(mut up, c)]) }
         break
     }
+}
+
+/// Once touching parts have their own points, some of those are on straight edges and nothing needs them.
+priv fn Skin.unpin(mut k: Skin) {
+    let n = k.points.len()
+    let prev = Vec.filled<u64>(n, 0u64)
+    let next = Vec.filled<u64>(n, 0u64)
+    let owner = Vec.filled<u64>(n, 0u64)
+    let left = Vec.with_capacity<u64>(k.part.len())
+    let head = Vec.filled<u64>(k.from.len(), NONE)
+    let chain = Vec.filled<u64>(n, NONE)
+    for f in 0..k.part.len() {
+        let from = k.starts[f]
+        let to = k.starts[f + 1]
+        left.push(to - from)
+        for c in from..to {
+            next[c] = if c + 1 == to { from } else { c + 1 }
+            prev[next[c]] = c
+            owner[c] = f
+            chain[c] = head[k.vert[c]]
+            head[k.vert[c]] = c
+        }
+    }
+    let gone = Vec.filled<bool>(n, false)
+    let any = false
+    for v in 0..k.from.len() {
+        let c = head[v]
+        if c == NONE || k.corner[c] != NONE { continue }
+        let d = chain[c]
+        if d == NONE || chain[d] != NONE || k.corner[d] != NONE { continue }
+        let u = k.vert[prev[c]]
+        let w = k.vert[next[c]]
+        if u == w || k.vert[next[d]] != u || k.vert[prev[d]] != w || left[owner[c]] < 4 || left[owner[d]] < 4 { continue }
+        let a = k.at[k.from[u]]
+        let line = k.at[k.from[w]].sub(a)
+        let p = k.at[k.from[v]].sub(a)
+        let ll = line.dot(line)
+        let t = p.dot(line)
+        if t <= 0.0 || t >= ll || p.sub(line.mul(t / ll)).length() > std.f64.max(4.0 * k.hair[k.from[v]], std.f64.sqrt(ll) * 9.5367431640625e-7) { continue }
+        // Another edge between the same two would make four faces share one.
+        let taken = false
+        let e = head[u]
+        while e != NONE {
+            if !gone[e] && (k.vert[next[e]] == w || k.vert[prev[e]] == w) { taken = true }
+            e = chain[e]
+        }
+        if taken { continue }
+        for x in [c, d] {
+            gone[x] = true
+            next[prev[x]] = next[x]
+            prev[next[x]] = prev[x]
+            left[owner[x]] = left[owner[x]] - 1
+        }
+        any = true
+    }
+    if !any { return }
+    let points = Vec.with_capacity<u64>(n)
+    let corner = Vec.with_capacity<u64>(n)
+    let vert = Vec.with_capacity<u64>(n)
+    let starts: Vec<u64> = [0]
+    let name = Vec.filled<u64>(k.from.len(), NONE)
+    let from = Vec.with_capacity<u64>(k.from.len())
+    for c in 0..n { if !gone[c] { name[k.vert[c]] = 0 } }
+    for v in 0..k.from.len() {
+        if name[v] == NONE { continue }
+        name[v] = from.len()
+        from.push(k.from[v])
+    }
+    for f in 0..k.part.len() {
+        for c in k.starts[f]..k.starts[f + 1] {
+            if gone[c] { continue }
+            points.push(k.points[c])
+            corner.push(k.corner[c])
+            vert.push(name[k.vert[c]])
+        }
+        starts.push(points.len())
+    }
+    k.points = move points
+    k.corner = move corner
+    k.vert = move vert
+    k.starts = move starts
+    k.from = move from
 }
 
 /// Pairs the faces around an edge that has more than two, each with the next across solid.
