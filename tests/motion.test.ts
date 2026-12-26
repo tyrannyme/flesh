@@ -7,7 +7,7 @@ import { glb, type Part } from "../src/ts/glb.ts";
 import { load, WEIGHT } from "../src/ts/kernel.ts";
 import { moving, type Moving } from "../src/ts/motion.ts";
 import { ball, box, join, rod, tube, type Shape } from "../src/ts/shape.ts";
-import { worn } from "../src/ts/worn.ts";
+import { finish } from "../src/ts/finish.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
@@ -27,12 +27,12 @@ test("a leg bends at its knee without being told how, and its foot goes where th
   near(find(m.at("kick", 0), "leg").shape!.bounds.low, limb().bounds.low);
 });
 
-test("what a shape says of bones and morphs stays with it when it is joined, cut, moved and worn", () => {
+test("what a shape says of bones and morphs stays with it when it is joined, cut, moved and finished", () => {
   const said = (s: Shape) => s.follow((p) => (p[1] > 0.5 ? { hip: 1 } : { knee: 3 }));
   const eye = ball(0.05, 8).at(0, 0.9, 0.1).morph("blink", ([x, y, z]) => [x, 0.9 + (y - 0.9) * 0.1, z]);
   const cut = said(limb()).cut(box(0.05, 0.05, 1).up(0.25));
   const one = join(cut, eye.follow("hip"), rod([0, 0.1, 0], [0, 0.1, 0.4], 0.02).follow("knee"));
-  for (const parts of [{ one }, worn({ one }, 0.4)]) {
+  for (const parts of [{ one }, finish({ one }, 0.4)]) {
     const m = moving(parts, { bones, clips: { kick, wink: { one: { 0: {}, 0.2: { blink: 1 } } } } });
     const s = find(m.parts, "one").shape!;
     const pull = s.mesh.layers.find((l) => l.id === WEIGHT)!;
@@ -72,7 +72,7 @@ test("keys ease, unless the clip says not to", () => {
 });
 
 test("a moving model gives the same file twice", () => {
-  const make = () => file(moving(worn({ leg: limb(), boot: box(0.2, 0.1, 0.3).round(0.03).follow("knee") }, 0.3), { bones, clips: { kick } }));
+  const make = () => file(moving(finish({ leg: limb(), boot: box(0.2, 0.1, 0.3).round(0.03).follow("knee") }, 0.3), { bones, clips: { kick } }));
   assert.deepEqual(make(), make());
 });
 

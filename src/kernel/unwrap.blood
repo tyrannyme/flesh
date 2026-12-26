@@ -27,7 +27,8 @@ pub struct Under { p: V3, n: V3, c: V3, old: Laid, edge: f64, hollow: f64, open:
 
 /// A surface laid out: the mesh with its places as UV, and for every pixel the triangle under it, counted from 1. 0 is none.
 pub struct Sheet {
-    size: u64, mesh: Mesh, tri: Vec<u64>, owner: Vec<u64>
+    /// `fine` is how many pixels are in a metre.
+    size: u64, fine: f64, mesh: Mesh, tri: Vec<u64>, owner: Vec<u64>
     place: Vec<Laid>, normals: Vec<V3>, ink: Vec<V3>, was: Vec<Laid>
     seen: Vec<u32>
     /// The chart of every pixel, counted from 1, and the way the surface faces there.
@@ -195,7 +196,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     kept.layers.push(Layer { id: UV, on: ON_CORNER, width: 2, mixes: true, data: move uv })
 
     let sheet = Sheet {
-        size: size, mesh: move kept, tri: move tri, place: move place, normals: move normals, was: move was,
+        size: size, fine: finest, mesh: move kept, tri: move tri, place: move place, normals: move normals, was: move was,
         ink: spread_out(m, COLOR, owner, v3(1.0, 1.0, 1.0)), owner: move owner, seen: move seen,
         chart: Vec.filled<u32>(size * size, 0u32), way: Vec.filled<V3>(size * size, v3(0.0, 0.0, 0.0)), bend: [], open: [],
     }

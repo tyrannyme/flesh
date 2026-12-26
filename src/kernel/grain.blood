@@ -1,0 +1,135 @@
+namespace flesh
+
+// What a surface is made of, seen close: the rings and fibres of wood, the weave of cloth, the pebbles of leather, the grit of
+// stone. Every piece has a frame of its own, so that grain runs along each plank whichever way it was turned.
+
+pub const WOOD: u64 = 1
+pub const LEATHER: u64 = 2
+pub const CLOTH: u64 = 3
+pub const STONE: u64 = 4
+pub const GLAZE: u64 = 5
+pub const SKIN: u64 = 6
+const KINDS: u64 = 7
+
+/// The frame of one piece: its middle, and its longest, middle and shortest way. `wide` is how far it goes the middle way.
+/// `chance`, from 0 to 1, moves the pattern, so that no two planks are the same one, and `tone`, from -1 to 1, makes them lighter
+/// and darker.
+@derive(Copy)
+pub struct Own { mid: V3, long: V3, side: V3, thin: V3, wide: f64, chance: V3, tone: f64 }
+
+/// The size of the box around some points, with its sides along the three `ways`, and its middle in space.
+@overflow(wrap) priv fn boxed(m: Mesh, points: [u64], ways: [V3; 3]) -> (V3, V3) {
+    let (x, y, z) = (ways[0], ways[1], ways[2])
+    let first = m.at(points[0])
+    let low = v3(first.dot(x), first.dot(y), first.dot(z))
+    let high = low
+    for v in points {
+        let p = m.at(v)
+        let q = v3(p.dot(x), p.dot(y), p.dot(z))
+        low = low.least(q)
+        high = high.most(q)
+    }
+    let c = low.add(high).mul(0.5)
+    (high.sub(low), x.mul(c.x).add(y.mul(c.y)).add(z.mul(c.z)))
+}
+
+/// The ways in which some points are spread the most and the least, by Jacobi's rotations of their covariance.
+@overflow(wrap) priv fn spread_ways(m: Mesh, points: [u64]) -> [V3; 3] {
+    let mid = v3(0.0, 0.0, 0.0)
+    for v in points { mid = mid.add(m.at(v)) }
+    mid = mid.mul(1.0 / points.len().to_f64())
+    let a: [f64; 9] = [0.0f64; 9]
+    for v in points {
+        let d = m.at(v).sub(mid)
+        for i in 0..3u64 { for j in 0..3u64 { a[i * 3 + j] = a[i * 3 + j] + d.on(i) * d.on(j) } }
+    }
+    let way: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    let all = a[0] + a[4] + a[8]
+    for _round in 0..12u64 {
+        for pair in 0..3u64 {
+            let p = if pair == 2 { 1u64 } else { 0u64 }
+            let q = if pair == 0 { 1u64 } else { 2u64 }
+            let off = a[p * 3 + q]
+            if off.abs() <= 1.0e-12 * all { continue }
+            let half = (a[q * 4] - a[p * 4]) / (2.0 * off)
+            let t = (if half < 0.0 { -1.0 } else { 1.0 }) / (half.abs() + std.f64.sqrt(half * half + 1.0))
+            let c = 1.0 / std.f64.sqrt(t * t + 1.0)
+            let s = t * c
+            for k in 0..3u64 {
+                let (g, h) = (a[k * 3 + p], a[k * 3 + q])
+                a[k * 3 + p] = c * g - s * h
+                a[k * 3 + q] = s * g + c * h
+            }
+            for k in 0..3u64 {
+                let (g, h) = (a[p * 3 + k], a[q * 3 + k])
+                a[p * 3 + k] = c * g - s * h
+                a[q * 3 + k] = s * g + c * h
+                let (e, f) = (way[k * 3 + p], way[k * 3 + q])
+                way[k * 3 + p] = c * e - s * f
+                way[k * 3 + q] = s * e + c * f
+            }
+        }
+    }
+    let x = v3(way[0], way[3], way[6]).unit()
+    let y = v3(way[1], way[4], way[7]).unit()
+    [x, y, x.cross(y).unit()]
+}
+
+@overflow(wrap) priv fn Own.of(m: Mesh, points: [u64], nth: u64) -> Own {
+    let ways = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)]
+    let (size, mid) = boxed(m, points, ways)
+    // The box around a turned plank is much smaller when it is turned too.
+    let turned = spread_ways(m, points)
+    let (less, there) = boxed(m, points, turned)
+    let thick = std.f64.max(size.x, std.f64.max(size.y, size.z)) * 0.01
+    if (less.x + thick) * (less.y + thick) * (less.z + thick) < 0.9 * (size.x + thick) * (size.y + thick) * (size.z + thick) {
+        size = less
+        mid = there
+        ways = turned
+    }
+    // Upright before sideways where two are as long.
+    let long = 1u64
+    for a in [0u64, 2u64] { if size.on(a) > size.on(long) * 1.02 { long = a } }
+    let (one, two) = ((long + 1) % 3, (long + 2) % 3)
+    let side = if size.on(one) >= size.on(two) { one } else { two }
+    let c = nth.to_u32() + 1u32
+    Own {
+        mid: mid, long: ways[long], side: ways[side], thin: ways[3 - long - side], wide: size.on(side)
+        chance: v3(grain(c * 374761393u32 ^ 90821u32), grain(c * 668265263u32 ^ 57173u32), grain(c * 1440662683u32 ^ 31337u32))
+        tone: grain(c * 1274126177u32 ^ 7919u32) * 2.0 - 1.0
+    }
+}
+
+/// The frames of the pieces, and which one each face is in. `kind` says what each face is made of: 0 needs no frame, and says
+/// `NONE`. Faces that hang together share a frame while they are of one kind.
+@overflow(wrap) pub fn owns(m: Mesh, kind: [u64]) -> (Vec<Own>, Vec<u64>) {
+    let piece = m.pieces()
+    let slot = Vec.filled<u64>(m.verts() * KINDS, NONE)
+    let of = Vec.filled<u64>(m.faces(), NONE)
+    let points = Vec.new<Vec<u64>>()
+    for f in 0..m.faces() {
+        if kind[f] == 0 { continue }
+        let at = piece[f] * KINDS + kind[f]
+        if slot[at] == NONE {
+            slot[at] = points.len()
+            points.push(Vec.new<u64>())
+        }
+        of[f] = slot[at]
+        for c in m.starts[f]..m.starts[f + 1] { points[slot[at]].push(m.corners[c]) }
+    }
+    let all = Vec.with_capacity<Own>(points.len())
+    for k in 0..points.len() {
+        // Each point counts once.
+        points[k].sort()
+        let once = Vec.with_capacity<u64>(points[k].len())
+        for v in points[k] { if once.len() == 0 || once[once.len() - 1] != v { once.push(v) } }
+        all.push(Own.of(m, once, k))
+    }
+    (move all, move of)
+}
+
+/// A place inside a piece, in metres: across it, through it and along it.
+@inline(always) pub fn Own.place(o: Own, p: V3) -> V3 {
+    let d = p.sub(o.mid)
+    v3(d.dot(o.side), d.dot(o.thin), d.dot(o.long))
+}

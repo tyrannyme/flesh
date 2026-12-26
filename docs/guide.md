@@ -3,13 +3,13 @@
 Write a TypeScript file, run it, look at the picture, change it.
 
 ```ts
-import { box, rod, worn } from "flesh";
+import { box, finish, rod } from "flesh";
 
-const seat = box(0.46, 0.05, 0.44).round(0.018).up(0.45).color("#8f5f3a");
-const legs = rod(0.45, 0.022).taper(1.4).under(seat, 0.02).corners(0.36, 0.34).color("#5d3c26");
-const back = box(0.46, 0.46, 0.04).round(0.018).tilt(-8).on(seat, 0.01).back(0.22).color("#8f5f3a");
+const seat = box(0.46, 0.05, 0.44).round(0.018).up(0.45).color("#8f5f3a").wood();
+const legs = rod(0.445, 0.022).taper(1.4).under(seat, 0.02).corners(0.36, 0.34).color("#5d3c26").wood();
+const back = box(0.46, 0.46, 0.04).round(0.018).tilt(-8).on(seat, 0.01).back(0.22).color("#8f5f3a").wood();
 
-export default worn({ seat, legs, back }, 0.4);
+export default finish({ seat, legs, back }, 0.4);
 ```
 
 `flesh chair.ts` writes `chair.glb` and `chair.png`: the model from the front, the side, the back and above. It prints
@@ -112,27 +112,44 @@ so that daylight doesn't wash it out.
 A `material` has a name, and a game finds it by that name: use one for whatever may be recoloured or animated. Paint and wear
 on it are a share of its own colour, so they stay when a game changes that. For everything else, `.color()` is enough, and one material for the whole model draws fastest.
 
-**Shine says what a thing is made of**, as much as colour does. `.rough()` it: wet or glazed 0.15 to 0.3, polished metal 0.25,
-varnish and mushroom skin 0.35, leather and painted wood 0.5, bare wood 0.65, stone 0.8, cloth 0.9. Shapes start at 0.6. Two or three
-different shines in one model make it look real.
+### What it is made of
 
-### Worn, not new
+Say it for every part, right after its colour. One word sets how it shines, and gives it grain when you `finish`:
 
-One colour and one shine all over is what makes a model look flat, metal most of all. End with `worn`:
+| Write | Get |
+| --- | --- |
+| `.wood()` | rings and fibres, along each plank whichever way it is turned |
+| `.stone()` | grit, pits and a tone for each block |
+| `.metal()` | long reflections, faint brush marks, dull spots with age |
+| `.leather()` | pebbles and creases, shiny where hands rubbed it |
+| `.cloth()` | a weave, soft and without shine |
+| `.glaze()` | pottery, enamel, varnish, fruit, a wet mushroom: shiny, deeper in hollows |
+| `.skin()` | faces and whatever is alive: warm in the shade, never dirty |
+| none of them | plain: painted, plastic, bone, paper |
+
+A number says how rough it is: 0 is a mirror, 1 is chalk. `.metal(0.2)` is polished and `.metal(0.6)` cast iron; `.wood(0.35)` is
+varnished. `.of(material)` replaces everything, so say it before the colour and the word: `.of(oak).wood()`. Grain goes along the longest side of
+every piece, so build a plank wall from planks, and a stone wall from stones.
+
+### Finish it
 
 ```ts
-export default worn({ body, door, glass, handle }, 0.5);
+const door = join(planks, beam).color("#8a5a34").wood();
+const handle = ring(0.05, 0.008).color("#3b3e44").metal(0.5);
+
+export default finish({ body, door, glass, handle }, 0.4);
 ```
 
-It paints the whole model in one picture: soft shade where little light comes, grime in corners and where parts meet, edges
-rubbed lighter, dirt near the ground, and on metal, faint tarnish and dents. Glass and what glows stay clean. 0.3 is looked after, 0.5
-used, 0.8 old. `{ size: 512 }` makes a smaller picture for a small prop, and `{ seed: 3 }` moves the blotches. Colour and
-paint first, then `worn` last. Leave it out only where the brief wants clean, flat colour, such as a toy or a sign.
+`finish` paints the whole model in one picture: the grain of every part, soft shade where little light comes, and wear. The number is
+how much wear: 0 is new, 0.3 looked after, 0.5 used, 0.8 old. Wear is grime in corners and where parts meet, edges rubbed lighter, dirt near
+the ground, and dull spots on metal. Glass and what glows stay clean. `{ size: 512 }` makes a smaller picture for a small prop,
+and `{ seed: 3 }` moves the blotches. It comes last, after colour and paint. Leave it out only where the brief wants flat colour,
+such as a sign.
 
 ### Painted pictures
 
 `.paint(f)` colours corner points, so it is as fine as the mesh. `.paint(f, 1024)` lays a picture of 1024 pixels over the whole
-shape and calls `f` for each of them. `here` says what the surface is like there, for wear, dirt, moss, grain and stripes:
+shape and calls `f` for each of them. `here` says what the surface is like there, for moss, rust, patterns and stripes:
 
 ```ts
 const crate = join(planks, frame).color("#8a5a34").paint(([x, y, z], here) => {
@@ -161,10 +178,10 @@ Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens al
 
 ## Moving
 
-`moving` gives a model bones, and clips that a game plays by name. Colour, paint and `worn` come first.
+`moving` gives a model bones, and clips that a game plays by name. Colour, paint and `finish` come first.
 
 ```ts
-export default moving(worn({ body, head, eyes, armR: arm, armL: arm.flip(), wand: wand.follow("handR") }, 0.3), {
+export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wand: wand.follow("handR") }, 0.3), {
   bones: {
     spine: { from: [0, 0.6, 0], to: [0, 1.15, 0] },
     upperR: { from: [0.24, 1.1, 0], to: [0.4, 0.84, 0], on: "spine" }, // hangs on the spine
@@ -201,8 +218,8 @@ export default moving(worn({ body, head, eyes, armR: arm, armL: arm.flip(), wand
   calm places between them.
 - **Show how it is made.** Rivets, hinge pins, a latch and the catch it falls into, a rim around every hole, a lip where a
   lid sits, a strap and its buckle. These small parts are what make a thing believable.
-- **No surface is one colour and one shine.** Finish with `worn`, and paint what is special: grain, a glaze that pooled, a
-  worn step.
+- **No surface is one colour and one shine.** Say what every part is made of, `finish` it, and paint what is special: a
+  pattern, moss, a scorched rim, a worn step.
 - **Few colours, chosen:** three to five that belong together, one of them for the accent. Darker toward the ground.
   Not grey, unless it is meant to be.
 - **Spend triangles where they show.** 24 sides for what is round and near, 8 to 12 for what is small. Most props need

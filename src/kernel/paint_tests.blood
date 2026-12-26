@@ -4,7 +4,7 @@ namespace flesh
 priv fn aged(m: Mesh, size: u64, amount: f64, metal: f64, had: bool) -> Block {
     let ask = Block.new()
     for x in [0.02f64, amount, 1.0, -0.5, 1.0, 0.8, 0.6, 0.4, 0.5, metal, 0.0, 0.0, 0.0] { ask.f.push(x) }
-    for k in [size.to_i32(), 1i32, 2, 3, 4, 1, 0, 0] { ask.i.push(k) }
+    for k in [size.to_i32(), 1i32, 2, 3, 4, 5, 1, 0, 0, 0] { ask.i.push(k) }
     if had { for k in [1i32, 1, 16744448] { ask.i.push(k) } } else { for k in [0i32, 0] { ask.i.push(k) } }
     for k in [0i32, 0, 0, 0, 0] { ask.i.push(k) }
     ask.mesh(m)
@@ -33,4 +33,31 @@ test "wear leaves stone without bumps, and paints over the picture it had" {
     let blue = 0u64
     for k in 0u64..(64 * 64) { blue = std.num.max(blue, colors[k * 3 + 2].to_u64()) }
     assert blue == 0
+}
+
+test "the grain of a plank runs the long way, whichever way it was turned" {
+    for turn in [0.0f64, 0.7, 1.3] {
+        let m = box(0.2, 1.0, 0.05)
+        let (c, s) = (std.f64.cos(turn), std.f64.sin(turn))
+        for v in 0..m.verts() {
+            let p = m.at(v)
+            m.co[v * 3] = p.x * c - p.y * s
+            m.co[v * 3 + 1] = p.x * s + p.y * c
+        }
+        let (all, of) = owns(m, Vec.filled<u64>(m.faces(), WOOD))
+        assert all.len() == 1 && of[0] == 0
+        assert all[0].long.dot(v3(-s, c, 0.0)).abs() > 0.9999
+        assert (all[0].wide - 0.2).abs() < 1.0e-9
+    }
+}
+
+test "pieces of one kind that hang together share a frame, and what is of nothing has none" {
+    let m = box(1.0, 1.0, 1.0)
+    let kind = Vec.filled<u64>(m.faces(), 0u64)
+    kind[0] = STONE
+    kind[1] = STONE
+    kind[2] = CLOTH
+    let (all, of) = owns(m, kind)
+    assert all.len() == 2
+    assert of[0] == of[1] && of[2] != of[0] && of[3] == NONE
 }

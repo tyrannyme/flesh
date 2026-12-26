@@ -16,7 +16,7 @@ function whole<T extends Shape | Parts>(model: T, change: (all: Shape) => Shape)
   const all: Shape[] = [];
   const walk = (x: Shape | Parts, name: string): void => {
     if (x instanceof Shape) return void all.push(x);
-    if (x instanceof Moving) throw new Error("A moving model can't be painted or worn any more. Do that first: moving(worn({ body, arm }), { clips }).");
+    if (x instanceof Moving) throw new Error("A moving model can't be painted or finished any more. Do that first: moving(finish({ body, arm }), { clips }).");
     if (!x || typeof x !== "object") throw new Error(`paint: ${name || "the model"} is not a shape.`);
     for (const [k, v] of Object.entries(x)) walk(v, name ? `${name}.${k}` : k);
   };
@@ -56,11 +56,12 @@ function faces(m: Mesh, from: number, to: number): Mesh {
   };
 }
 
-/** Gives a finished model the marks of use, in one picture for all of it: grime in corners and where parts meet, edges rubbed
- * bare, dirt near the ground, and on metal, tarnish in blotches with a shine that comes and goes. Glass and what glows stay
- * clean. `amount` goes from 0, as new, to 1, dug up. A material keeps its name and can still be recoloured. */
-export function worn<T extends Shape | Parts>(model: T, amount = 0.5, { size = 1024, seed = 0 }: { size?: number; seed?: number } = {}): T {
-  if (!(amount >= 0 && amount <= 1)) throw new Error(`worn: ${amount} is not between 0, as new, and 1, dug up.`);
+/** Finishes a model: paints all of it in one picture, with the grain of what each part is made of, soft shade where little light
+ * comes, and as much wear as you say: grime in corners and where parts meet, edges rubbed bare, dirt near the ground, dull spots on
+ * metal. `wear` goes from 0, as new, to 1, dug up. Glass and what glows stay as they are. A material keeps its name and can still
+ * be recoloured. */
+export function finish<T extends Shape | Parts>(model: T, wear = 0.35, { size = 1024, seed = 0 }: { size?: number; seed?: number } = {}): T {
+  if (!(wear >= 0 && wear <= 1)) throw new Error(`finish: a wear of ${wear} is not between 0, as new, and 1, dug up.`);
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
   const measure = (x: Shape | Parts): void => {
@@ -73,5 +74,5 @@ export function worn<T extends Shape | Parts>(model: T, amount = 0.5, { size = 1
   if (!(model instanceof Moving)) measure(model);
   const big = Math.hypot(...low.map((l, a) => high[a]! - l));
   const tall = high[1]! - low[1]!;
-  return whole(model, (all) => aged(all, { amount, size, seed, big, low: low[1]!, tall }));
+  return whole(model, (all) => aged(all, { amount: wear, size, seed, big, low: low[1]!, tall }));
 }

@@ -145,7 +145,7 @@ export function check(parts: Part[]): Report {
   const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));
   const metal = bare.filter((m) => m.metal > 0.5);
   if (bare.length && bare.length === [...used].filter((m) => !m.glass && !m.glow.some((x) => x > 0)).length)
-    ideas.push(`${metal.length ? `The metal${metal[0]!.name ? ` "${metal[0]!.name}"` : ""} has one colour and one shine all over` : "Every surface has one shine all over"}, which looks flat. Unless it should look new, finish with \`worn(model, 0.5)\`.`);
+    ideas.push(`${metal.length ? `The metal${metal[0]!.name ? ` "${metal[0]!.name}"` : ""} has one colour and one shine all over` : "Every surface has one shine all over"}, which looks flat. Say what each part is made of, as in \`.color("#8a5a34").wood()\`, and end with \`finish({ … }, 0.35)\`.`);
   return {
     size,
     ideas,

@@ -42,6 +42,10 @@ export interface Texture {
   hard?: boolean;
 }
 
+/** What `finish` knows how to make, in the order the kernel counts them. */
+const KINDS = ["wood", "leather", "cloth", "stone", "glaze", "skin"] as const;
+export type Kind = (typeof KINDS)[number];
+
 /** What a surface is made of. */
 export interface Material {
   name: string;
@@ -53,6 +57,8 @@ export interface Material {
   glow: readonly [r: number, g: number, b: number];
   /** How much light goes through it, 0 to 1. */
   glass: number;
+  /** What it is, for `finish` to give it grain. */
+  kind?: Kind;
   /** Drawn from both sides, for leaves and cloth without thickness. */
   double: boolean;
   /** The colours, times `base`. Clear pixels are cut out where `cut` is set. */
@@ -89,7 +95,7 @@ store(PLAIN);
 export function material(
   name: string,
   color: Color = "#ffffff",
-  { rough = 0.6, metal = 0, glow, strength = 1, ...more }: { rough?: number; metal?: number; glow?: Color; strength?: number } & Partial<Pick<Material, "glass" | "double" | "image" | "cut" | "bumps" | "finish" | "shine">> = {},
+  { rough = 0.6, metal = 0, glow, strength = 1, ...more }: { rough?: number; metal?: number; glow?: Color; strength?: number } & Partial<Pick<Material, "glass" | "double" | "image" | "cut" | "bumps" | "finish" | "shine" | "kind">> = {},
 ): Material {
   if (!name) throw new Error("material: give it a name. For a colour without one, use .color().");
   const [r, g, b] = linear(color);
@@ -145,7 +151,7 @@ function layerOf(kind: "bone" | "morph", name: string): number {
 
 /** How much wear, in a picture of which size, and how large the model is and where it stands. */
 interface Use { amount: number; size: number; seed: number; big: number; low: number; tall: number }
-/** What `worn` does to all parts at once. Scripts say `worn`. */
+/** What `finish` does to all parts at once. Scripts say `finish`. */
 export let aged: (shape: Shape, use: Use) => Shape;
 
 /** What a boolean says of a shape that can't be cut. */
@@ -661,7 +667,7 @@ export class Shape {
     };
     const shining = glowing ? { glow: [bright, bright, bright] as const, shine: picture("glow") } : {};
     const plain = { id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(mesh.starts.length - 1) } as const;
-    return new Shape(mesh, this.origin).#layer(this.mesh.layers.find((l) => l.id === MATERIAL) ?? plain).#material((_, k) => ({ base: base.get(k)!, ...painted, ...shining }));
+    return new Shape(mesh, this.origin).#layer(this.mesh.layers.find((l) => l.id === MATERIAL) ?? plain).#material((_, k) => ({ base: base.get(k)!, kind: undefined, ...painted, ...shining }));
   }
   static {
     aged = (shape, use) => shape.#aged(use);
@@ -670,15 +676,15 @@ export class Shape {
     sized(size);
     const old = this.#before();
     const floats: ArrayLike<number>[] = [[big * 0.012, amount, big, low, tall]];
-    // Four chances: broad, fine, tarnish and dents.
-    const ints: ArrayLike<number>[] = [[size, seed + 1, seed + 2, seed + 3, seed + 4, old.size]];
+    // Five chances: broad, fine, tarnish, dents and grain.
+    const ints: ArrayLike<number>[] = [[size, seed + 1, seed + 2, seed + 3, seed + 4, seed + 5, old.size]];
     const pixels = (p: Pixels | undefined) => {
       ints.push([p?.width ?? 0, p?.height ?? 0]);
       if (p) ints.push(new Int32Array(p.rgba.length / 4).map((_, k) => (p.rgba[k * 4]! << 16) | (p.rgba[k * 4 + 1]! << 8) | p.rgba[k * 4 + 2]!));
     };
     for (const [k, { image, finish, shine, bumps }] of old) {
       const m = materials[k]!;
-      ints.push([k, m.glass > 0 ? 1 : 0]);
+      ints.push([k, m.glass > 0 ? 1 : 0, m.kind ? KINDS.indexOf(m.kind) + 1 : 0]);
       floats.push([...(m.name ? m.base : [1, 1, 1]), m.rough, m.metal, ...m.glow]);
       for (const p of [image, finish, shine]) pixels(p);
       ints.push([bumps?.size ?? 0]);
@@ -731,7 +737,18 @@ export class Shape {
   named = (material: string) => this.#material({ name: material });
   /** 0 is a mirror and 1 is chalk. Shapes start at 0.6. */
   rough = (amount: number) => this.#material({ rough: need("rough", "amount", amount, 0) });
-  metal = (rough = 0.35) => this.#material({ metal: 1, rough });
+  /** Metal, brushed or cast. Each word like this says how rough it is, too, and `finish` gives it grain. */
+  metal = (rough = 0.35) => this.#material({ metal: 1, rough, kind: undefined });
+  /** Rings and fibres, which run the long way through every piece. */
+  wood = (rough = 0.62) => this.#is("wood", rough);
+  leather = (rough = 0.5) => this.#is("leather", rough);
+  cloth = (rough = 0.9) => this.#is("cloth", rough);
+  stone = (rough = 0.84) => this.#is("stone", rough);
+  /** Glazed clay, enamel, varnish: it shines, and is deeper in hollows. */
+  glaze = (rough = 0.25) => this.#is("glaze", rough);
+  /** Skin and what is alive. It stays clean. */
+  skin = (rough = 0.55) => this.#is("skin", rough);
+  #is = (kind: Kind, rough: number) => this.#material({ kind, metal: 0, rough: need(kind, "rough", rough, 0) });
   /** Gives off light. Strength 1 shows the colour as it is. Past 2 it burns out to white, unless the game darkens the scene. A list of colours fades from the bottom to the top. */
   glow(color: Color | readonly Color[], strength = 1): Shape {
     if (typeof color === "string" || typeof color[0] === "number") {

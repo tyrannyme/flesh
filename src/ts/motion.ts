@@ -3,7 +3,7 @@ import type { Part, Place } from "./glb.ts";
 import { call, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton, type Track } from "./rig.ts";
 import { carried, join, Shape, type Point } from "./shape.ts";
-import type { Parts } from "./worn.ts";
+import type { Parts } from "./finish.ts";
 
 /** A bone goes from one place to another and turns around the first. `on` is the bone it hangs on. */
 export interface Bone {
