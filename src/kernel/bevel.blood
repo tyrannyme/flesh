@@ -629,6 +629,39 @@ priv fn arc(mut out: Builder, qa: u64, qb: u64, here: V3, dir: V3, steps: u64, v
     row
 }
 
+@derive(Copy)
+struct Ball { c: V3, r: f64 }
+
+priv fn Ball.nearest(b: Ball, p: V3) -> V3 { b.c.add(p.sub(b.c).unit().mul(b.r)) }
+
+/// The ball all these points lie on, or one of no size. Its middle is the least squares answer.
+priv fn ball_through(points: [V3]) -> Ball {
+    let none = Ball { c: v3(0.0, 0.0, 0.0), r: 0.0 }
+    let n = points.len().to_f64()
+    let mid = none.c
+    for p in points { mid = mid.add(p.mul(1.0 / n)) }
+    let far = 0.0f64
+    for p in points { far = far + p.sub(mid).dot(p.sub(mid)) / n }
+    // Three planes the middle lies on.
+    let a = none.c
+    let b = none.c
+    let c = none.c
+    let want = none.c
+    for q in points {
+        let d = q.sub(mid)
+        a = a.add(d.mul(d.x))
+        b = b.add(d.mul(d.y))
+        c = c.add(d.mul(d.z))
+        want = want.add(d.mul((d.dot(d) - far) * 0.5))
+    }
+    let det = a.dot(b.cross(c))
+    if det.abs() <= 1.0e-9 * (n * far) * (n * far) * (n * far) { return none }
+    let at = b.cross(c).mul(want.x).add(c.cross(a).mul(want.y)).add(a.cross(b).mul(want.z)).mul(1.0 / det)
+    let r = std.f64.sqrt(at.dot(at) + far)
+    for q in points { if (q.sub(mid).sub(at).length() - r).abs() > r * 0.001 { return none } }
+    Ball { c: mid.add(at), r: r }
+}
+
 /// Covers a patch with `sides` strips around it. One step needs one face; more bulge like the strips do.
 priv fn fill(mut out: Builder, border: [u64], sides: u64, steps: u64, f: u64, soft: bool) {
     let n = border.len()
@@ -646,6 +679,10 @@ priv fn fill(mut out: Builder, border: [u64], sides: u64, steps: u64, f: u64, so
     for k in 0..n { far = far.add(out.mesh.at(border[k])) }
     far = far.mul(1.0 / n.to_f64())
     let top = mean.add(tip.sub(mean).mul(0.366))
+    // Where the border lies on a ball, as at the corner of a box, so does the patch.
+    let on = [out.mesh.at(v) for v in border]
+    let ball = ball_through(on)
+    if ball.r > 0.0 { top = ball.nearest(top) }
     if steps == 2 {
         let c = out.vert(top, v)
         for k in 0..sides {
@@ -678,7 +715,8 @@ priv fn fill(mut out: Builder, border: [u64], sides: u64, steps: u64, f: u64, so
                 let chord = a.add(b.sub(a).mul(s))
                 let flat = chord.add(mean.sub(chord).mul(t))
                 let bulge = edge.sub(chord).mul(1.0 - t).add(top.sub(mean).mul(1.0 - (1.0 - t) * (1.0 - t)))
-                inner.push(out.vert(flat.add(bulge), v))
+                let p = flat.add(bulge)
+                inner.push(out.vert(if ball.r > 0.0 { ball.nearest(p) } else { p }, v))
             }
         }
         let m_ = inner.len()

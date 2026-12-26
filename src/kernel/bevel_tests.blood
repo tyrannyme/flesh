@@ -116,3 +116,15 @@ test "far too much rounding never makes a surface cross itself" {
         }
     }
 }
+
+test "the corner of a rounded box is part of a ball" {
+    for steps in 2..8u64 {
+        let m = bevel(box(1.0, 1.0, 1.0), 0.2, steps, 40.0, true)
+        for v in 0..m.verts() {
+            let p = m.at(v)
+            // From the middle of the ball in its corner, or the line or face beside it.
+            let d = v3(std.f64.max(p.x.abs() - 0.3, 0.0), std.f64.max(p.y.abs() - 0.3, 0.0), std.f64.max(p.z.abs() - 0.3, 0.0))
+            assert (d.length() - 0.2).abs() < 1.0e-9
+        }
+    }
+}
