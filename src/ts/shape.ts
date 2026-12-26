@@ -89,6 +89,14 @@ export function store(m: Material): number {
 /** Shapes start as this: grey, with no name of its own. */
 const PLAIN: Material = { name: "", base: [0.6, 0.6, 0.6], rough: 0.6, metal: 0, glow: [0, 0, 0], glass: 0, double: false };
 store(PLAIN);
+/** Back to how it was at the start, for a program that makes one model after another: the order of materials in a GLB follows
+ * this list, so what an earlier model stored would show in the next. Shapes made before are no longer of use. */
+export function forget(): void {
+  materials.length = 0;
+  known.clear();
+  textures.clear();
+  store(PLAIN);
+}
 
 /** A material with a name, which is how a game finds it again: to recolour it, or to make it move like water.
  * `const gold = material("gold", "#fdb679", { rough: 0.3 })`, then `ball(1).of(gold)`. */
