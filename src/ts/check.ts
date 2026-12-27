@@ -4,6 +4,7 @@ import { call, COLOR, MATERIAL, op, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
 import { pixelsOf } from "./png.ts";
+import { sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
 import { cutOut, join, materials, type Point, type Shape } from "./shape.ts";
 
@@ -223,6 +224,8 @@ export function check(parts: Part[]): Report {
   const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
   const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));
   const metal = bare.filter((m) => m.metal > 0.5);
+  const unseen = [...used].filter((m) => m.glass >= 0.9 && !m.pane);
+  if (unseen.length) ideas.push(`Glass that lets ${Math.round(Math.max(...unseen.map((m) => m.glass)) * 100)} of 100 parts of the light through can't be seen in a game, and what stands in it seems to float. Take .glass(0.7), with a rim and a foot that are less clear.`);
   if (bare.length && bare.length === [...used].filter((m) => !m.glass && !m.glow.some((x) => x > 0)).length)
     ideas.push(`${metal.length ? `The metal${metal[0]!.name ? ` "${metal[0]!.name}"` : ""} has one colour and one shine all over` : "Every surface has one shine all over"}, which looks flat. Say what each part is made of, as in \`.color("#8a5a34").wood()\`, and end with \`finish({ … }, 0.35)\`.`);
   return {
@@ -311,6 +314,9 @@ export function strays(motion: Moving): string[] {
     }
     for (const { part, by, k, at } of drawn(rest, moments, size).slice(0, 3))
       said.push(`In the clip ${name}, the skin of ${rest[part]!.name} is drawn out by ${n(by)} into a point at ${+((long * k) / LOOKS).toFixed(2)} s, around ${at.map((x) => metres(x, size)).join(", ")}: neighbours there follow different bones. If .follow(f) shares its points out, leave that away, and each point follows the bones near it, or let the shares change more slowly there.`);
+    const slid = stands === undefined ? undefined : sliding(motion, name, moments, stands, size, (at) => bound(flat(motion.at(name, at))));
+    if (slid)
+      said.push(`In the clip ${name}, ${slid.part} slides ${n(slid.by)} over the ground from ${+slid.from.toFixed(2)} to ${+slid.to.toFixed(2)} s while it stands on it. A foot that carries weight stays where it is, or lifts and steps. If it should slide, leave it.`);
     // Feathers and folds that lie apart at rest can press together in a pose. What lasts flickers, what brushes past in one moment doesn't.
     const pair = (p: Flush) => `${p.a}\n${p.b}`;
     const first = lain(moments[0]!);

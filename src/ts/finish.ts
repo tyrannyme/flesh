@@ -79,6 +79,8 @@ function faces(m: Mesh, from: number, to: number): Mesh {
   };
 }
 
+interface Box { low: number[]; high: number[] }
+
 /** How large its picture is, in pixels, and which blotches it gets. Without a size it is 1024, or 2048 where drawing would go soft. */
 type Finish = { size?: number; seed?: number };
 
@@ -91,18 +93,25 @@ export function finish<T extends Shape | Parts>(model: T, options?: Finish & { w
 export function finish<T extends Shape | Parts>(model: T, first: number | (Finish & { wear?: number }) = {}, more: Finish = {}): T {
   const { wear = 0.35, size, seed = 0 } = typeof first === "number" ? { ...more, wear: first } : { ...first, ...more };
   if (!(wear >= 0 && wear <= 1)) throw new Error(`finish: a wear of ${wear} is not between 0, as new, and 1, dug up.`);
-  const low = [Infinity, Infinity, Infinity];
-  const high = [-Infinity, -Infinity, -Infinity];
-  const measure = (x: Shape | Socket | Parts): void => {
-    if (x instanceof Socket) return;
-    if (!(x instanceof Shape)) return Object.values(x).forEach(measure);
+  const none = (): Box => ({ low: [Infinity, Infinity, Infinity], high: [-Infinity, -Infinity, -Infinity] });
+  const measure = (x: Shape | Socket | Parts, box: Box): Box => {
+    if (x instanceof Socket) return box;
+    if (!(x instanceof Shape)) return Object.values(x).reduce((b, part) => measure(part, b), box);
     for (let a = 0; a < 3; a++) {
-      low[a] = Math.min(low[a]!, x.bounds.low[a]!);
-      high[a] = Math.max(high[a]!, x.bounds.high[a]!);
+      box.low[a] = Math.min(box.low[a]!, x.bounds.low[a]!);
+      box.high[a] = Math.max(box.high[a]!, x.bounds.high[a]!);
     }
+    return box;
   };
-  if (!(model instanceof Moving)) measure(model);
-  const big = Math.hypot(...low.map((l, a) => high[a]! - l));
-  const tall = high[1]! - low[1]!;
-  return whole(model, (all, cards) => aged(all, { amount: wear, size, seed, big, low: low[1]!, tall, cards }), crowned);
+  const span = (b: Box) => Math.hypot(...b.low.map((l, a) => b.high[a]! - l));
+  const all = model instanceof Moving ? none() : measure(model, none());
+  const pieces = model instanceof Moving || model instanceof Shape ? [] : Object.values(model as Parts).map((part) => measure(part, none())).filter((b) => b.low[0]! < Infinity);
+  // Grain and wear are as large as the thing they are on. The pieces of a kit stand in a row, and none of them is as large as the row.
+  const gap = (a: Box, b: Box) => Math.hypot(...[0, 1, 2].map((k) => Math.max(0, a.low[k]! - b.high[k]!, b.low[k]! - a.high[k]!)));
+  const kit = pieces.length > 1 && pieces.every((a, i) => pieces.every((b, j) => i === j || gap(a, b) > span(all) * 0.002));
+  const largest = kit ? pieces.reduce((a, b) => (span(b) > span(a) ? b : a)) : all;
+  const big = span(largest);
+  const low = all.low;
+  const tall = largest.high[1]! - largest.low[1]!;
+  return whole(model, (shapes, cards) => aged(shapes, { amount: wear, size, seed, big, low: low[1]!, tall, cards }), crowned);
 }

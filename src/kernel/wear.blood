@@ -298,16 +298,16 @@ struct Cloud { parts: u64, seed: u32, scale: [f32; 4], x: [f32; 4], y: [f32; 4],
         let pit = step(clouds[6].at(own.moved(at, v3(0.5 * by, 0.5 * by, 0.5 * by))), 0.8, 1.0)
         // What tells one block from the next is its tone. Clouds and pits all over it would look like dirt.
         color = color.each_by(all4(1.02 + 0.16 * own.tone) * (one + all4(0.09) * (grit - half)))
-        color = deeper(color, all4(0.07) * broad + all4(0.16) * pit)
+        color = deeper(color, all4(0.07) * broad + all4(0.08) * pit)
         ink.rough = ink.rough + (grit - half) * all4(0.12)
-        ink.high = ink.high + all4(long) * (all4(0.1) * grit + all4(0.25) * broad - all4(0.14) * pit)
+        ink.high = ink.high + all4(long) * (all4(0.05) * grit + all4(0.25) * broad - all4(0.03) * pit)
     } else if kind == GLAZE {
-        // It pools in hollows, where it is deeper, and runs thin over edges.
+        // It pools in hollows, where it is deeper, and runs thin over edges. Clouds all over it would look like dirt under the shine.
         let by = 1.0 / (w.big * 0.07)
         let broad = clouds[4].at(own.moved(at, v3(by, by, by)))
-        color = deeper(color, least4(half * step(u.hollow, 0.0, 0.5) + all4(0.22) * broad, all4(0.7))).each_by(one + all4(0.3) * step(u.edge, 0.15, 0.8))
-        ink.rough = ink.rough + (broad - half) * all4(0.08)
-        ink.high = ink.high + all4(w.big * 0.0007) * broad
+        color = deeper(color, least4(half * step(u.hollow, 0.0, 0.5) + all4(0.07) * broad, all4(0.7))).each_by(one + all4(0.3) * step(u.edge, 0.15, 0.8))
+        ink.rough = ink.rough + (broad - half) * all4(0.04)
+        ink.high = ink.high + all4(w.big * 0.0004) * broad
     } else if kind == BARK {
         // Thick plates with furrows between them that run along the trunk, meet and part, and a crack across here and there. Its
         // furrows and its want of shine are what tell a living trunk from a turned leg.
@@ -383,8 +383,8 @@ priv fn Own.around(_o: Own, at: V3, many: f64) -> f32 { (std.f64.atan2(at.y, at.
         if some_metal { w.brushed(mut clouds, own, at, is_metal, mut ink) }
     }
     let old = step_of(w.amount, 0.45, 0.95)
-    // On plain paint chance shows only once it is old: before that it reads as blotches, and as edges bitten into scallops.
-    let even = if m.kind == 0 { std.simd.f32x4.select(is_metal, none, all4(0.85 * (1.0 - old))) } else { none }
+    // On plain paint and glaze chance shows only once it is old: before that it reads as blotches, and as edges bitten into scallops.
+    let even = if m.kind == 0 || m.kind == GLAZE { std.simd.f32x4.select(is_metal, none, all4(0.85 * (1.0 - old))) } else { none }
     // No cloud is asked where it changes nothing.
     let hollow = step(u.hollow, 0.0, 0.4)
     let near = all4(0.7) * step(all4(0.45) - u.open, 0.0, 0.4) + all4(0.5) * step(all4(w.tall * 0.16 + w.low) - u.p.y, 0.0, w.tall * 0.16)

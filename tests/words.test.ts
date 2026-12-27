@@ -69,6 +69,19 @@ test("what a paint function can ask for is read from its text, and in doubt it i
   assert.equal(asked(Math.max as never), all);
 });
 
+test("a piece of a kit wears as it does alone, however long the row", () => {
+  const cup = drum(0.08, 0.1).up(0.05).color("#229988").glaze();
+  const paint = (model: Parameters<typeof finish>[0]) => {
+    const { image } = kinds[(partsOf(finish(model, 0.3, { size: 256 }), "cup").flatMap((p) => (p.shape ? [p.shape] : []))[0]!).mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!;
+    const { rgba: data } = unpng(image!.png);
+    let [sum, square] = [0, 0];
+    for (let k = 0; k < data.length; k += 4) (sum += data[k + 1]!), (square += data[k + 1]! ** 2);
+    return Math.sqrt(square / (data.length / 4) - (sum / (data.length / 4)) ** 2);
+  };
+  const row = (step: number) => ({ a: cup, b: cup.right(step), c: cup.right(step * 2) });
+  assert.ok(Math.abs(paint(row(0.2)) - paint(row(4))) < 1, `${paint(row(0.2))} and ${paint(row(4))}`);
+});
+
 test("a kit whose floor lies too low hears about the floor, not about every wall", () => {
   const kit = (floor: number, hat = 0) => check(partsOf({ floor: box(2, 0.2, 2).up(0.1 + floor).left(3), wall: join(box(2, 3, 0.3).up(1.5), box(0.2, 0.2, 0.2).up(3.1 + hat)), pillar: box(0.5, 3, 0.5).up(1.5).right(3) }, "kit")).notes;
   assert.deepEqual(kit(0).filter((s) => /ground|air/.test(s)), []);

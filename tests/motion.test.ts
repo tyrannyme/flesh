@@ -98,6 +98,18 @@ test("what can't move says why, and what to write", () => {
   no(() => leg.morph("turn", (p) => p), /means something else in a clip/);
 });
 
+test("a foot that slides while it stands is told, and a step, a loop and a thing without bones are not", () => {
+  const foot = box(0.2, 0.1, 0.3).up(0.05);
+  const leg = box(0.1, 1, 0.1).up(0.6);
+  const to = (y: number, z: number) => ({ move: [0, y, z] as const });
+  const slid = (body: object, loop = false, bones: object = { Leg: { from: [0, 1, 0], to: [0, 0.1, 0] } }) =>
+    strays(moving({ body: join(foot, leg) }, { ...(bones ? { bones } : {}), clips: { sit: { loop, seconds: 2, pose: (t: number) => ({ [bones ? "Leg" : "body"]: (body as (t: number) => object)(t) }) } } } as never)).filter((s) => s.includes("over the ground"));
+  assert.match(slid((t: number) => to(0, 0.5 * t)).join(), /body slides 0\.\d+ m over the ground from 0 to/);
+  assert.deepEqual(slid((t: number) => to(0.2 * Math.abs(Math.sin(Math.PI * 4 * t)), 0.5 * t)), []);
+  assert.deepEqual(slid((t: number) => to(0, 0.5 * Math.sin(2 * Math.PI * t)), true), []);
+  assert.deepEqual(slid((t: number) => to(0, 0.5 * t), false, 0 as never), []);
+});
+
 test("feathers that a clip presses into one plane are told, and not those that only meet in passing", () => {
   const low = box(1, 0.1, 1).up(0.05).color("#223355");
   const top = box(0.5, 0.06, 0.5).up(0.09).color("#dd8844");
