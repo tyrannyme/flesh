@@ -183,7 +183,8 @@ export default finish({ body, door, glass, handle }, 0.4);
 
 `finish` paints the whole model in one picture: the grain of every part, soft shade where little light comes, and wear. The number is
 how much wear: 0 is new, 0.3 looked after, 0.5 used, 0.8 old. Wear is grime in corners and where parts meet, edges rubbed lighter, dirt near
-the ground, and dull spots on metal. Glass and what glows stay clean. `{ size: 512 }` makes a smaller picture for a small prop,
+the ground, and dull spots on metal. Glass and what glows stay clean. That is all the wear an old thing needs: paint no rust or dirt of your own
+all over it as well, only the one or two places that tell what happened, such as a dent or a drip under a bolt. `{ size: 512 }` makes a smaller picture for a small prop,
 and `{ seed: 3 }` moves the blotches. It comes after all colour and paint, and only `moving` goes around it. Leave it out only where the brief wants flat colour,
 such as a sign.
 
