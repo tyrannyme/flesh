@@ -331,6 +331,8 @@ still follows the bone it did, so write `shoe.flip().follow("RightFoot")`. Creat
 - **One way of shading for the whole model.** Either forms are smooth, with crisp edges only where something was cut, folded or put together, or
   all of it is in facets. Hair, a beard or leaves in facets on a smooth face look like two models. So leave `.flat()` out, but for a gem,
   a blade, or a model that says `.flat()` everywhere. And give what is smooth sides enough: 12 for a finger or a lock of hair, 16 for an arm, 24 for a head.
+- **One amount of detail everywhere.** If the horn has petals and a rolled rim, the record has its grooves and the box its mouldings. A rich part
+  beside a bare one looks unfinished: go around the model once and bring the poorest part up to the rest.
 - **Quiet surfaces, chosen shine.** Say what each part is made of and `finish` it, then paint only what is special. Broad areas stay
   calm, and one or two small things shine: eyes, a buckle, a wet stone.
 - **A character lives in its face and its pose.** Choose one feeling, and let brows, lids and mouth all say it, so that it reads from across a
