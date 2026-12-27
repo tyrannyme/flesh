@@ -398,9 +398,9 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
             let first = list[(i + 1) % count]
             let qa = out.vert(here.add(shift[last].mul(w)), v)
             let qb = out.vert(here.add(shift[first].mul(w)), v)
-            let dir = m.corner(after(m, owner, first)).sub(here).unit()
+            let edge = m.corner(after(m, owner, first)).sub(here)
             // Both ends went along the sides of what the edge ends against, and so does a notch.
-            let row = arc(mut out, qa, qb, if square { here } else { foot_between(out.mesh.at(qa), out.mesh.at(qb), here, dir, NOWHERE) }, steps, v, square)
+            let row = arc(mut out, qa, qb, if square { here } else { foot_between(out.mesh.at(qa), out.mesh.at(qb), here, edge, NOWHERE) }, steps, v, square)
             becomes_start[last] = becomes.len()
             becomes_count[last] = 1
             becomes.push(qa)
@@ -473,9 +473,10 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
                 same.reverse()
                 same
             } else {
-                let dir = m.corner(after(m, owner, first)).sub(here).unit()
-                let other = if cuts.len() == 2 && !open[r] { m.corner(after(m, owner, list[(cuts[1] + 1) % count])).sub(here).unit() } else { NOWHERE }
-                let foot = foot_between(out.mesh.at(qa), out.mesh.at(qb), here, dir, other)
+                let edge = m.corner(after(m, owner, first)).sub(here)
+                let next = if cuts.len() == 2 && !open[r] { m.corner(after(m, owner, list[(cuts[1] + 1) % count])).sub(here) } else { NOWHERE }
+                let foot = foot_between(out.mesh.at(qa), out.mesh.at(qb), here, edge, next)
+                let (dir, other) = (edge.unit(), next.unit())
                 if square {
                     // No farther along the edge than the two ends are together, or the notch goes out past a side that isn't cut.
                     let head = (if k > 0 { cuts[k - 1] + 1 } else if open[r] { 0 } else { cuts[cuts.len() - 1] + 1 }) % count
@@ -1022,12 +1023,12 @@ priv fn slide_to(m: Mesh, owner: [u64], c: u64, b: u64, free_out: bool) -> V3 {
 
 const NOWHERE: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
 
-/// The place on the edge from `here` along `dir` across from the middle between two points, or on the edge along `other` if it is on
-/// that side.
-priv fn foot_between(a: V3, b: V3, here: V3, dir: V3, other: V3) -> V3 {
-    let line = dir.sub(other).unit()
-    let far = a.add(b).mul(0.5).sub(here).dot(line)
-    here.add(if far > 0.0 { dir.mul(far) } else { other.mul(-far) })
+/// The place on `edge` from `here` across from the middle between two points, or on the edge `other` if it is on that side. No farther
+/// than that edge goes.
+priv fn foot_between(a: V3, b: V3, here: V3, edge: V3, other: V3) -> V3 {
+    let (dir, back) = (edge.unit(), other.unit())
+    let far = a.add(b).mul(0.5).sub(here).dot(dir.sub(back).unit())
+    here.add(if far > 0.0 { dir.mul(std.f64.min(far, edge.length())) } else { back.mul(std.f64.min(-far, other.length())) })
 }
 
 /// How much of `p`, a place on the faces between the corners `from` and `to` of a ring, goes along `dir`, the cut edge beside `from`. The
