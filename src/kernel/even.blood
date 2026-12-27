@@ -1,0 +1,1055 @@
+namespace flesh
+
+// Triangles of an even size, smaller where the skin curves more.
+//
+// Edges that are too long are cut in two, those too short shrink to a point, and others turn to the other two corners beside them, so
+// that about six meet at every point. Then each point goes to the middle of what is around it, and back onto the skin (Botsch and
+// Kobbelt, 2004). How long an edge should be follows from how much the skin bends there (Dunyach and others, 2013). Lines that must
+// stay, where the skin has an edge, where a colour ends, and along a mirror, only change along themselves.
+
+pub struct Weave {
+    at: Vec<V3>,
+    /// Which way the skin faces at each point.
+    up: Vec<V3>,
+    /// How long the edges at each point should be.
+    want: Vec<f64>,
+    /// 0 for a point that may go anywhere on the skin, 1 for one on a line, 2 for one that stays.
+    kind: Vec<u64>,
+    /// An edge that starts at each point.
+    out: Vec<u64>,
+    /// The three points of each triangle, `NONE` for one that is gone. An edge goes by the corner it starts at.
+    tri: Vec<u64>,
+    twin: Vec<u64>,
+    /// What kind of line each edge is on.
+    line: Vec<u64>,
+    label: Vec<u64>,
+    /// The low corner of the cell each point was born in.
+    cell: Vec<V3>,
+    /// Where the mirror stands, across x.
+    mirror: Option<f64>,
+    /// How long a side of a cell was.
+    grain: f64,
+}
+
+pub const NO_LINE: u64 = 0
+/// Along the mirror.
+pub const BORDER: u64 = 1
+/// Where the skin has an edge.
+pub const FOLD: u64 = 2
+/// Where a colour ends.
+pub const STAIN: u64 = 4
+
+@inline(always) @overflow(wrap) priv fn on(c: u64) -> u64 { if c % 3 == 2 { c - 2 } else { c + 1 } }
+@inline(always) @overflow(wrap) priv fn back(c: u64) -> u64 { if c % 3 == 0 { c + 2 } else { c - 1 } }
+
+/// Finds what is beside what, once the triangles are known. Edges with nothing beyond them lie along the mirror.
+@overflow(wrap) pub fn Weave.link(mut w: Weave) {
+    let n = w.tri.len()
+    let bare = Mesh { co: Vec.filled<f64>(w.at.len() * 3, 0.0), starts: [i * 3 for i in 0..(n / 3 + 1)], corners: w.tri.clone(), layers: [] }
+    w.twin = bare.twins()
+    w.out = Vec.filled<u64>(w.at.len(), NONE)
+    for c in 0..n {
+        w.out[w.tri[c]] = c
+        if w.twin[c] == NONE { w.line[c] = BORDER }
+    }
+    // Where parts of the skin touch in nothing but a point, each gets one of its own.
+    let seen = Vec.filled<bool>(n, false)
+    let fan = Vec.new<u64>()
+    for v in 0..w.at.len() {
+        let _open = w.fan(v, mut fan)
+        for h in fan { seen[h] = true }
+    }
+    for c in 0..n {
+        if seen[c] { continue }
+        let (v, k) = (w.tri[c], w.at.len())
+        w.at.push(w.at[v])
+        w.up.push(w.up[v])
+        w.want.push(w.want[v])
+        w.kind.push(w.kind[v])
+        w.cell.push(w.cell[if v < w.cell.len() { v } else { 0 }])
+        w.out.push(c)
+        let _open = w.fan(k, mut fan)
+        for h in fan {
+            seen[h] = true
+            w.tri[h] = k
+        }
+    }
+}
+
+/// What each point may do, from the lines that meet there.
+pub fn Weave.sort_points(mut w: Weave) {
+    let hems = Vec.filled<u64>(w.at.len(), 0u64)
+    for c in 0..w.tri.len() {
+        if w.tri[c] == NONE || w.line[c] == 0 || (w.twin[c] != NONE && w.twin[c] < c) { continue }
+        hems[w.tri[c]] = hems[w.tri[c]] + 1
+        hems[w.tri[on(c)]] = hems[w.tri[on(c)]] + 1
+    }
+    w.kind = [if h == 0 { 0u64 } else if h == 2 { 1u64 } else { 2u64 } for h in hems]
+    // A line that turns sharply has a corner there.
+    let first = Vec.filled<V3>(w.at.len(), v3(0.0, 0.0, 0.0))
+    for c in 0..w.tri.len() {
+        if w.tri[c] == NONE || w.line[c] & (FOLD | BORDER) == 0 || (w.twin[c] != NONE && w.twin[c] < c) { continue }
+        for (a, b) in [(w.tri[c], w.tri[on(c)]), (w.tri[on(c)], w.tri[c])] {
+            if w.kind[a] != 1 { continue }
+            let by = w.at[b].sub(w.at[a]).unit()
+            if first[a].dot(first[a]) == 0.0 { first[a] = by } else if first[a].dot(by) > -0.2 { w.kind[a] = 2 }
+        }
+    }
+}
+
+/// How much of a tip a point is: 0 on a plain, about 0.4 on the edge of a box, 0.6 at its corner and near 1 on a needle.
+@overflow(wrap) pub fn Weave.tip(w: Weave, v: u64, ring: [u64]) -> f64 {
+    let sum = v3(0.0, 0.0, 0.0)
+    for u in ring { sum = sum.add(w.at[u].sub(w.at[v]).unit()) }
+    sum.length() / greater(ring.len().to_f64(), 1.0)
+}
+
+/// The edges that start at `v`, one after another counter-clockwise. True when they don't go all the way round.
+@overflow(wrap) pub fn Weave.fan(w: Weave, v: u64, mut fan: Vec<u64>) -> bool {
+    fan.clear()
+    let c = w.out[v]
+    if c == NONE { return false }
+    let first = c
+    let open = false
+    while true {
+        let d = w.twin[c]
+        if d == NONE {
+            open = true
+            break
+        }
+        c = on(d)
+        if c == first { break }
+    }
+    first = c
+    while true {
+        fan.push(c)
+        c = w.twin[back(c)]
+        if c == NONE || c == first { break }
+    }
+    open
+}
+
+/// Whether a point lies on the mirror.
+@inline(always) pub fn Weave.mirrored(w: Weave, v: u64) -> bool { if w.mirror is .Some(x) { w.at[v].x == x } else { false } }
+
+/// Where a point goes when it is sent to `to`: one on the mirror stays there, and the others never come to it or past it.
+@inline(always) pub fn Weave.on_its_side(w: Weave, v: u64, to: V3) -> V3 {
+    if w.mirror is .Some(m) {
+        let was = w.at[v].x - m
+        if was == 0.0 { return v3(m, to.y, to.z) }
+        if (to.x - m) * was <= 0.0 { return v3(m + was * 0.25, to.y, to.z) }
+    }
+    to
+}
+
+/// The points beside `v`, from its edges.
+pub fn Weave.ring(w: Weave, fan: [u64], open: bool, mut out: Vec<u64>) {
+    out.clear()
+    for c in fan { out.push(w.tri[on(c)]) }
+    if open { out.push(w.tri[back(fan[fan.len() - 1])]) }
+}
+
+@inline(always) pub fn Weave.goal(w: Weave, a: u64, b: u64) -> f64 { (w.want[a] + w.want[b]) * 0.5 }
+
+/// Twice the area of a triangle, along the way it faces.
+@inline(always) pub fn Weave.face(w: Weave, t: u64) -> V3 {
+    let a = w.at[w.tri[t * 3]]
+    w.at[w.tri[t * 3 + 1]].sub(a).cross(w.at[w.tri[t * 3 + 2]].sub(a))
+}
+
+/// How even a triangle is: 1 when its sides are all as long, down to 0 for a line.
+@inline(always) pub fn evenness(a: V3, b: V3, c: V3) -> f64 {
+    let (x, y, z) = (b.sub(a), c.sub(b), a.sub(c))
+    let long = x.dot(x) + y.dot(y) + z.dot(z)
+    if long > 0.0 { x.cross(z).length() * 3.4641016151377544 / long } else { 0.0 }
+}
+
+/// Cuts edges that are too long in two.
+@overflow(wrap) pub fn Weave.cut_long(mut w: Weave) {
+    let n = w.tri.len()
+    let mid = Vec.filled<u64>(n, NONE)
+    let any = false
+    for c in 0..n {
+        let d = w.twin[c]
+        if w.tri[c] == NONE || (d != NONE && d < c) { continue }
+        let (a, b) = (w.tri[c], w.tri[on(c)])
+        if w.at[a].sub(w.at[b]).length() <= w.goal(a, b) * 1.3333 { continue }
+        any = true
+        mid[c] = w.at.len()
+        if d != NONE { mid[d] = w.at.len() }
+        w.at.push(w.at[a].add(w.at[b]).mul(0.5))
+        w.up.push(w.up[a].add(w.up[b]).unit())
+        w.want.push(w.goal(a, b))
+        w.kind.push(if w.line[c] != 0 { 1 } else { 0 })
+        w.out.push(NONE)
+    }
+    let tri = Vec.with_capacity<u64>(n * 2)
+    let line = Vec.with_capacity<u64>(n * 2)
+    let label = Vec.with_capacity<u64>(n)
+    for t in 0..(n / 3) {
+        if w.tri[t * 3] == NONE { continue }
+        let cuts = 0u64
+        for c in (t * 3)..(t * 3 + 3) { if mid[c] != NONE { cuts += 1 } }
+        // Turned, so that a single cut is on the first side and a single whole side is the last.
+        let c = t * 3
+        while (cuts == 1 && mid[c] == NONE) || (cuts == 2 && mid[back(c)] != NONE) { c += 1 }
+        let (a, b, e) = (w.tri[c], w.tri[on(c)], w.tri[back(c)])
+        let (p, q, r) = (mid[c], mid[on(c)], mid[back(c)])
+        let (i, j, k) = (w.line[c], w.line[on(c)], w.line[back(c)])
+        let parts: Vec<([u64; 3], [u64; 3])> = []
+        if cuts == 0 { parts.push(([a, b, e], [i, j, k])) }
+        if cuts == 1 {
+            parts.push(([a, p, e], [i, 0, k]))
+            parts.push(([p, b, e], [i, j, 0]))
+        }
+        if cuts == 2 {
+            parts.push(([p, b, q], [i, j, 0]))
+            if w.at[a].sub(w.at[q]).length() <= w.at[p].sub(w.at[e]).length() {
+                parts.push(([a, p, q], [i, 0, 0]))
+                parts.push(([a, q, e], [0, j, k]))
+            } else {
+                parts.push(([a, p, e], [i, 0, k]))
+                parts.push(([p, q, e], [0, j, 0]))
+            }
+        }
+        if cuts == 3 {
+            parts.push(([a, p, r], [i, 0, k]))
+            parts.push(([p, b, q], [i, j, 0]))
+            parts.push(([r, q, e], [0, j, k]))
+            parts.push(([p, q, r], [0, 0, 0]))
+        }
+        for x in parts {
+            for v in x.0 { tri.push(v) }
+            for l in x.1 { line.push(l) }
+            label.push(w.label[t])
+        }
+    }
+    w.tri = move tri
+    w.line = move line
+    w.label = move label
+    w.link()
+}
+
+/// Leaves out the triangles that are gone.
+@overflow(wrap) pub fn Weave.close_up(mut w: Weave) {
+    let n = 0u64
+    for t in 0..(w.tri.len() / 3) {
+        if w.tri[t * 3] == NONE { continue }
+        for k in 0..3u64 {
+            w.tri[n * 3 + k] = w.tri[t * 3 + k]
+            w.line[n * 3 + k] = w.line[t * 3 + k]
+        }
+        w.label[n] = w.label[t]
+        n += 1
+    }
+    w.tri.truncate(n * 3)
+    w.line.truncate(n * 3)
+    w.label.truncate(n)
+    w.link()
+}
+
+/// Shrinks edges that are too short to a point.
+/// `any` is for edges so short that it doesn't matter which lines their ends are on.
+@overflow(wrap) pub fn Weave.shrink_short(mut w: Weave, any: bool) {
+    let (fa, fb, ra, rb) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
+    for c in 0..w.tri.len() {
+        if w.tri[c] == NONE { continue }
+        let d = w.twin[c]
+        if d != NONE && d < c { continue }
+        let (a, b) = (w.tri[c], w.tri[on(c)])
+        let goal = w.goal(a, b)
+        let long = w.at[a].sub(w.at[b]).length()
+        if long >= goal * (if any { 0.5 } else { 0.8 }) { continue }
+        if any && long >= goal * 0.2 && !w.narrow(c / 3) && (d == NONE || !w.narrow(d / 3)) { continue }
+        let (i, j) = (w.kind[a], w.kind[b])
+        // Off a line only toward it, and on one only along it.
+        if !any && (w.line[c] == 0 && i > 0 && j > 0 || i == 2 && j == 2) { continue }
+        // What is on the mirror stays there, and nothing is drawn onto it.
+        if !any && w.mirrored(a) != w.mirrored(b) && (if w.mirrored(a) { i <= j && j > 0 } else { j <= i && i > 0 }) { continue }
+        let to = if i == j { w.at[a].add(w.at[b]).mul(0.5) } else if i > j { w.at[a] } else { w.at[b] }
+        let (oa, ob) = (w.fan(a, mut fa), w.fan(b, mut fb))
+        w.ring(fa, oa, mut ra)
+        w.ring(fb, ob, mut rb)
+        if w.mirrored(a) != w.mirrored(b) { to = if w.mirrored(a) { w.at[a] } else { w.at[b] } }
+        // Of two loose ends, the one on a tip stays, or tips would wear off.
+        let loose = i == 0 && j == 0
+        let (ta, tb): (f64, f64) = (if loose { w.tip(a, ra) } else { 0.0 }, if loose { w.tip(b, rb) } else { 0.0 })
+        if greater(ta, tb) > 0.35 { to = if ta >= tb { w.at[a] } else { w.at[b] } }
+        let ok = true
+        let both = 0u64
+        for x in ra { if rb.contains(x) { both += 1 } }
+        if both != (if d == NONE { 1 } else { 2 }) { continue }
+        for x in [w.tri[back(c)], if d == NONE { NONE } else { w.tri[back(d)] }] {
+            if x == NONE { continue }
+            let open = w.fan(x, mut rb)
+            if rb.len() < (if open { 3 } else { 4 }) { ok = false }
+        }
+        if !ok { continue }
+        w.ring(fb, ob, mut rb)
+        // No edge but those along the mirror has both ends on it: its other half would lie in the same place.
+        if w.mirrored(a) != w.mirrored(b) {
+            let on_a = w.mirrored(a)
+            for x in if on_a { rb.clone() } else { ra.clone() } {
+                if x != a && x != b && w.mirrored(x) && !(if on_a { ra.contains(x) } else { rb.contains(x) }) { ok = false }
+            }
+        }
+        for x in ra { if !any && x != b && w.at[x].sub(to).length() > w.goal(a, x) * 1.3333 { ok = false } }
+        for x in rb { if !any && x != a && w.at[x].sub(to).length() > w.goal(b, x) * 1.3333 { ok = false } }
+        if !ok { continue }
+        for (f, v) in [(fa.view_of(), a), (fb.view_of(), b)] {
+            for h in f {
+                let (x, y) = (w.tri[on(h)], w.tri[back(h)])
+                if x == a || x == b || y == a || y == b { continue }
+                let was = w.at[x].sub(w.at[v]).cross(w.at[y].sub(w.at[v]))
+                let is = w.at[x].sub(to).cross(w.at[y].sub(to))
+                if !(was.dot(is) > (if any { 0.2 } else { 0.7 }) * was.length() * is.length()) && !(any && (evenness(w.at[v], w.at[x], w.at[y]) < NEEDLE || w.over(h / 3))) || !any && evenness(to, w.at[x], w.at[y]) < 0.15 && evenness(w.at[v], w.at[x], w.at[y]) > 0.15 { ok = false }
+            }
+        }
+        if !ok { continue }
+        w.at[a] = to
+        w.up[a] = if i == j { w.up[a].add(w.up[b]).unit() } else if i > j { w.up[a] } else { w.up[b] }
+        w.want[a] = lesser(w.want[a], w.want[b])
+        w.kind[a] = std.num.max(i, j)
+        for h in fb { w.tri[h] = a }
+        w.out[b] = NONE
+        for e in [c, d] {
+            if e == NONE { continue }
+            // Its side from the one point and its side to the other become one edge.
+            let x = w.tri[back(e)]
+            let (g, h) = (w.twin[on(e)], w.twin[back(e)])
+            let l = w.line[on(e)] | w.line[back(e)]
+            if g != NONE {
+                w.twin[g] = h
+                w.line[g] = l
+            }
+            if h != NONE {
+                w.twin[h] = g
+                w.line[h] = l
+            }
+            w.out[x] = if g != NONE && w.tri[g] == x { g } else if h != NONE && w.tri[h] == x { h } else if g != NONE { on(g) } else { on(h) }
+            w.out[a] = if g != NONE && w.tri[g] == a { g } else if h != NONE && w.tri[h] == a { h } else if g != NONE { on(g) } else { on(h) }
+            for k in [e, on(e), back(e)] { w.tri[k] = NONE }
+        }
+    }
+}
+
+/// A triangle less even than this has no width to speak of.
+const NEEDLE: f64 = 0.12
+
+@inline(always) @overflow(wrap) pub fn Weave.narrow(w: Weave, t: u64) -> bool { evenness(w.at[w.tri[t * 3]], w.at[w.tri[t * 3 + 1]], w.at[w.tri[t * 3 + 2]]) < NEEDLE }
+
+/// Whether a triangle lies the wrong way round, as where two points of a line stand in the wrong order.
+@overflow(wrap) pub fn Weave.over(w: Weave, t: u64) -> bool {
+    let up = w.face(t)
+    up.dot(w.up[w.tri[t * 3]]) < 0.0 && up.dot(w.up[w.tri[t * 3 + 1]]) < 0.0 && up.dot(w.up[w.tri[t * 3 + 2]]) < 0.0
+}
+
+/// Takes away the needles: one with a point in the middle of its longest side by turning that side, and one with a side of next to
+/// nothing by closing that.
+@overflow(wrap) pub fn Weave.mend(mut w: Weave) {
+    let fan = Vec.new<u64>()
+    w.sweep_up()
+    let (was, before) = (NONE, NONE)
+    for _k in 0..16u64 {
+        let found = false
+        let many = 0u64
+        for t in 0..(w.tri.len() / 3) {
+            if w.tri[t * 3] == NONE { continue }
+            if w.mirror is .Some(m) {
+                // One that lies in the plane of the mirror is a wall that the other half has as well.
+                let flat = false
+                for c in (t * 3)..(t * 3 + 3) {
+                    let x = w.tri[back(c)]
+                    if w.tri[c] != NONE && w.twin[c] == NONE && !w.mirrored(x) && (w.at[x].x - m).abs() < w.want[x] * 0.03 {
+                        flat = w.lay(x)
+                        break
+                    }
+                }
+                if flat {
+                    found = true
+                    continue
+                }
+            }
+            let (p, q, r) = (w.at[w.tri[t * 3]], w.at[w.tri[t * 3 + 1]], w.at[w.tri[t * 3 + 2]])
+            let is = evenness(p, q, r)
+            if w.over(t) { found = true }
+            if is >= NEEDLE { continue }
+            found = true
+            many += 1
+            let (i, j, k) = (p.sub(q).length(), q.sub(r).length(), r.sub(p).length())
+            let c = t * 3 + (if i >= j && i >= k { 0 } else if j >= k { 1 } else { 2 })
+            let d = w.twin[c]
+            if d == NONE {
+                let _done = w.lay(w.tri[back(c)])
+                continue
+            }
+            let (a, b, x, y) = (w.tri[c], w.tri[on(c)], w.tri[back(c)], w.tri[back(d)])
+            // When the two corners lie in one place, the turned side is closed next.
+            let slit = w.at[x].sub(w.at[y]).length() < w.goal(x, y) * 0.2
+            if !slit && lesser(evenness(w.at[a], w.at[y], w.at[x]), evenness(w.at[b], w.at[x], w.at[y])) <= is * 1.01 { continue }
+            if w.mirrored(x) && w.mirrored(y) {
+                if slit { w.part(c) }
+                continue
+            }
+            // It must not turn the triangle beside it over.
+            let up = w.face(d / 3)
+            if !slit && w.at[y].sub(w.at[a]).cross(w.at[x].sub(w.at[a])).dot(up) <= 0.0 || !slit && w.at[x].sub(w.at[b]).cross(w.at[y].sub(w.at[b])).dot(up) <= 0.0 { continue }
+            let _open = w.fan(x, mut fan)
+            let there = false
+            for h in fan { if w.tri[on(h)] == y || w.tri[back(h)] == y { there = true } }
+            if there {
+                // The two are joined elsewhere: what lies between is cut off, and closes by itself.
+                let e = if w.at[x].sub(w.at[a]).dot(w.at[x].sub(w.at[a])) < w.at[x].sub(w.at[b]).dot(w.at[x].sub(w.at[b])) { a } else { b }
+                let _o = w.fan(e, mut fan)
+                if fan.len() > 3 { if e == a { w.cut_loop(x, a, y) } else { w.cut_loop(b, x, y) } }
+                continue
+            }
+            // A line along the long side goes through the point in its middle from now on.
+            let l = w.line[c]
+            w.line[c] = 0
+            w.line[d] = 0
+            w.swap(c)
+            for h in [back(c), d] {
+                w.line[h] = w.line[h] | l
+                if w.twin[h] != NONE { w.line[w.twin[h]] = w.line[w.twin[h]] | l }
+            }
+        }
+        let left = w.count()
+        if !found || many == was && left == before { break }
+        was = many
+        before = left
+        w.snip()
+        w.trim()
+        w.sweep_up()
+        w.sort_points()
+        w.shrink_short(true)
+        w.sort_points()
+    }
+    w.sweep_up()
+}
+
+/// Brings a point beside the mirror onto it, without the triangles that would then lie in its plane.
+@overflow(wrap) pub fn Weave.lay(mut w: Weave, x: u64) -> bool {
+    let fan = Vec.new<u64>()
+    let _open = w.fan(x, mut fan)
+    let gone = [w.twin[on(h)] == NONE for h in fan]
+    if !gone.contains(true) { return false }
+    // No edge that is left may have both ends on the mirror, but for those along it.
+    for i in 0..fan.len() {
+        let d = w.twin[fan[i]]
+        if gone[i] || d == NONE || !w.mirrored(w.tri[on(fan[i])]) { continue }
+        let beyond_gone = false
+        for j in 0..fan.len() { if gone[j] && fan[j] / 3 == d / 3 { beyond_gone = true } }
+        if !beyond_gone { return false }
+    }
+    for i in 0..fan.len() { if gone[i] { for h in [fan[i], on(fan[i]), back(fan[i])] { w.out[w.tri[h]] = NONE } } }
+    for i in 0..fan.len() { if gone[i] { for h in [fan[i], on(fan[i]), back(fan[i])] { w.tri[h] = NONE } } }
+    for i in 0..fan.len() {
+        if !gone[i] { continue }
+        for h in [fan[i], back(fan[i])] {
+            let d = w.twin[h]
+            if d == NONE || w.tri[d] == NONE { continue }
+            w.twin[d] = NONE
+            w.line[d] = w.line[d] | BORDER
+            w.out[w.tri[d]] = d
+            w.out[w.tri[on(d)]] = on(d)
+        }
+    }
+    if w.mirror is .Some(m) { w.at[x].x = m }
+    // What is left of it may be in several parts, each with a point of its own.
+    let seen = Vec.new<u64>()
+    let part = Vec.new<u64>()
+    for i in 0..fan.len() {
+        if gone[i] || seen.contains(fan[i]) { continue }
+        let k = x
+        if seen.len() > 0 {
+            k = w.at.len()
+            w.at.push(w.at[x])
+            w.up.push(w.up[x])
+            w.want.push(w.want[x])
+            w.kind.push(w.kind[x])
+            w.out.push(NONE)
+        }
+        w.out[k] = fan[i]
+        let _open = w.fan(k, mut part)
+        for h in part {
+            w.tri[h] = k
+            seen.push(h)
+        }
+    }
+    true
+}
+
+/// Closes gaps in the lines along the skin's edges: where turning brought two points of such lines together, their side is one as well.
+@overflow(wrap) pub fn Weave.join_folds(mut w: Weave) {
+    let folds = Vec.filled<bool>(w.at.len(), false)
+    for c in 0..w.tri.len() { if w.tri[c] != NONE && w.line[c] & FOLD != 0 {
+        folds[w.tri[c]] = true
+        folds[w.tri[on(c)]] = true
+    } }
+    let any = false
+    for c in 0..w.tri.len() {
+        let d = w.twin[c]
+        if w.tri[c] == NONE || d == NONE || d < c || w.line[c] & FOLD != 0 || !folds[w.tri[c]] || !folds[w.tri[on(c)]] { continue }
+        if w.kind[w.tri[c]] != 2 || w.kind[w.tri[on(c)]] != 2 || w.face(c / 3).unit().dot(w.face(d / 3).unit()) > 0.6 { continue }
+        w.line[c] = w.line[c] | FOLD
+        w.line[d] = w.line[d] | FOLD
+        any = true
+    }
+    if any { w.sort_points() }
+}
+
+/// Takes a strip of next to no width between two points on the mirror apart: the part on either side ends at the mirror by itself.
+@overflow(wrap) pub fn Weave.part(mut w: Weave, c: u64) {
+    let (p, q) = (on(c), on(w.twin[c]))
+    w.swap(c)
+    let m = w.at.len()
+    for v in [w.tri[q], w.tri[on(q)]] {
+        w.at.push(w.at[v])
+        w.up.push(w.up[v])
+        w.want.push(w.want[v])
+        w.kind.push(w.kind[v])
+        w.out.push(NONE)
+    }
+    for h in [p, q] {
+        w.twin[h] = NONE
+        w.line[h] = BORDER
+    }
+    // The first side keeps the two points, the other gets its own.
+    w.out[w.tri[p]] = p
+    w.out[w.tri[on(p)]] = on(p)
+    let fan = Vec.new<u64>()
+    for (k, h) in [(m, q), (m + 1, on(q))] {
+        w.out[k] = h
+        let _open = w.fan(k, mut fan)
+        for e in fan { w.tri[e] = k }
+    }
+}
+
+/// Cuts the skin where it is pinched: where the ends of an edge of next to nothing share a point that isn't in a triangle with both.
+/// Closing such an edge would put four triangles on one side. Both parts get a triangle over the cut, so both stay closed.
+@overflow(wrap) pub fn Weave.snip(mut w: Weave) {
+    let (fa, fb, ra, rb) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
+    for c in 0..w.tri.len() {
+        if w.tri[c] == NONE { continue }
+        let d = w.twin[c]
+        if d != NONE && d < c { continue }
+        let (a, b) = (w.tri[c], w.tri[on(c)])
+        if w.at[a].sub(w.at[b]).length() >= w.goal(a, b) * 0.2 { continue }
+        let (oa, ob) = (w.fan(a, mut fa), w.fan(b, mut fb))
+        w.ring(fa, oa, mut ra)
+        w.ring(fb, ob, mut rb)
+        let x = NONE
+        for v in ra { if x == NONE && rb.contains(v) && v != w.tri[back(c)] && (d == NONE || v != w.tri[back(d)]) { x = v } }
+        if x == NONE { continue }
+        w.cut_loop(a, b, x)
+    }
+}
+/// Cuts the skin along the three edges between `a`, `b` and `x`, and puts a triangle over the cut on either side.
+@overflow(wrap) pub fn Weave.cut_loop(mut w: Weave, a: u64, b: u64, x: u64) {
+    let (fa, fb, ra) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
+    let (_oa, _ob) = (w.fan(a, mut fa), w.fan(b, mut fb))
+    // The way round on the one side, and on the other.
+    let left: [u64; 3] = [w.edge_from(fa, b), w.edge_from(fb, x), w.edge_to(fa, x)]
+    let right: [u64; 3] = [w.edge_to(fa, b), w.edge_to(fb, x), w.edge_from(fa, x)]
+    if left[0] == NONE && left[1] == NONE && left[2] == NONE {
+        w.cut_loop(b, a, x)
+        return
+    }
+    // Where all of the way round lies on the mirror, there is nothing on the other side.
+    let whole = right[0] == NONE && right[1] == NONE && right[2] == NONE
+    let old: [u64; 3] = [a, b, x]
+    let n = w.tri.len()
+    let m = w.at.len()
+    for v in if whole { old[0..0] } else { old[0..3] } {
+        w.at.push(w.at[v])
+        w.up.push(w.up[v])
+        w.want.push(w.want[v])
+        w.kind.push(w.kind[v])
+        w.out.push(NONE)
+    }
+    for v in [b, a, x] { w.tri.push(v) }
+    if !whole { for v in [m, m + 1, m + 2] { w.tri.push(v) } }
+    // The first cap goes b, a, x: over the edges a to b, x to a and b to x.
+    for (k, h) in [(n, left[0]), (n + 1, left[2]), (n + 2, left[1]), (n + 3, right[0]), (n + 4, right[1]), (n + 5, right[2])] {
+        if whole && k >= n + 3 { break }
+        w.twin.push(h)
+        w.line.push(if h == NONE { BORDER } else { w.line[h] & (FOLD | STAIN) })
+        if h != NONE {
+            w.twin[h] = k
+            w.line[h] = w.line[h] & (FOLD | STAIN)
+        }
+    }
+    w.label.push(w.label[(if left[0] != NONE { left[0] } else if left[1] != NONE { left[1] } else { left[2] }) / 3])
+    if !whole { w.label.push(w.label[(if right[0] != NONE { right[0] } else if right[1] != NONE { right[1] } else { right[2] }) / 3]) }
+    w.out[b] = n
+    w.out[a] = n + 1
+    w.out[x] = n + 2
+    for k in 0..(if whole { 0u64 } else { 3 }) {
+        w.out[m + k] = n + 3 + k
+        let _open = w.fan(m + k, mut fa)
+        for h in fa { w.tri[h] = m + k }
+    }
+    // What no longer reaches the mirror stands off it.
+    for v in [a, b, x, m, m + 1, m + 2] {
+        if v >= w.at.len() || !w.mirrored(v) || w.fan(v, mut fa) { continue }
+        w.ring(fa, false, mut ra)
+        let sum = 0.0f64
+        for u in ra { sum = sum + w.at[u].x - w.at[v].x }
+        w.at[v].x = w.at[v].x + (if sum < 0.0 { -0.05 } else { 0.05 }) * w.want[v]
+    }
+}
+/// Takes away points with three triangles, one of them a needle or with next to nothing on its far side: the tips of fins without width.
+@overflow(wrap) pub fn Weave.trim(mut w: Weave) {
+    let fan = Vec.new<u64>()
+    for v in 0..w.at.len() {
+        if w.out[v] == NONE || w.fan(v, mut fan) || fan.len() != 3 { continue }
+        let (a, b, x) = (w.tri[on(fan[0])], w.tri[on(fan[1])], w.tri[on(fan[2])])
+        let thin = false
+        for (i, j) in [(a, b), (b, x), (x, a)] { if w.at[i].sub(w.at[j]).length() < w.goal(i, j) * 0.2 { thin = true } }
+        for h in fan { if w.narrow(h / 3) { thin = true } }
+        // With a triangle on the other side already, all of it is a flake, which is swept up.
+        let (p, q, r) = (w.twin[on(fan[0])], w.twin[on(fan[1])], w.twin[on(fan[2])])
+        if !thin || p != NONE && q != NONE && r != NONE && p / 3 == q / 3 && q / 3 == r / 3 { continue }
+        let was: [u64; 3] = [p, q, r]
+        let two = NONE
+        for k in 0..3u64 { if was[k] != NONE && was[(k + 1) % 3] != NONE && was[k] / 3 == was[(k + 1) % 3] / 3 { two = k } }
+        let lines: [u64; 3] = [w.line[on(fan[0])], w.line[on(fan[1])], w.line[on(fan[2])]]
+        let t = fan[0] / 3 * 3
+        for h in fan { for k in 0..3u64 { w.tri[h / 3 * 3 + k] = NONE } }
+        w.out[v] = NONE
+        // With two sides on one triangle beyond, that one goes as well, and its last side meets the third.
+        if two != NONE {
+            let far = was[two] / 3
+            let g = NONE
+            for h in (far * 3)..(far * 3 + 3) { if h != was[two] && h != was[(two + 1) % 3] { g = w.twin[h] } }
+            let h = was[(two + 2) % 3]
+            let l = lines[(two + 2) % 3]
+            for k in 0..3u64 {
+                w.out[w.tri[far * 3 + k]] = NONE
+                w.tri[far * 3 + k] = NONE
+            }
+            for (i, j) in [(g, h), (h, g)] {
+                if i == NONE { continue }
+                w.twin[i] = j
+                w.line[i] = if j == NONE { BORDER } else { w.line[i] | l }
+                w.out[w.tri[i]] = i
+                w.out[w.tri[on(i)]] = on(i)
+            }
+            continue
+        }
+        for (k, u, h) in [(0u64, a, p), (1, b, q), (2, x, r)] {
+            w.tri[t + k] = u
+            w.twin[t + k] = h
+            w.line[t + k] = lines[k]
+            if h != NONE { w.twin[h] = t + k }
+            w.out[u] = t + k
+        }
+    }
+}
+/// The edge from the middle of a fan to `x`, and the one from `x` to the middle.
+@overflow(wrap) priv fn Weave.edge_from(w: Weave, fan: [u64], x: u64) -> u64 {
+    for h in fan { if w.tri[on(h)] == x { return h } }
+    NONE
+}
+@overflow(wrap) priv fn Weave.edge_to(w: Weave, fan: [u64], x: u64) -> u64 {
+    for h in fan { if w.tri[back(h)] == x { return back(h) } }
+    NONE
+}
+
+/// Takes away the pieces that are no larger than a cell was, flakes and bubbles: crumbs beside the skin.
+@overflow(wrap) pub fn Weave.sweep_up(mut w: Weave) {
+    let up = [v for v in 0..w.at.len()]
+    for c in 0..w.tri.len() {
+        if w.tri[c] == NONE { continue }
+        let (a, b) = (top_of(mut up, w.tri[c]), top_of(mut up, w.tri[on(c)]))
+        up[b] = a
+    }
+    let (low, high) = (w.at.clone(), w.at.clone())
+    // How many triangles each piece has, and how even the worst one is.
+    let (many, worst) = (Vec.filled<u64>(w.at.len(), 0u64), Vec.filled<f64>(w.at.len(), 1.0))
+    // And how much it holds, below 0 for a bubble inside: seen from the mirror, where a half is open.
+    let holds = Vec.filled<f64>(w.at.len(), 0.0)
+    let from = v3(if w.mirror is .Some(x) { x } else { 0.0 }, 0.0, 0.0)
+    for t in 0..(w.tri.len() / 3) {
+        if w.tri[t * 3] == NONE { continue }
+        let r = top_of(mut up, w.tri[t * 3])
+        many[r] = many[r] + 1
+        holds[r] = holds[r] + w.at[w.tri[t * 3]].sub(from).dot(w.face(t))
+        worst[r] = lesser(worst[r], evenness(w.at[w.tri[t * 3]], w.at[w.tri[t * 3 + 1]], w.at[w.tri[t * 3 + 2]]))
+    }
+    for v in 0..w.at.len() {
+        let t = top_of(mut up, v)
+        low[t] = low[t].least(w.at[v])
+        high[t] = high[t].most(w.at[v])
+    }
+    // Six times a hundredth of a cell: what holds less is a flake.
+    let least = w.grain * w.grain * w.grain * 0.06
+    for t in 0..(w.tri.len() / 3) {
+        if w.tri[t * 3] == NONE { continue }
+        let r = top_of(mut up, w.tri[t * 3])
+        if holds[r] > least && high[r].sub(low[r]).length() >= w.grain * 1.4 && (many[r] > 4 || many[r] > 2 && worst[r] >= NEEDLE) { continue }
+        for c in (t * 3)..(t * 3 + 3) {
+            w.out[w.tri[c]] = NONE
+            w.tri[c] = NONE
+        }
+    }
+}
+
+/// Turns edges, so that points have about six of them, or so that the narrowest triangle beside each is less narrow.
+@overflow(wrap) pub fn Weave.turn(mut w: Weave, by_shape: bool) {
+    let many = Vec.filled<i64>(w.at.len(), 0i64)
+    for c in 0..w.tri.len() {
+        if w.tri[c] == NONE { continue }
+        many[w.tri[c]] = many[w.tri[c]] + 1
+        // Along the mirror, the other half has as many again.
+        if w.line[c] & BORDER != 0 { for v in [w.tri[c], w.tri[on(c)]] { many[v] = many[v] + 1 } }
+    }
+    let fan = Vec.new<u64>()
+    for c in 0..w.tri.len() {
+        let d = w.twin[c]
+        if w.tri[c] == NONE || d == NONE || d < c || w.line[c] != 0 { continue }
+        let (a, b, x, y) = (w.tri[c], w.tri[on(c)], w.tri[back(c)], w.tri[back(d)])
+        let (p, q, r, s) = (w.at[a], w.at[b], w.at[x], w.at[y])
+        let was = lesser(evenness(p, q, r), evenness(q, p, s))
+        let is = lesser(evenness(p, s, r), evenness(q, r, s))
+        if by_shape { if is <= was * 1.0001 { continue } } else {
+            let off = odd(many[a]) + odd(many[b]) + odd(many[x]) + odd(many[y])
+            let then = odd(many[a] - 1) + odd(many[b] - 1) + odd(many[x] + 1) + odd(many[y] + 1)
+            if then >= off || is < 0.3 && is < was { continue }
+        }
+        if many[a] < 4 || many[b] < 4 || w.mirrored(x) && w.mirrored(y) { continue }
+        let (m, n) = (q.sub(p).cross(r.sub(p)).unit(), p.sub(q).cross(s.sub(q)).unit())
+        let (i, j) = (s.sub(p).cross(r.sub(p)).unit(), r.sub(q).cross(s.sub(q)).unit())
+        // It may bend the skin no more than it is bent.
+        let mean = w.up[a].add(w.up[b]).add(w.up[x]).add(w.up[y]).unit()
+        let least = lesser(lesser(m.dot(mean), n.dot(mean)), 0.9)
+        if i.dot(mean) < least || j.dot(mean) < least || i.dot(j) < lesser(m.dot(n), 0.8) { continue }
+        let _open = w.fan(x, mut fan)
+        let there = false
+        for h in fan { if w.tri[on(h)] == y || w.tri[back(h)] == y { there = true } }
+        if there { continue }
+        w.swap(c)
+        many[a] = many[a] - 1
+        many[b] = many[b] - 1
+        many[x] = many[x] + 1
+        many[y] = many[y] + 1
+    }
+}
+/// Turns the edge at corner `c` to the other two points of the triangles beside it.
+@overflow(wrap) pub fn Weave.swap(mut w: Weave, c: u64) {
+    let d = w.twin[c]
+    let (a, b, x, y) = (w.tri[c], w.tri[on(c)], w.tri[back(c)], w.tri[back(d)])
+    let (n1, p1, n2, p2) = (on(c), back(c), on(d), back(d))
+    let (g, h) = (w.twin[n1], w.twin[n2])
+    let (lg, lh) = (w.line[n1], w.line[n2])
+    w.tri[n1] = y
+    w.tri[n2] = x
+    w.twin[c] = h
+    if h != NONE { w.twin[h] = c }
+    w.line[c] = lh
+    w.twin[d] = g
+    if g != NONE { w.twin[g] = d }
+    w.line[d] = lg
+    w.twin[n1] = n2
+    w.twin[n2] = n1
+    w.line[n1] = 0
+    w.line[n2] = 0
+    w.out[a] = c
+    w.out[b] = d
+    w.out[x] = p1
+    w.out[y] = p2
+}
+@inline(always) @overflow(wrap) priv fn odd(n: i64) -> i64 { (n - 6) * (n - 6) }
+
+/// Moves each point to the middle of the triangles around it, along the skin, and lands it there again.
+@overflow(wrap) pub fn Weave.settle(mut w: Weave, clay: Clay, much: f64, times: u64) {
+    let to = w.at.clone()
+    let (fan, near, ring) = (Vec.new<u64>(), Vec.new<Touch>(), Vec.new<u64>())
+    for v in 0..w.at.len() {
+        if w.out[v] == NONE || w.kind[v] == 2 { continue }
+        let p = w.at[v]
+        let open = w.fan(v, mut fan)
+        w.ring(fan, open, mut ring)
+        let much = much * (if w.kind[v] == 0 { std.f64.clamp(2.0 - w.tip(v, ring) * 4.0, 0.0, 1.0) } else { 1.0 })
+        if w.kind[v] == 0 {
+            let (sum, all) = (v3(0.0, 0.0, 0.0), 0.0f64)
+            for c in fan {
+                let (x, y) = (w.tri[on(c)], w.tri[back(c)])
+                let (q, r) = (w.at[x], w.at[y])
+                let s = w.want[v] + w.want[x] + w.want[y]
+                let share = q.sub(p).cross(r.sub(p)).length() / (s * s)
+                sum = sum.add(p.add(q).add(r).mul(share / 3.0))
+                all = all + share
+            }
+            if all > 0.0 {
+                let by = sum.mul(1.0 / all).sub(p).mul(much)
+                to[v] = p.add(by.sub(w.up[v].mul(by.dot(w.up[v]))))
+            }
+            let (q, up) = clay.land(to[v], w.want[v] * 0.5, times, mut near)
+            to[v] = q
+            if up.dot(up) > 0.0 { w.up[v] = up }
+            continue
+        }
+        // Along its line, half way between the two beside it.
+        let ends: [V3; 2] = [p, p]
+        let kind = 0u64
+        let (left, right) = (v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0))
+        let n = 0u64
+        for c in fan {
+            if w.line[c] != 0 {
+                if n < 2 { ends[n] = w.at[w.tri[on(c)]] }
+                n += 1
+                kind = w.line[c]
+            } else {
+                let by = w.at[w.tri[on(c)]].sub(p).unit()
+                if n == 1 { left = left.add(by) } else { right = right.add(by) }
+            }
+            if w.line[back(c)] != 0 && w.twin[back(c)] == NONE && n < 2 {
+                ends[n] = w.at[w.tri[back(c)]]
+                n += 1
+            }
+        }
+        let (e, g) = (ends[0].sub(p), ends[1].sub(p))
+        let along = ends[1].sub(ends[0]).unit()
+        let place = p.add(along.mul((e.dot(along) / greater(w.want[v], 1.0e-300) + g.dot(along) / greater(w.want[v], 1.0e-300)) * 0.5 * much * w.want[v]))
+        // Colours end in a line without corners.
+        if kind == STAIN { place = place.add(ends[0].add(ends[1]).mul(0.5).sub(place).mul(0.5)) }
+        if kind == FOLD {
+            let small = w.want[v] * 0.1
+            let (q1, n1) = clay.land(place.add(left.unit().mul(small)), w.want[v] * 0.5, 2, mut near)
+            let (q2, n2) = clay.land(place.add(right.unit().mul(small)), w.want[v] * 0.5, 2, mut near)
+            let c = n1.dot(n2)
+            if c.abs() < 0.97 {
+                let (x, y) = (n1.dot(q1.sub(place)), n2.dot(q2.sub(place)))
+                let by = n1.mul((x - c * y) / (1.0 - c * c)).add(n2.mul((y - c * x) / (1.0 - c * c)))
+                if by.length() < w.want[v] * 0.5 { place = place.add(by) }
+                w.up[v] = n1.add(n2).unit()
+                to[v] = place
+                continue
+            }
+        }
+        let (q, up) = clay.land(place, w.want[v] * 0.5, times, mut near)
+        to[v] = q
+        if up.dot(up) > 0.0 { w.up[v] = up }
+        if kind == STAIN && near.len() > 1 {
+            // Toward where the two nearest shapes are as near.
+            let (i, j) = (NONE, NONE)
+            for k in 0..near.len() {
+                if i == NONE || near[k].far < near[i].far {
+                    j = i
+                    i = k
+                } else if j == NONE || near[k].far < near[j].far { j = k }
+            }
+            let by = near[i].up.sub(near[j].up)
+            by = by.sub(up.mul(by.dot(up)))
+            let gap = near[j].far - near[i].far
+            if by.dot(by) > 0.01 && gap < w.want[v] {
+                let (q, up) = clay.land(to[v].add(by.mul(gap / by.dot(by))), w.want[v] * 0.5, times, mut near)
+                if q.sub(p).length() < w.want[v] {
+                    to[v] = q
+                    if up.dot(up) > 0.0 { w.up[v] = up }
+                }
+            }
+        }
+        if kind == BORDER { if w.mirror is .Some(x) {
+            to[v].x = x
+            w.up[v] = v3(0.0, w.up[v].y, w.up[v].z).unit()
+        } }
+    }
+    for v in 0..to.len() { to[v] = w.on_its_side(v, to[v]) }
+    // Where that would turn a triangle over, its points stay for now.
+    let old = w.at.clone()
+    w.at = move to
+    for _again in 0..3u64 {
+        let any = false
+        for t in 0..(w.tri.len() / 3) {
+            if w.tri[t * 3] == NONE { continue }
+            let (a, b, c) = (w.tri[t * 3], w.tri[t * 3 + 1], w.tri[t * 3 + 2])
+            let was = old[b].sub(old[a]).cross(old[c].sub(old[a]))
+            // One that was the wrong way round may turn back.
+            if w.face(t).dot(was) > 0.0 || was.dot(w.up[a].add(w.up[b]).add(w.up[c])) < 0.0 && w.face(t).length() > 0.0 { continue }
+            any = true
+            for v in [a, b, c] { w.at[v] = old[v] }
+        }
+        if !any { break }
+    }
+}
+
+/// How many triangles there are.
+pub fn Weave.count(w: Weave) -> u64 {
+    let n = 0u64
+    for t in 0..(w.tri.len() / 3) { if w.tri[t * 3] != NONE { n += 1 } }
+    n
+}
+
+/// Says how long edges should be: `off` is how far the middle of one may lie under the skin.
+@overflow(wrap) pub fn Weave.sizes(w: Weave, bends: [f64], off: f64, least: f64, most: f64) -> Vec<f64> {
+    let out = [std.f64.clamp(std.f64.sqrt(8.0 * off / greater(b, 1.0e-9)), least, most) for b in bends]
+    // No size changes faster than this along the way.
+    for _k in 0..60u64 {
+        let any = false
+        for c in 0..w.tri.len() {
+            let (a, b) = (w.tri[c], w.tri[on(c)])
+            let far = out[a] + w.at[a].sub(w.at[b]).length() * 0.35
+            if out[b] > far * 1.001 {
+                out[b] = far
+                any = true
+            }
+            let far = out[b] + w.at[a].sub(w.at[b]).length() * 0.35
+            if out[a] > far * 1.001 {
+                out[a] = far
+                any = true
+            }
+        }
+        if !any { break }
+    }
+    out
+}
+
+/// How many triangles those sizes make.
+@overflow(wrap) pub fn Weave.guess(w: Weave, want: [f64]) -> f64 {
+    let sum = 0.0f64
+    for t in 0..(w.tri.len() / 3) {
+        let s = (want[w.tri[t * 3]] + want[w.tri[t * 3 + 1]] + want[w.tri[t * 3 + 2]]) / 3.0
+        sum = sum + w.face(t).length() * 0.5 / (s * s * 0.4330127)
+    }
+    sum
+}
+
+/// How much the skin bends at each point: how much its edges turn, by their length.
+@overflow(wrap) pub fn Weave.bends(w: Weave) -> Vec<f64> {
+    let out = Vec.filled<f64>(w.at.len(), 0.0)
+    for c in 0..w.tri.len() {
+        let (a, b) = (w.tri[c], w.tri[on(c)])
+        // Where the skin has an edge, there is no one way it faces.
+        if w.kind[a] == 2 || w.kind[b] == 2 || w.line[c] & FOLD != 0 { continue }
+        let along = w.at[a].sub(w.at[b])
+        let long = along.length()
+        if !(long > 0.0) { continue }
+        let turn = w.up[a].sub(w.up[b])
+        if turn.dot(turn) > 1.0 { continue }
+        let bend = (turn.dot(along) / (long * long)).abs()
+        out[a] = greater(out[a], bend)
+        out[b] = greater(out[b], bend)
+    }
+    // A single point says little.
+    for _k in 0..3u64 {
+        let (sum, n) = (Vec.filled<f64>(out.len(), 0.0), Vec.filled<f64>(out.len(), 0.0))
+        for c in 0..w.tri.len() {
+            let (a, b) = (w.tri[c], w.tri[on(c)])
+            sum[a] = sum[a] + out[b]
+            n[a] = n[a] + 1.0
+        }
+        for v in 0..out.len() { if n[v] > 0.0 { out[v] = (out[v] + sum[v] / n[v]) * 0.5 } }
+    }
+    out
+}
+
+/// Takes the edges off where shapes meet, as clay has none there: the flat end of an arm sinks into the shoulder. Bumps go, and what is
+/// round keeps its size, since each step inward is followed by one outward (Taubin, 1995).
+@overflow(wrap) pub fn Weave.soothe(mut w: Weave, clay: Clay) {
+    let near = Vec.new<Touch>()
+    let (much, wide) = (Vec.filled<f64>(w.at.len(), 0.0), Vec.filled<f64>(w.at.len(), 0.0))
+    let times = 0u64
+    for v in 0..w.at.len() {
+        if w.out[v] == NONE || w.kind[v] == 2 { continue }
+        clay.near(w.at[v], clay.reach * 1.6, mut near)
+        let (x, r) = clay.between(near)
+        let steps = r / w.want[v]
+        much[v] = x * lesser(steps, 1.0)
+        wide[v] = r
+        if x > 0.0 { times = std.num.max(times, std.num.min((steps * steps * 2.5).to_u64() + 2, 30)) }
+    }
+    if times == 0 { return }
+    let was = w.at.clone()
+    let (fan, ring) = (Vec.new<u64>(), Vec.new<u64>())
+    // What is beside each point stays the same all through.
+    let (first, beside): (Vec<u64>, Vec<u64>) = ([0], [])
+    for v in 0..w.at.len() {
+        if w.out[v] != NONE && much[v] > 0.0 {
+            let open = w.fan(v, mut fan)
+            let only_mirror = w.mirrored(v)
+            for c in fan { if (w.line[c] | w.line[back(c)]) & (FOLD | STAIN) != 0 { only_mirror = false } }
+            if w.kind[v] == 0 || only_mirror {
+                w.ring(fan, open, mut ring)
+                for u in ring {
+                    beside.push(u)
+                    // What is beside the mirror is on its other side as well.
+                    if only_mirror && !w.mirrored(u) { beside.push(u) }
+                }
+            } else {
+                for c in fan {
+                    if w.line[c] != 0 { beside.push(w.tri[on(c)]) }
+                    if w.line[back(c)] != 0 && w.twin[back(c)] == NONE { beside.push(w.tri[back(c)]) }
+                }
+            }
+        }
+        first.push(beside.len())
+    }
+    for k in 0..(times * 2) {
+        let step = if k % 2 == 0 { 0.6f64 } else { -0.62 }
+        let next = w.at.clone()
+        for v in 0..w.at.len() {
+            let n = first[v + 1] - first[v]
+            if n == 0 { continue }
+            let sum = v3(0.0, 0.0, 0.0)
+            for i in first[v]..first[v + 1] { sum = sum.add(w.at[beside[i]]) }
+            next[v] = w.at[v].add(sum.mul(1.0 / n.to_f64()).sub(w.at[v]).mul(step * much[v]))
+            next[v] = w.on_its_side(v, next[v])
+        }
+        w.at = move next
+    }
+    for v in 0..w.at.len() {
+        let by = w.at[v].sub(was[v])
+        let (long, most) = (by.length(), wide[v] * 0.4)
+        if long > most { w.at[v] = w.on_its_side(v, was[v].add(by.mul(most / long))) }
+    }
+}
+
+/// Makes the triangles even. `off` is how far they may lie under the skin, and `many` how many there should be at most, 0 for as many as
+/// that takes.
+@overflow(wrap) pub fn Weave.even(mut w: Weave, clay: Clay, off: f64, many: u64, least: f64, most: f64) {
+    w.close_up()
+    let bends = w.bends()
+    let much = off
+    if many > 0 {
+        let goal = many.to_f64() * 0.93
+        let (low, high) = (off * 1.0e-5, off * 1.0e5)
+        // Larger ones than usual only when there may be so few.
+        let wide = if w.guess(w.sizes(bends, high, least * 0.5, most)) > goal { most * 4.0 } else { most }
+        for _k in 0..16u64 {
+            much = std.f64.sqrt(low * high)
+            if w.guess(w.sizes(bends, much, least * 0.5, wide)) > goal { low = much } else { high = much }
+        }
+        w.want = w.sizes(bends, much, least * 0.5, wide)
+    } else { w.want = w.sizes(bends, much, least, most) }
+    for k in 0..6u64 {
+        w.cut_long()
+        w.shrink_short(false)
+        if k < 3 { w.shrink_short(false) }
+        w.turn(false)
+        w.mend()
+        w.join_folds()
+        w.settle(clay, 0.8, 1)
+    }
+    for _k in 0..14u64 {
+        let n = w.count()
+        if many == 0 || n <= many { break }
+        let more = std.f64.sqrt(n.to_f64() / many.to_f64()) * 1.02
+        for v in 0..w.want.len() { w.want[v] = w.want[v] * more }
+        w.shrink_short(false)
+        w.turn(false)
+        w.mend()
+        w.settle(clay, 0.8, 1)
+    }
+    for _k in 0..3u64 {
+        w.turn(true)
+        w.settle(clay, 0.5, 2)
+    }
+    w.soothe(clay)
+    w.mend()
+    w.turn(true)
+    w.join_folds()
+    w.sweep_up()
+}

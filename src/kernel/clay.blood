@@ -1,0 +1,519 @@
+namespace flesh
+
+// How far a place is from shapes that flow into each other as clay does.
+//
+// Each shape gives its own distance and the way it faces there. Where a place is nearer than the radius to two or more, a ball of that
+// radius is rolled into the hollow between them until it touches them all, as a finger smooths clay: the skin is where the ball ends.
+// For two walls that stand square this is the round union known from distance functions (Hart, 1996, for the functions). Taking into
+// account the way they face keeps two that run on into each other from swelling where they meet (Gourmel and others, 2013, for the
+// idea). It is one sum over all shapes, so their order doesn't matter.
+//
+// A shape of facets that is shaded round counts as round: its triangles are bent the way their normals say (Vlachos and others, 2001).
+
+/// One of the shapes, as triangles.
+pub struct Lump {
+    corners: Vec<[V3; 3]>,
+    tree: Boxes,
+    /// The normals at the corners of each triangle, of itself, and of its three sides with what is beyond them.
+    soft: Vec<[V3; 3]>,
+    flat: Vec<V3>,
+    beside: Vec<[V3; 3]>,
+    around: Vec<[V3; 3]>,
+    /// How the line from corner `k` to the next one, and to the one before, leaves the straight one.
+    bulge: Vec<[V3; 6]>,
+    /// Which way the surface beyond side `k` faces at the start and at the end of the side.
+    beyond: Vec<[V3; 6]>,
+    /// Whether side `k` is an edge, and whether corner `k` lies on one.
+    hard: Vec<[bool; 3]>,
+    /// Whether the skin turns away over a hard side, as over the rim of a drum.
+    ridge: Vec<[bool; 3]>,
+    tip: Vec<[bool; 3]>,
+    /// The corners of the mesh they come from.
+    from: Vec<[u64; 3]>,
+    /// Where colours and materials run on without a line between.
+    patch: Vec<u64>,
+    low: V3,
+    high: V3,
+    /// How far the round form may stand out from the facets.
+    swell: f64,
+    radius: f64,
+    /// Has a radius of its own, not that of all.
+    own: bool,
+}
+
+/// What one shape is like from some place.
+@derive(Copy)
+pub struct Touch { skin: u64, far: f64, up: V3, tri: u64, share: [f64; 3] }
+
+/// How far a place is from all together, which way that grows fastest, and how fast.
+@derive(Copy)
+pub struct Depth { far: f64, up: V3, slope: f64 }
+
+pub struct Clay {
+    skins: Vec<Lump>,
+    /// The shapes without a radius of their own first, and then those with the widest.
+    order: Vec<u64>,
+    radius: f64,
+    /// The widest radius of all.
+    reach: f64,
+    size: f64,
+}
+
+/// A bend of a side is no more than this much of its length: normals set by hand can say anything.
+const BENT: f64 = 0.5
+
+/// The shapes, one after another in `m`: `counts` is how many faces each has, `radii` its radius, below 0 for that of all.
+@overflow(wrap) pub fn clay(m: Mesh, counts: [u64], radii: [f64], radius: f64) -> Clay {
+    let soft = m.corner_normals()
+    let runs = m.smooth_edges()
+    let twin = m.twins()
+    let owner = m.owners()
+    let flat = m.normals()
+    let whole = m.triangles()
+    let patch = m.patches(twin)
+    let skins = Vec.new<Lump>()
+    let (low, high) = (v3(FAR, FAR, FAR), v3(-FAR, -FAR, -FAR))
+    let first = 0u64
+    let next = 0u64
+    let reach = 0.0f64
+    // What the faces around each point say together, so that it is known on which side of them a place is (Bærentzen and Aanæs, 2005).
+    let all = Vec.filled<V3>(m.verts(), v3(0.0, 0.0, 0.0))
+    let rim = Vec.filled<bool>(m.verts(), false)
+    for c in 0..m.corners.len() {
+        let f = owner[c]
+        let (d, e) = (after(m, owner, c), before(m, owner, c))
+        let (a, b) = (m.corner(d).sub(m.corner(c)).unit(), m.corner(e).sub(m.corner(c)).unit())
+        let v = m.corners[c]
+        all[v] = all[v].add(flat[f].mul(std.f64.acos(std.f64.clamp(a.dot(b), -1.0, 1.0))))
+        if !runs[c] {
+            rim[v] = true
+            rim[m.corners[d]] = true
+        }
+    }
+    for s in 0..counts.len() {
+        let to = first + counts[s]
+        let was = Vec.new<u64>()
+        while next < whole.len() && owner[whole[next]] < to {
+            was.push(whole[next])
+            next += 1
+        }
+        let tri = facing_out(m, was.clone())
+        let n = tri.len() / 3
+        let own = radii[s] >= 0.0
+        let r = if own { radii[s] } else { radius }
+        reach = greater(reach, r)
+        let k = Lump {
+            corners: Vec.with_capacity<[V3; 3]>(n), tree: Boxes.new([], [], []), soft: Vec.with_capacity<[V3; 3]>(n), flat: Vec.with_capacity<V3>(n),
+            beside: Vec.with_capacity<[V3; 3]>(n), around: Vec.with_capacity<[V3; 3]>(n), bulge: Vec.with_capacity<[V3; 6]>(n), beyond: Vec.with_capacity<[V3; 6]>(n), hard: Vec.with_capacity<[bool; 3]>(n), ridge: Vec.with_capacity<[bool; 3]>(n),
+            tip: Vec.with_capacity<[bool; 3]>(n), from: Vec.with_capacity<[u64; 3]>(n), patch: Vec.with_capacity<u64>(n), low: v3(FAR, FAR, FAR), high: v3(-FAR, -FAR, -FAR), swell: 0.0,
+            radius: r, own: own,
+        }
+        let (lows, highs) = (Vec.with_capacity<V3>(n), Vec.with_capacity<V3>(n))
+        for t in 0..n {
+            let c: [u64; 3] = [tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2]]
+            let way = if c[1] == was[t * 3 + 1] { 1.0f64 } else { -1.0 }
+            let y: [V3; 3] = [m.corner(c[0]), m.corner(c[1]), m.corner(c[2])]
+            let up = y[1].sub(y[0]).cross(y[2].sub(y[0])).unit()
+            let none = v3(0.0, 0.0, 0.0)
+            let bulge: [V3; 6] = [none; 6]
+            let beyond: [V3; 6] = [up; 6]
+            let hard: [bool; 3] = [false; 3]
+            let ridge: [bool; 3] = [false; 3]
+            let beside: [V3; 3] = [up; 3]
+            for i in 0..3u64 {
+                let j = (i + 1) % 3
+                // The side as the mesh has it, or nothing where a face was cut.
+                let e = if after(m, owner, c[i]) == c[j] { c[i] } else if after(m, owner, c[j]) == c[i] { c[j] } else { NONE }
+                for (a, b, slot) in [(i, j, i * 2), (j, i, j * 2 + 1)] {
+                    let along = y[b].sub(y[a])
+                    let here = soft[c[a]]
+                    let bend = here.mul(0.0 - here.dot(along))
+                    if e != NONE && !runs[e] && twin[e] != NONE {
+                        // Along an edge the line goes where both sides do.
+                        let there = soft[if e == c[a] { after(m, owner, twin[e]) } else { twin[e] }]
+                        beyond[if a == i { i * 2 } else { i * 2 + 1 }] = there.mul(way)
+                        let t2 = here.cross(there)
+                        if t2.dot(t2) > 1.0e-6 {
+                            let u = t2.unit()
+                            bend = u.mul(u.dot(along)).sub(along)
+                        }
+                    }
+                    let (long, most) = (bend.length(), along.length() * BENT)
+                    bulge[slot] = if long > most { bend.mul(most / long) } else { bend }
+                }
+                if e != NONE {
+                    hard[i] = !runs[e]
+                    if twin[e] != NONE {
+                        let there = flat[owner[twin[e]]].mul(way)
+                        beside[i] = up.add(there)
+                        // The way into this face from the side: what is beyond looks away from it.
+                        ridge[i] = hard[i] && up.cross(y[j].sub(y[i])).dot(there) < 0.0
+                    }
+                }
+            }
+            k.corners.push(y)
+            k.soft.push([soft[c[0]].mul(way), soft[c[1]].mul(way), soft[c[2]].mul(way)])
+            k.flat.push(up)
+            k.beside.push(beside)
+            k.around.push([all[m.corners[c[0]]].mul(way), all[m.corners[c[1]]].mul(way), all[m.corners[c[2]]].mul(way)])
+            k.bulge.push(bulge)
+            for b in bulge { k.swell = greater(k.swell, b.length()) }
+            k.beyond.push(beyond)
+            k.hard.push(hard)
+            k.ridge.push(ridge)
+            k.tip.push([rim[m.corners[c[0]]], rim[m.corners[c[1]]], rim[m.corners[c[2]]]])
+            k.from.push(c)
+            k.patch.push(patch[owner[c[0]]])
+            lows.push(y[0].least(y[1]).least(y[2]))
+            highs.push(y[0].most(y[1]).most(y[2]))
+            k.low = k.low.least(lows[t])
+            k.high = k.high.most(highs[t])
+        }
+        k.tree = Boxes.new(move lows, move highs, k.patch)
+        low = low.least(k.low)
+        high = high.most(k.high)
+        skins.push(move k)
+        first = to
+    }
+    let out = Clay { skins: move skins, order: [i for i in 0..counts.len()], radius: radius, reach: reach, size: high.sub(low).length() }
+    // By what each is, not by which was given first.
+    let rank = [(s.own, s.radius, s.low, s.high, s.corners.len()) for s in out.skins]
+    out.order.sort_by { (a: u64, b: u64) -> std.Ordering =>
+        let (p, q) = (rank[a], rank[b])
+        if p.0 != q.0 { return p.0.cmp(q.0) }
+        for (x, y) in [(q.1, p.1), (p.2.x, q.2.x), (p.2.y, q.2.y), (p.2.z, q.2.z), (p.3.x, q.3.x), (p.3.y, q.3.y), (p.3.z, q.3.z)] {
+            if x < y { return .Less }
+            if x > y { return .Greater }
+        }
+        if p.4 != q.4 { p.4.cmp(q.4) } else { a.cmp(b) }
+    }
+    out
+}
+
+/// Whether two corners have one colour. `color` is the layer that says so.
+@overflow(wrap) priv fn Mesh.tinted(m: Mesh, color: u64, c: u64, d: u64) -> bool {
+    if color == NONE { return true }
+    for k in 0..4u64 { if (m.layers[color].data[c * 4 + k] - m.layers[color].data[d * 4 + k]).abs() > 1.0e-6 { return false } }
+    true
+}
+
+/// For each face, the first of those that its colours and its material run on to.
+@overflow(wrap) pub fn Mesh.patches(m: Mesh, twin: [u64]) -> Vec<u64> {
+    let owner = m.owners()
+    let up = [f for f in 0..m.faces()]
+    let made = m.find(MATERIAL)
+    let color = if m.find(COLOR) is .Some(l) { l } else { NONE }
+    for c in 0..twin.len() {
+        let d = twin[c]
+        if d == NONE || d < c { continue }
+        let (f, g) = (owner[c], owner[d])
+        if made is .Some(l) { if m.layers[l].data[f] != m.layers[l].data[g] { continue } }
+        if !m.tinted(color, c, after(m, owner, d)) || !m.tinted(color, after(m, owner, c), d) { continue }
+        let (a, b) = (top_of(mut up, f), top_of(mut up, g))
+        if a < b { up[b] = a } else { up[a] = b }
+    }
+    let out = [top_of(mut up, f) for f in 0..m.faces()]
+    // Two of one colour and one material are the same to the eye.
+    let one = Vec.filled<bool>(m.faces(), true)
+    for f in 0..m.faces() { for c in m.starts[f]..m.starts[f + 1] { if !m.tinted(color, c, m.starts[out[f]]) { one[out[f]] = false } } }
+    let same_ = [f for f in 0..m.faces()]
+    let seen = Vec.new<u64>()
+    for f in 0..m.faces() {
+        if out[f] != f || !one[f] { continue }
+        for g in seen {
+            if same_[f] != f || !m.tinted(color, m.starts[f], m.starts[g]) { continue }
+            if made is .Some(l) { if m.layers[l].data[f] != m.layers[l].data[g] { continue } }
+            same_[f] = g
+        }
+        if same_[f] == f && seen.len() < 4096 { seen.push(f) }
+    }
+    [same_[p] for p in out]
+}
+
+/// The nearest place on a shape, less than `most` away. `inside` says whether this place is within it, where that is known.
+@overflow(wrap) pub fn Lump.touch(s: Lump, which: u64, p: V3, most: f64, inside: Option<bool>) -> Option<Touch> {
+    if s.tree.nearest(s.corners, p, most) is .Some(found) { .Some(s.touch_at(which, p, found, inside)) } else { .None }
+}
+
+@overflow(wrap) pub fn Lump.touch_at(s: Lump, which: u64, p: V3, found: Found, inside: Option<bool>) -> Touch {
+    let t = found.tri
+    let y = s.corners[t]
+    let part = within(p, y[0], y[1], y[2])
+    let l: [f64; 3] = [greater(1.0 - part.b - part.c, 0.0), part.b, part.c]
+    // On a face, on side `k`, or on corner `k`.
+    let zero = 0u64
+    for x in l { if x < 1.0e-12 { zero += 1 } }
+    let k = 0u64
+    if zero == 1 { k = if l[2] < 1.0e-12 { 0 } else if l[0] < 1.0e-12 { 1 } else { 2 } }
+    if zero > 1 { k = if l[0] > 0.5 { 0 } else if l[1] > 0.5 { 1 } else { 2 } }
+    let up = s.flat[t]
+    let off = p.sub(found.at)
+    let side = if zero == 0 { up } else if zero == 1 { s.beside[t][k] } else { s.around[t][k] }
+    let out = off.dot(side) >= 0.0
+    let way = if zero == 0 || found.far <= 1.0e-9 * s.high.sub(s.low).length() { up } else { off.mul((if out { 1.0 } else { -1.0 }) / found.far) }
+    let bend = v3(0.0, 0.0, 0.0)
+    let b = s.bulge[t]
+    if zero < 2 {
+        for i in 0..3u64 {
+            let j = (i + 1) % 3
+            let h = (i + 2) % 3
+            bend = bend.add(b[i * 2].mul(l[i] * l[i] * l[j])).add(b[i * 2 + 1].mul(l[i] * l[i] * l[h]))
+        }
+        if zero == 0 {
+            let mid = b[0].add(b[1]).add(b[2]).add(b[3]).add(b[4]).add(b[5])
+            bend = bend.add(mid.mul(0.5 * l[0] * l[1] * l[2]))
+        }
+    }
+    let within_ = if inside is .Some(x) { x } else { !out }
+    let far = (if within_ { 0.0 - found.far } else { found.far }) - bend.dot(way)
+    if zero == 1 && s.hard[t][k] && (inside is .None || !within_) {
+        // On the bent edge itself, with the surface on both sides of it going on from there.
+        let (i, j) = (k, (k + 1) % 3)
+        let (one, two) = (s.soft[t][i].mul(l[i]).add(s.soft[t][j].mul(l[j])).unit(), s.beyond[t][k * 2].mul(l[i]).add(s.beyond[t][k * 2 + 1].mul(l[j])).unit())
+        let line = one.cross(two).unit()
+        let (a, b) = (line.cross(one), two.cross(line))
+        if a.dot(two) > 0.1 {
+            let q = off.sub(bend)
+            let (x, y) = (q.dot(a), q.dot(b))
+            let (g, h) = (q.dot(one), q.dot(two))
+            if x > 0.0 && y > 0.0 && g > 0.0 && h > 0.0 {
+                let r = q.sub(line.mul(q.dot(line)))
+                let long = r.length()
+                return Touch { skin: which, far: long, up: if long > 0.0 { r.mul(1.0 / long) } else { one.add(two).unit() }, tri: t, share: l }
+            }
+            // A little beside the wedge, one side goes on. Far from it neither says anything, as where the skin crosses itself.
+            if greater(g, h) > q.length() * 0.7 || found.far < s.corners[t][i].sub(s.corners[t][j]).length() * 0.25 {
+                return if g >= h { Touch { skin: which, far: g, up: one, tri: t, share: l } } else { Touch { skin: which, far: h, up: two, tri: t, share: l } }
+            }
+        }
+    }
+    // A side stands for a curve that lies a little outside it. In the sliver between them the face beyond the ridge counts as well.
+    if zero == 0 { for i in 0..3u64 {
+        if !s.ridge[t][i] { continue }
+        let j = (i + 1) % 3
+        let along = y[j].sub(y[i])
+        let u = std.f64.clamp(p.sub(y[i]).dot(along) / along.dot(along), 0.0, 1.0)
+        let v = 1.0 - u
+        let bent = b[i * 2].mul(v * v * u).add(b[j * 2 + 1].mul(u * u * v))
+        let q = p.sub(y[i]).sub(along.mul(u)).sub(bent)
+        if q.dot(q) > bent.dot(bent) * 16.0 { continue }
+        let (one, two) = (s.soft[t][i].mul(v).add(s.soft[t][j].mul(u)).unit(), s.beyond[t][i * 2].mul(v).add(s.beyond[t][i * 2 + 1].mul(u)).unit())
+        let line = one.cross(two).unit()
+        let (g, h) = (q.dot(one), q.dot(two))
+        if g > 0.0 && h > 0.0 && q.dot(line.cross(one)) > 0.0 && q.dot(two.cross(line)) > 0.0 {
+            let r = q.sub(line.mul(q.dot(line)))
+            let long = r.length()
+            return Touch { skin: which, far: long, up: r.mul(1.0 / long), tri: t, share: l }
+        }
+        if h > g && h > far { return Touch { skin: which, far: h, up: two, tri: t, share: l } }
+    } }
+    let edge = zero == 1 && s.hard[t][k] || zero > 1 && s.tip[t][k]
+    let n = if edge { way } else { s.soft[t][0].mul(l[0]).add(s.soft[t][1].mul(l[1])).add(s.soft[t][2].mul(l[2])).unit() }
+    Touch { skin: which, far: far, up: if n.dot(n) > 0.0 { n } else { up }, tri: t, share: l }
+}
+
+/// How much each of some walls holds the ball that touches them, from how far it is into each and how much two of them face the same
+/// way. What it adds up to is the ball's own radius, squared.
+@overflow(wrap) priv fn pushes(deep: [f64], alike: [f64], mut out: Vec<f64>) -> f64 {
+    let n = deep.len()
+    out.clear()
+    for _i in 0..n { out.push(0.0) }
+    if n == 1 {
+        out[0] = deep[0]
+        return deep[0] * deep[0]
+    }
+    if n == 2 {
+        let c = alike[1]
+        let (x, y) = (deep[0] - c * deep[1], deep[1] - c * deep[0])
+        if y <= 0.0 { out[0] = deep[0] } else if x <= 0.0 { out[1] = deep[1] } else {
+            let s = 1.0 / (1.0 - c * c)
+            out[0] = x * s
+            out[1] = y * s
+        }
+        return out[0] * deep[0] + out[1] * deep[1]
+    }
+    // The most over every one, two or three of them that all hold: more than three never hold a ball at once.
+    let best = 0.0f64
+    let from: [u64; 3] = [NONE, NONE, NONE]
+    let much: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..n {
+        if deep[i] * deep[i] > best {
+            best = deep[i] * deep[i]
+            from = [i, NONE, NONE]
+            much = [deep[i], 0.0, 0.0]
+        }
+        for j in (i + 1)..n {
+            let c = alike[i * n + j]
+            let s = 1.0 / (1.0 - c * c)
+            let (x, y) = ((deep[i] - c * deep[j]) * s, (deep[j] - c * deep[i]) * s)
+            if x > 0.0 && y > 0.0 && x * deep[i] + y * deep[j] > best {
+                best = x * deep[i] + y * deep[j]
+                from = [i, j, NONE]
+                much = [x, y, 0.0]
+            }
+            for k in (j + 1)..n {
+                let (a, b) = (alike[i * n + k], alike[j * n + k])
+                let all = 1.0 + 2.0 * a * b * c - a * a - b * b - c * c
+                if all < 1.0e-6 { continue }
+                let (p, q, r) = (deep[i], deep[j], deep[k])
+                let x = ((1.0 - b * b) * p + (a * b - c) * q + (b * c - a) * r) / all
+                let y = ((a * b - c) * p + (1.0 - a * a) * q + (a * c - b) * r) / all
+                let z = ((b * c - a) * p + (a * c - b) * q + (1.0 - c * c) * r) / all
+                if x > 0.0 && y > 0.0 && z > 0.0 && x * p + y * q + z * r > best {
+                    best = x * p + y * q + z * r
+                    from = [i, j, k]
+                    much = [x, y, z]
+                }
+            }
+        }
+    }
+    for i in 0..3u64 { if from[i] != NONE { out[from[i]] = much[i] } }
+    best
+}
+
+/// Two walls that face alike by more than this are one.
+const ALONG: f64 = 0.995
+
+/// Of two walls, how much of what one holds the other holds too, from the cosine between them. Two that look at each other across a gap
+/// don't pull together, or an arm would grow to the hip it hangs beside.
+@inline(always) priv fn facing(c: f64) -> f64 { lesser(if c < 0.0 { c * c } else { c }, ALONG) }
+
+/// Some shapes together, at one place.
+@overflow(wrap) priv fn meet_all(near: [Touch], r: f64) -> Depth {
+    let first = 0u64
+    for i in 0..near.len() { if near[i].far < near[first].far { first = i } }
+    let least = near[first]
+    let alone = Depth { far: least.far, up: least.up, slope: 1.0 }
+    let deep = Vec.new<f64>()
+    let ups = Vec.new<V3>()
+    // The nearest first.
+    let last = -1.0e300f64
+    let left = 0u64
+    for t in near { if t.far < r { left += 1 } }
+    if left < 2 { return alone }
+    let used = Vec.filled<bool>(near.len(), false)
+    for _k in 0..left {
+        let best = NONE
+        for i in 0..near.len() { if !used[i] && near[i].far < r && (best == NONE || near[i].far < near[best].far) { best = i } }
+        used[best] = true
+        deep.push(r - near[best].far)
+        ups.push(near[best].up)
+    }
+    let alike = Vec.with_capacity<f64>(left * left)
+    for a in ups { for b in ups { alike.push(facing(a.dot(b))) } }
+    let hold = Vec.new<f64>()
+    let sum = pushes(deep, alike, mut hold)
+    let ball = std.f64.sqrt(sum)
+    if !(ball > 0.0) { return alone }
+    let up = v3(0.0, 0.0, 0.0)
+    for i in 0..left { up = up.add(ups[i].mul(hold[i])) }
+    let long = up.length()
+    if !(long > 1.0e-9 * ball) { return Depth { far: r - ball, up: least.up, slope: 0.0 } }
+    Depth { far: r - ball, up: up.mul(1.0 / long), slope: long / ball }
+}
+
+/// All shapes together, from what each is like there. `near` has them in the order of `Clay.order`.
+pub fn Clay.meet(c: Clay, near: [Touch]) -> Depth {
+    let group = Vec.with_capacity<Touch>(near.len())
+    let sum = Depth { far: FAR, up: v3(0.0, 1.0, 0.0), slope: 1.0 }
+    let i = 0u64
+    while i < near.len() {
+        let s = near[i].skin
+        let (own, r) = (c.skins[s].own, c.skins[s].radius)
+        group.clear()
+        while i < near.len() && c.skins[near[i].skin].own == own && c.skins[near[i].skin].radius == r {
+            group.push(near[i])
+            i += 1
+        }
+        if sum.far < FAR { group.push(Touch { skin: NONE, far: sum.far, up: sum.up, tri: 0, share: [1.0, 0.0, 0.0] }) }
+        sum = meet_all(group, r)
+    }
+    sum
+}
+
+/// Looks at every shape less than `most` from a place.
+@overflow(wrap) pub fn Clay.near(c: Clay, p: V3, most: f64, mut near: Vec<Touch>) {
+    near.clear()
+    for s in c.order {
+        if c.skins[s].touch(s, p, most, .None) is .Some(t) { near.push(t) }
+    }
+}
+
+/// How far a place near the skin is from it.
+pub fn Clay.spot(c: Clay, p: V3, slack: f64, mut near: Vec<Touch>) -> Option<Depth> {
+    c.near(p, c.reach + slack, mut near)
+    if near.len() == 0 { return .None }
+    .Some(c.meet(near))
+}
+
+/// Brings a place onto the skin, no further than `most` away, and says which way the skin faces there.
+pub fn Clay.land(c: Clay, from: V3, most: f64, times: u64, mut near: Vec<Touch>) -> (V3, V3) {
+    let p = from
+    let up = v3(0.0, 0.0, 0.0)
+    for k in 0..times {
+        if c.spot(p, most, mut near) is .Some(s) {
+            up = s.up
+            if s.far.abs() < c.size * 1.0e-9 { break }
+            let to = p.sub(s.up.mul(s.far / greater(s.slope, 0.4)))
+            let off = to.sub(from)
+            let long = off.length()
+            p = if long > most { from.add(off.mul(most / long)) } else { to }
+            if s.far.abs() < c.size * 1.0e-6 { break }
+        } else { break }
+    }
+    (p, up)
+}
+
+/// How far a place is into where two shapes meet, 1 in the middle of it and 0 where only one is near, and how wide they flow there.
+@overflow(wrap) pub fn Clay.between(c: Clay, near: [Touch]) -> (f64, f64) {
+    let first = 0u64
+    for i in 0..near.len() { if near[i].far < near[first].far { first = i } }
+    let (much, wide) = (0.0f64, 0.0f64)
+    for i in 0..near.len() {
+        if i == first { continue }
+        let (a, b) = (near[first].skin, near[i].skin)
+        let (p, q) = (c.skins[a].radius, c.skins[b].radius)
+        let r = if c.skins[a].own == c.skins[b].own { lesser(p, q) } else if c.skins[a].own { p } else { q }
+        if !(r > 0.0) { continue }
+        let x = std.f64.clamp(1.5 - (near[i].far - near[first].far) / r, 0.0, 1.0)
+        if x * r > much * wide {
+            much = x
+            wide = r
+        }
+    }
+    (much, wide)
+}
+
+/// How much of each shape's colour a place takes: all of the nearest, and where another comes to the surface less than `fade` from
+/// there, some of that. Nothing of what lies beneath.
+@overflow(wrap) pub fn mingle(near: [Touch], fade: f64, mut out: Vec<f64>) {
+    out.clear()
+    let first = 0u64
+    for i in 0..near.len() {
+        out.push(0.0)
+        if near[i].far < near[first].far { first = i }
+    }
+    if near.len() == 0 { return }
+    let least = near[first].far
+    let (deep, which) = (Vec.new<f64>(), Vec.new<u64>())
+    for i in 0..near.len() {
+        if near[i].far - least < fade || i == first {
+            deep.push(greater(fade - near[i].far + least, 0.0))
+            which.push(i)
+        }
+    }
+    if which.len() < 2 {
+        out[first] = 1.0
+        return
+    }
+    let alike = Vec.new<f64>()
+    for a in which { for b in which {
+        let c = std.f64.clamp(near[a].up.dot(near[b].up), 0.0, ALONG)
+        alike.push(c * c)
+    } }
+    let hold = Vec.new<f64>()
+    let _all = pushes(deep, alike, mut hold)
+    let sum = 0.0f64
+    for x in hold { sum = sum + x }
+    for i in 0..which.len() { out[which[i]] = hold[i] / sum }
+}

@@ -36,3 +36,15 @@ test "a shape laid over a corner goes on, whatever way it comes" {
 }
 
 test "two triangles back to back on the same corners can be laid on another shape" { assert judge_case("drape", 512871) == "" }
+
+test "shapes blended into one skin lose nothing, keep their distance and stay whole" {
+    for seed in 0..12u64 { assert !faulty(judge_case("blend", seed)) }
+}
+
+test "a blended skin doesn't tear, and keeps its tips" {
+    for seed in [44u64, 48, 51, 91, 96, 122] { assert !faulty(judge_case("blend", seed)) }
+}
+
+test "a blended skin has no needles along the mirror" {
+    for seed in [113u64, 158, 1032, 1093, 5013] { assert !faulty(judge_case("blend", seed)) }
+}

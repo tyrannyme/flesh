@@ -117,6 +117,7 @@ const CARD: i32 = 57
 const CROWN: i32 = 58
 const LIT: i32 = 59
 const LED: i32 = 60
+const BLENDED: i32 = 61
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -298,6 +299,19 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let m = r.mesh()
             let made = remesh(m, step)
             out.i.push(made.trouble)
+            out.mesh(made.mesh)
+        }
+        BLENDED => {
+            let n = r.count()
+            let want = r.count()
+            let counts = Vec.with_capacity<u64>(n)
+            for _i in 0..n { counts.push(r.count()) }
+            let radius = r.num()
+            let fade = r.num()
+            let radii = r.nums(n)
+            let made = blended(r.mesh(), counts, radii, radius, fade, want)
+            out.i.push(made.trouble)
+            out.i.push(made.which.to_i32())
             out.mesh(made.mesh)
         }
         RELAX => {

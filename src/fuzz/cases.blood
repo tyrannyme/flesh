@@ -2,11 +2,12 @@ namespace fuzz
 
 // Random meshes for the operations that take one mesh and give one, and what must be true of what they give.
 
-pub const OPERATIONS: str = "subdivide simplify remesh drape relax shaded weighted unwrap notch"
+pub const OPERATIONS: str = "subdivide simplify remesh drape relax shaded weighted unwrap notch blend"
 
 /// What went wrong with an operation on a random mesh, or nothing. What starts with `refused` is an answer that names a reason, and
 /// `nothing to judge` is a case without a shape.
 pub fn judge_case(operation: str, seed: u64) -> str {
+    if operation == "blend" { return judge_blend(seed) }
     let (m, d) = case_of(seed)
     if m.faces() == 0 { return "nothing to judge: empty" }
     let was = About.of(m)
@@ -230,6 +231,170 @@ fn judge_remesh(mut d: Dice, m: flesh.Mesh, was: About) -> str {
     let tri = m.triangles()
     if made.mesh.verts() * tri.len() < 30000000 {
         for v in 0..made.mesh.verts() { if off_from(made.mesh.at(v), m, tri) > step { return if was.closed { "skin where there was none" } else { "skin over a hole" } } }
+    }
+    ""
+}
+
+/// Random shapes, flowing into each other. Half of them are the same on both sides of a mirror.
+pub fn blend_of(seed: u64) -> (flesh.Mesh, Vec<u64>, Vec<f64>, f64, f64, u64, bool) {
+    let d = Dice { state: seed ^ 0x51ED270B9D2F1A37 }
+    let _warm = d.next()
+    let shapes = shapes_of(seed)
+    if d.pick(3) == 0 { for s in shapes_of(seed ^ 0x77777) { shapes.push(s.clone()) } }
+    let mirrored = d.pick(2) == 0
+    if mirrored {
+        for i in 0..shapes.len() {
+            let other = shapes[i].clone()
+            for v in 0..other.verts() { other.co[v * 3] = 0.0 - other.co[v * 3] }
+            for f in 0..other.faces() {
+                let (a, b) = (other.starts[f], other.starts[f + 1])
+                for k in 0..((b - a) / 2) {
+                    let x = other.corners[a + k]
+                    other.corners[a + k] = other.corners[b - 1 - k]
+                    other.corners[b - 1 - k] = x
+                }
+            }
+            shapes.push(move other)
+        }
+    }
+    let all = flesh.Mesh.empty()
+    let counts = Vec.new<u64>()
+    let radii = Vec.new<f64>()
+    for s in shapes {
+        counts.push(s.faces())
+        all = joined(all, s)
+    }
+    for i in 0..counts.len() { radii.push(if d.pick(4) == 0 { d.real(0.0, 1.0) } else { -1.0 }) }
+    let big = if all.faces() > 0 { About.of(all).big } else { 1.0 }
+    let radius = if d.pick(8) == 0 { 0.0 } else { big * d.real(0.005, 0.12) }
+    for i in 0..radii.len() { if radii[i] >= 0.0 { radii[i] = if d.pick(4) == 0 { 0.0 } else { radii[i] * big * 0.12 } } }
+    if mirrored { for i in 0..(counts.len() / 2) { radii[i + counts.len() / 2] = radii[i] } }
+    let want = if d.pick(3) == 0 { 200 + d.pick(6000) } else { 0 }
+    let fade = if d.pick(3) == 0 { 0.0 } else { radius }
+    if all.faces() > 0 {
+        let data = Vec.new<f64>()
+        let ink = [d.real(0.0, 1.0) for _k in 0..(counts.len() * 4)]
+        for s in 0..counts.len() { for _k in 0..shapes[s].corners.len() { for i in 0..4u64 { data.push(ink[s * 4 + i]) } } }
+        all.layers.push(flesh.Layer { id: flesh.COLOR, on: 2, width: 4, mixes: true, data: move data })
+        // By its place in its own shape, so that both sides of a mirror say the same.
+        let made = Vec.new<f64>()
+        for n in counts { for f in 0..n { made.push(if f % 7 < 3 { 1.0 } else { 0.0 }) } }
+        if d.pick(3) == 0 { all.layers.push(flesh.Layer { id: flesh.MATERIAL, on: 1, width: 1, mixes: false, data: move made }) }
+    }
+    (move all, move counts, move radii, radius, fade, want, mirrored)
+}
+
+/// The triangles of a mesh in a tree, to ask how far a place is from them.
+struct Sides { corners: Vec<[flesh.V3; 3]>, tree: flesh.Boxes }
+fn Sides.of(m: flesh.Mesh, tri: [u64]) -> Sides {
+    let corners: Vec<[flesh.V3; 3]> = []
+    for t in 0..(tri.len() / 3) { corners.push([m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2])]) }
+    let tree = flesh.Boxes.new([y[0].least(y[1]).least(y[2]) for y in corners], [y[0].most(y[1]).most(y[2]) for y in corners], [0 for _y in corners])
+    Sides { corners: move corners, tree: move tree }
+}
+fn Sides.far(s: Sides, p: flesh.V3) -> f64 { if s.tree.nearest(s.corners, p, 1.0e300) is .Some(f) { f.far } else { 1.0e300 } }
+
+/// Whether a place lies inside a shape, its own or another, by how much of all around it they take up (Van Oosterom and Strackee, 1983).
+fn within_any(m: flesh.Mesh, p: flesh.V3) -> bool { turns(m, 0, m.faces(), p) > 0.5 }
+/// How many times faces `a` to `b` go around a place.
+fn turns(m: flesh.Mesh, a: u64, b: u64, p: flesh.V3) -> f64 {
+    let sum = 0.0f64
+    for f in a..b {
+        let x = m.corner(m.starts[f]).sub(p)
+        for c in (m.starts[f] + 1)..(m.starts[f + 1] - 1) {
+            let (y, z) = (m.corner(c).sub(p), m.corner(c + 1).sub(p))
+            let (i, j, k) = (x.length(), y.length(), z.length())
+            sum += std.f64.atan2(x.dot(y.cross(z)), i * j * k + x.dot(y) * k + y.dot(z) * i + z.dot(x) * j)
+        }
+    }
+    sum / (std.f64.PI * 2.0)
+}
+/// Whether the skin of a shape goes through itself, so that its nearest side doesn't say what is inside.
+fn crosses(m: flesh.Mesh, counts: [u64], shape: u64, s: flesh.Lump) -> bool {
+    let first = 0u64
+    for i in 0..shape { first += counts[i] }
+    let wide = s.high.sub(s.low)
+    for i in 0..1000u64 {
+        let p = s.low.add(flesh.v3(wide.x * ((i % 10).to_f64() * 0.13 - 0.08), wide.y * ((i / 10 % 10).to_f64() * 0.13 - 0.08), wide.z * ((i / 100).to_f64() * 0.13 - 0.08)))
+        let n = turns(m, first, first + counts[shape], p)
+        if s.touch(shape, p, 1.0e300, .None) is .Some(t) { if t.far.abs() > wide.length() * 0.05 && (n.abs() > 0.5) != (t.far < 0.0) { return true } }
+    }
+    false
+}
+fn judge_blend(seed: u64) -> str {
+    let (m, counts, radii, radius, fade, want, mirrored) = blend_of(seed)
+    if m.faces() == 0 { return "nothing to judge: empty" }
+    let was = About.of(m)
+    if !(was.least > 1.0e-9) { return "nothing to judge: it has faces of no area" }
+    let made = flesh.blended(m, counts, radii, radius, fade, want)
+    if made.trouble == 1 { return if was.closed { "says it has a hole" } else { "refused: it has a hole" } }
+    if made.trouble == 4 { return if want > 2000 { "says $want triangles are too few" } else { "refused: too few triangles" } }
+    if made.trouble != 0 { return "refused: a piece is too thin" }
+    let out = made.mesh
+    let why = unsound(out)
+    if why.len() > 0 { return why }
+    if !closed(out) { return "open" }
+    if out.volume() <= 0.0 { return "inside out" }
+    let held = Vec.filled<f64>(out.verts(), 0.0)
+    let piece = out.pieces()
+    for f in 0..out.faces() {
+        let p = out.corner(out.starts[f])
+        held[piece[f]] = held[piece[f]] + p.sub(was.low).dot(out.area2(f))
+    }
+    for f in 0..out.faces() { if held[piece[f]] <= 0.0 { let many = 0u64; for q in piece { if q == piece[f] { many += 1 } }; return "a bubble inside of $many of ${out.faces()} faces, ${held[piece[f]] / 6.0 / out.volume()}, mirrored $mirrored" } }
+    if want > 0 && out.faces() > want { return "more triangles than were asked for" }
+    if thinnest(out) < 0.02 { return "a needle ${thinnest(out)} of ${out.faces()} from ${m.faces()} faces, ${counts.len()} shapes, want $want, mirrored $mirrored" }
+    let widest = radius
+    for r in radii { widest = std.f64.max(widest, r) }
+    let clay = flesh.clay(m, counts, radii, radius)
+    // How far a triangle may lie from the curve it stands for, and how far the round form that is meant stands out from the source's facets.
+    let slack = was.big * 0.03
+    let swell = 0.0f64
+    for s in clay.skins { swell = std.f64.max(swell, s.swell * 0.25) }
+    let tri = m.triangles()
+    let shapes = Sides.of(m, tri)
+    for v in 0..out.verts() {
+        let far = shapes.far(out.at(v))
+        if far > widest + slack + swell { return "further from the shapes than the radius" }
+    }
+    // Away from where two shapes meet, the skin is that of the one shape.
+    let close = Vec.new<flesh.Touch>()
+    for v in 0..out.verts() {
+        let p = out.at(v)
+        clay.near(p, widest * 2.0 + slack, mut close)
+        if close.len() == 1 && close[0].far.abs() > slack + swell && !crosses(m, counts, close[0].skin, clay.skins[close[0].skin]) { return "not on the only shape near by: ${close[0].far / was.big}" }
+    }
+    let skin = Sides.of(out, out.triangles())
+    // No piece is lost: what stands outside all others is near the skin.
+    let near = Vec.new<flesh.Touch>()
+    let shape = 0u64
+    let end = counts[0]
+    for f in 0..m.faces() {
+        while f >= end {
+            shape += 1
+            end += counts[shape]
+        }
+        let p = m.corner(m.starts[f])
+        let hidden = false
+        clay.near(p, was.big, mut near)
+        for t in near { if t.skin != shape && t.far < slack { hidden = true } }
+        // A gap narrower than the radius is filled, however deep it is.
+        if hidden || clay.meet(near).far < was.big * -0.01 { continue }
+        // A spike narrower than the grid may end sooner, and what a closed hollow holds can't be seen.
+        if clay.skins[shape].touch(shape, p.sub(m.area2(f).unit().mul(was.big * 0.02)), was.big, .None) is .Some(t) { if t.far > was.big * -0.006 { continue } }
+        if skin.far(p) > widest * 0.6 + was.big * (if want > 0 && want < 500 { 0.08 } else { 0.05 }) && !within_any(m, p.add(m.area2(f).unit().mul(was.big * 1.0e-4))) { return "a piece is lost: ${skin.far(p) / was.big} of its size, shape $shape at ${p.x} ${p.y} ${p.z}, ${out.faces()} faces, want $want, widest ${widest / was.big}" }
+    }
+    if mirrored {
+        let at = Vec.new<flesh.V3>()
+        for v in 0..out.verts() { at.push(out.at(v)) }
+        let h = flesh.v3(1.0e-9, 1.0e-9, 1.0e-9).mul(was.big)
+        let tree = flesh.Boxes.new([p.sub(h) for p in at], [p.add(h) for p in at], [0 for _p in at])
+        let list = Vec.new<u64>()
+        for p in at {
+            let q = flesh.v3(0.0 - p.x, p.y, p.z)
+            tree.touching(q, q, mut list)
+            if list.len() == 0 { return "not the same on both sides" }
+        }
     }
     ""
 }

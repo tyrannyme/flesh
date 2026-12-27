@@ -119,7 +119,8 @@ row with that step, centred on where the shape was: `.row(3, [2, 0, 0])` puts th
 | `.twist(degrees)` | the top turned. Needs rings along its height: `box(1, 2, 1).subdivide(3, 1).twist(90)` |
 | `.move(([x, y, z]) => [x, y, z])` | any bend you can write. To shift a shape, `.at` or `.up` |
 | `.subdivide(times?, sharp?)` | a soft body from a few coarse rings or a pushed box, a little smaller. `([x, y, z]) => (y < 0 ? 1 : 0)` keeps the edges there sharp, 0.5 half. `.subdivide(2, 1)` keeps them all: the same form, with points to bend |
-| `.remesh(size)` | one new skin of even squares: overlapping parts grow together. Do it before pictures |
+| `blend(radius, a, b, …, options?)` | one skin in which the shapes flow into each other, as clay does: all that is alive. See below. Options: `{ triangles, fade }` |
+| `.remesh(size)` | one new skin of even squares, with a crease where parts meet. Do it before pictures |
 | `.relax(times?)` | bumps evened out. Needs many points, as `.remesh` gives |
 | `.simplify(triangles)` | the same form with at most so many triangles |
 | `twig.card({ size, faces, name })` | a twig of leaves as one light sheet with its picture on it, clear between the leaves: see Leaves |
@@ -128,9 +129,36 @@ row with that step, centred on where the shape was: `.row(3, [2, 0, 0])` puts th
 To round a cut edge, cut first.
 
 Which way to put two forms together: `join` for parts that a maker would fix together, and for all that has its own colour; `union` where
-a game sees the inside, or before a `.round()` of the seam; `.remesh(size)`, then `.relax()` and `.simplify()`, where flesh, clay or snow
-flows from one into the other. A square of a third of the thinnest thing that must stay is right. `loft` where one body
-changes its cross-section.
+a game sees the inside, or before a `.round()` of the seam; `blend` where flesh, clay or snow flows from one into the other; `loft` where one
+body changes its cross-section.
+
+### Anything alive: blend
+
+A body, a hand, a root, a hill of snow: `blend(radius, …)` makes one skin in which the shapes flow into each other, as if a finger of that
+radius had smoothed the clay between them. Away from the seams each keeps its form. Shapes that are `join`ed first stay apart from each other,
+and `[shape, radius]` has a radius of its own.
+
+```ts
+const both = (s: Shape) => join(s, s.flip());   // joined first, so the left leg doesn't flow into the right one
+const belly = tube([[0, 0.2, 0], [0, 0.36, 0.02], [0, 0.64, 0]], [0.15, 0.21, 0.1], 32, { smooth: 5 });
+const arm = tube([[0.08, 0.57, 0], [0.24, 0.5, 0.01], [0.32, 0.37, 0.06], [0.335, 0.31, 0.085]], [0.07, 0.062, 0.062, 0.02], 20, { smooth: 4 });
+const leg = tube([[0.09, 0.3, 0], [0.11, 0.14, 0], [0.115, 0.05, 0.01]], [0.1, 0.085, 0.07], 20, { smooth: 4 });
+const foot = ball(0.075, 24).scale(1, 0.62, 1.45).at(0.12, 0.047, 0.045);
+const head = ball(0.26, 32).scale(1.06, 0.94, 1).up(0.86);
+const muzzle = ball(0.1, 24).scale(1.15, 0.8, 0.8).at(0, 0.8, 0.23), ear = ball(0.09, 24).scale(1, 1, 0.55).at(0.19, 1.07, 0);
+const bear = blend(0.06, belly, both(arm), both(leg), both(foot), head, [muzzle, 0.03], [both(ear), 0.02]).color("#c98a5a").skin();
+
+const palm = tube([[0, 0, 0], [0, 0.05, 0], [0, 0.115, 0.004], [0, 0.155, 0.014], [0, 0.172, 0.02]],
+  [[0.03, 0.024], [0.046, 0.026], [0.048, 0.024], [0.032, 0.018], [0.008, 0.005]], 24, { smooth: 4 });
+const thumb = tube([[0, 0.045, 0.004], [-0.052, 0.068, 0.018], [-0.07, 0.1, 0.026], [-0.071, 0.114, 0.029]], [0.018, 0.02, 0.015, 0.005], 16, { smooth: 4 });
+const mitten = blend(0.02, palm, thumb).color("#b8433a").cloth();   // the thumb starts inside the palm and comes out low, at the side
+```
+
+- The radius is about half the thickness of the thinner part: 0.06 for a shoulder, 0.02 for a thumb, 0.01 for a nose. Too large, and a neck is gone.
+- Let the shapes go into each other, and let a tube start inside the body, so no flat end shows.
+- Each place has the colour and material of the nearest shape, and colours fade over the radius. `blend(…, { fade: 0 })` ends them in a line.
+  Pictures go on afterwards, and so do eyes: `join` them on.
+- `{ triangles: 1500 }` makes a light one. Bones: `.follow([…])` on the whole skin bends it as one.
 
 ### Leaves
 
@@ -348,10 +376,10 @@ What gave earlier figures away, and what to do instead:
   long. A dwarf has 2.8 to 3.2 heads, a wizard 3.2 to 3.5. Places of your own go before it. Clear air between arms and body.
 - **A coarse, angular outline.** Few points, `smooth: 4`, and 32 to 44 sides on a robe, a head or a beard.
 - **Pieces that show.** One tube from the neck to the hem, one from the shoulder to the cuff, each with `.follow([bones])`. Grow nose, ears and
-  cheeks out of the head with `join` and `.move`. Only what is another material is another part.
+  cheeks out of the head with `blend`. Only what is another material is another part.
 - **A crude face.** One feeling, said by brows, lids and mouth alike, that reads from across a room. Everything curves: a straight edge or an even row looks flat. `eye()` big and low on the head, with a
   `lid`; brows thick in the middle and thin at the ends; a mouth is a thin line.
-- **Fingers like beans.** Fingers taper, differ in length and curl a little, out of one palm, with the thumb lower and to the front: `join` them, `.remesh`, `.relax`.
+- **Fingers like beans.** Fingers taper, differ in length and curl a little, out of one palm, with the thumb lower and to the front: `blend` them, with a radius of half a finger's thickness, and `join` the fingers first, so they don't web.
 - **Standing to attention.** Put the weight on one leg: `Hips: { move: [0.035, 0, 0], turn: [0, 6, 8] }` goes over the left foot and lifts that hip, `Spine: { turn: [0, 0, -6] }` and
   `Chest: { turn: [0, 4, -9] }` tilt the shoulders the other way. The other foot goes ahead and out. Turn and tip the head toward what the hands do, and let
   `look` take the eyes there. No two limbs do the same: one hand holds the pot, the other rests on the hip. Feet, and a robe's hem, stay down if they follow "Root", too.
@@ -395,7 +423,7 @@ const beard = tube([[0, 0.9, 0.05], [0, 0.8, 0.1], [0, 0.54, 0.18]], [[0.13, 0.1
 - **Show how it is made, once.** The few fittings that explain it: a hinge pin, a latch and its catch, a lip where a lid sits. Leave the
   rest out.
 - **Nobody should count the balls and boxes it began as.** Where pieces describe one form, make them one: a foot is a single soft
-  shape with two lines for its toes, not a ball with three balls on it. Push forms out with `.move`, or grow them together with `.remesh`.
+  shape with two lines for its toes, not a ball with three balls on it. Push forms out with `.move`, or let them flow together with `blend`.
 - **One way of shading for the whole model.** Smooth, with crisp edges only where something was cut, folded or put together, or all of it in facets.
   So leave `.flat()` out, but for a gem, a blade, or a model that says it everywhere. And give what is smooth sides enough: 12 for a finger or a lock of hair, 16 for an arm, 24 for a head.
 - **One amount of detail everywhere.** If the horn has petals and a rolled rim, the record has its grooves and the box its mouldings. Go around

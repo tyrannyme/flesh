@@ -1,0 +1,830 @@
+namespace flesh
+
+// One closed skin around shapes that flow into each other.
+//
+// `Clay` says how far any place is from the skin. A grid is asked only where the skin passes: from the ends of every shape on every row
+// of the grid, from cell to cell. Surface nets make a first skin of that (see `remesh`), its points are brought onto the true one,
+// edges are found where the way it faces jumps, and `Weave.even` makes the triangles that a game gets. When the shapes are the same on
+// both sides of a mirror, one half is made and mirrored.
+
+pub struct Blended {
+    /// 0 when it worked, 1 for a shape with a hole, 2 for one that is too thin beside all the rest, 3 for a shape without a volume, and 4 when so few
+    /// triangles can't do it, with how many could for `which`.
+    trouble: i32
+    /// Which shape that is about.
+    which: u64
+    mesh: Mesh
+}
+
+/// As many cells on the skin as a first try has, and as there are at most.
+const SOME_CELLS: f64 = 16000.0
+const FULL_CELLS: f64 = 60000.0
+/// As many places as a grid has at most, most of them never looked at.
+const FULL_GRID: f64 = 2.0e9
+/// The skin has an edge where it turns by more than this at once: the cosine of 32 degrees.
+const JUMP: f64 = 0.848
+/// How far a triangle may lie under the skin when nobody says how many there should be, as a share of the whole.
+const UNDER: f64 = 0.0011
+
+/// Where a shape begins and ends on each row of the grid.
+pub struct Rows { from: [u64; 3], n: [u64; 3], first: Vec<u64>, runs: Vec<(u64, u64)> }
+
+pub struct Mold {
+    step: f64,
+    low: V3,
+    n: [u64; 3],
+    /// The column of cells that the mirror goes through.
+    middle: Option<u64>,
+    /// Blocks of 8 by 8 by 8 places, made when first asked for.
+    block: Vec<u64>,
+    value: Vec<f64>,
+    seen: Vec<bool>,
+    rows: Vec<Rows>,
+}
+
+@overflow(wrap) pub fn Mold.place(m: Mold, i: u64, j: u64, k: u64) -> V3 {
+    v3((m.low.x + i.to_f64()) * m.step, (m.low.y + j.to_f64()) * m.step, (m.low.z + k.to_f64()) * m.step)
+}
+
+@overflow(wrap) pub fn Mold.slot(mut m: Mold, i: u64, j: u64, k: u64) -> u64 {
+    let b = ((k >> 3) * ((m.n[1] + 7) >> 3) + (j >> 3)) * ((m.n[0] + 7) >> 3) + (i >> 3)
+    if m.block[b] == NONE {
+        m.block[b] = m.value.len()
+        for _x in 0..512u64 {
+            m.value.push(FAR)
+            m.seen.push(false)
+        }
+    }
+    m.block[b] + ((k & 7) << 6 | (j & 7) << 3 | (i & 7))
+}
+
+@overflow(wrap) pub fn Rows.hold(r: Rows, i: u64, j: u64, k: u64) -> bool {
+    if j < r.from[1] || k < r.from[2] || j >= r.from[1] + r.n[1] || k >= r.from[2] + r.n[2] { return false }
+    let row = (k - r.from[2]) * r.n[1] + j - r.from[1]
+    for x in r.first[row]..r.first[row + 1] { if i >= r.runs[x].0 && i <= r.runs[x].1 { return true } }
+    false
+}
+
+/// Finds the rows of one shape.
+@overflow(wrap) priv fn rows_of(s: Lump, step: f64, low: V3, all: [u64; 3]) -> Rows {
+    let from = s.low.mul(1.0 / step).sub(low)
+    let to = s.high.mul(1.0 / step).sub(low)
+    let (i0, j0, k0) = (std.f64.max(std.f64.floor(from.x), 0.0).to_u64(), std.f64.max(std.f64.floor(from.y), 0.0).to_u64(), std.f64.max(std.f64.floor(from.z), 0.0).to_u64())
+    let n: [u64; 3] = [std.num.min(std.f64.ceil(to.x).to_u64() + 2, all[0]) - i0, std.num.min(std.f64.ceil(to.y).to_u64() + 2, all[1]) - j0, std.num.min(std.f64.ceil(to.z).to_u64() + 2, all[2]) - k0]
+    let own = low.add(v3(i0.to_f64(), j0.to_f64(), k0.to_f64()))
+    let head = Vec.filled<u64>(n[2] + 1, NONE)
+    let next = Vec.with_capacity<u64>(s.corners.len())
+    let tops = Vec.with_capacity<f64>(s.corners.len())
+    for t in 0..s.corners.len() {
+        let y = s.corners[t]
+        let first = std.num.min(std.f64.max(std.f64.floor(y[0].least(y[1]).least(y[2]).z / step - own.z), 0.0).to_u64(), n[2])
+        next.push(head[first])
+        head[first] = t
+        tops.push(y[0].most(y[1]).most(y[2]).z)
+    }
+    let holes = Vec.new<(u64, i64)>()
+    let live = Vec.new<u64>()
+    let out = Rows { from: [i0, j0, k0], n: n, first: [0], runs: [] }
+    for k in 0..n[2] {
+        let z = (own.z + k.to_f64()) * step
+        let kept = 0u64
+        for i in 0..live.len() {
+            if tops[live[i]] >= z {
+                live[kept] = live[i]
+                kept += 1
+            }
+        }
+        live.truncate(kept)
+        let t = head[k]
+        while t != NONE {
+            live.push(t)
+            t = next[t]
+        }
+        holes.clear()
+        for t in live { pierce(s.corners[t][0], s.corners[t][1], s.corners[t][2], z, step, own, n[0], n[1], mut holes) }
+        holes.sort_unstable_by { (a: (u64, i64), b: (u64, i64)) -> std.Ordering => a.0.cmp(b.0) }
+        let h = 0u64
+        for j in 0..n[1] {
+            let sum = 0i64
+            let begin = NONE
+            while h < holes.len() && holes[h].0 < (j + 1) * n[0] {
+                let at = holes[h].0
+                while h < holes.len() && holes[h].0 == at {
+                    sum += holes[h].1
+                    h += 1
+                }
+                let i = i0 + at - j * n[0]
+                if sum != 0 && begin == NONE { begin = i }
+                if sum == 0 && begin != NONE {
+                    if i > begin { out.runs.push((begin, i - 1)) }
+                    begin = NONE
+                }
+            }
+            if begin != NONE { out.runs.push((begin, i0 + n[0] - 1)) }
+            out.first.push(out.runs.len())
+        }
+    }
+    out
+}
+
+/// Which place stands for another: with a mirror, those on the left ask those on the right.
+@inline(always) @overflow(wrap) pub fn Mold.right(m: Mold, i: u64) -> u64 {
+    if m.middle is .Some(h) { if i <= h { return 2 * h + 1 - i } }
+    i
+}
+
+/// How far a grid place is from the skin, below 0 inside.
+@overflow(wrap) pub fn Mold.ask(mut m: Mold, clay: Clay, i0: u64, j: u64, k: u64, mut near: Vec<Touch>) -> f64 {
+    let i = m.right(i0)
+    let at = m.slot(i, j, k)
+    if m.value[at] != FAR { return m.value[at] }
+    let p = m.place(i, j, k)
+    let deep = m.step * 2.5
+    near.clear()
+    let far = FAR
+    for s in clay.order {
+        let within_ = m.rows[s].hold(i, j, k)
+        if clay.skins[s].touch(s, p, if within_ { deep } else { clay.reach + deep }, .Some(within_)) is .Some(t) {
+            near.push(t)
+            if t.far < 0.0 - deep { far = 0.0 - deep }
+        } else if within_ { far = 0.0 - deep }
+        if far != FAR { break }
+    }
+    if far == FAR { far = if near.len() == 0 { deep } else { std.f64.clamp(clay.meet(near).far, 0.0 - deep, deep) } }
+    m.value[at] = far
+    far
+}
+
+/// Finds every cell that the skin passes. False when there are too many.
+@overflow(wrap) pub fn Mold.search(mut m: Mold, clay: Clay, mut net: Net) -> bool {
+    let near = Vec.new<Touch>()
+    let left = Vec.new<u64>()
+    for s in 0..m.rows.len() {
+        for row in 0..(m.rows[s].first.len() - 1) {
+            let (j, k) = (m.rows[s].from[1] + row % m.rows[s].n[1], m.rows[s].from[2] + row / m.rows[s].n[1])
+            for x in m.rows[s].first[row]..m.rows[s].first[row + 1] {
+                let (a, b) = m.rows[s].runs[x]
+                for way in [true, false] {
+                    let i = if way { b } else { a }
+                    // Another shape goes on from here, and its own end counts.
+                    let next = if way { i + 1 } else { i - 1 }
+                    let covered = false
+                    for r in 0..m.rows.len() { if r != s && m.rows[r].hold(next, j, k) { covered = true } }
+                    if covered { continue }
+                    let within_ = m.ask(clay, i, j, k, mut near) < 0.0
+                    // From the end of the row outward while it is inside, or inward while it isn't yet.
+                    let out = if within_ { way } else { !way }
+                    let on_ = i
+                    while true {
+                        let to = if out { on_ + 1 } else { on_ - 1 }
+                        if to == 0 || to + 1 >= m.n[0] || (!within_ && (to < a || to > b)) { break }
+                        if (m.ask(clay, to, j, k, mut near) < 0.0) != within_ {
+                            left.push(k << 42 | j << 21 | std.num.min(to, on_))
+                            break
+                        }
+                        on_ = to
+                    }
+                }
+            }
+        }
+    }
+    let found = Vec.new<u64>()
+    while left.len() > 0 {
+        let c = left[left.len() - 1]
+        left.truncate(left.len() - 1)
+        let (i, j, k) = (c & 0x1fffff, c >> 21 & 0x1fffff, c >> 42)
+        if i == 0 || j == 0 || k == 0 || i + 2 >= m.n[0] || j + 2 >= m.n[1] || k + 2 >= m.n[2] { continue }
+        let at = m.slot(i, j, k)
+        if m.seen[at] { continue }
+        m.seen[at] = true
+        let mask = 0u64
+        for q in 0..8u64 { if m.ask(clay, i + (q & 1), j + (q >> 1 & 1), k + (q >> 2), mut near) < 0.0 { mask = mask | 1u64 << q } }
+        if mask == 0 || mask == 255 { continue }
+        found.push(c)
+        if found.len() > MOST_CELLS { return false }
+        for axis in 0..3u64 {
+            let one = 1u64 << (axis * 21)
+            let side = [0x55u64, 0x33, 0x0f][axis]
+            for (bits, to) in [(mask & side, c - one), (mask >> (1u64 << axis) & side, c + one)] { if bits != 0 && bits != side { left.push(to) } }
+        }
+    }
+    found.sort_unstable()
+    for c in found {
+        let (i, j, k) = (c & 0x1fffff, c >> 21 & 0x1fffff, c >> 42)
+        let mask = 0u64
+        for q in 0..8u64 {
+            let x = m.ask(clay, i + (q & 1), j + (q >> 1 & 1), k + (q >> 2), mut near)
+            if x < 0.0 { mask = mask | 1u64 << q }
+            net.far.push(x.abs())
+        }
+        net.place.push(c)
+        net.mask.push(mask)
+        net.tri.push(0)
+    }
+    true
+}
+
+/// The first piece that the grid misses much of, by its shape, or `NONE`: one that is too small, or thinner than a cell.
+@overflow(wrap) pub fn Mold.lost(mut m: Mold, clay: Clay, mesh_: Mesh) -> u64 {
+    let piece = mesh_.pieces()
+    let owner = mesh_.owners()
+    let (all, holds, found) = (Vec.filled<f64>(mesh_.verts(), 0.0), Vec.filled<f64>(mesh_.verts(), 0.0), Vec.filled<f64>(mesh_.verts(), 0.0))
+    for s in clay.skins {
+        for t in 0..s.from.len() {
+            let which = piece[owner[s.from[t][0]]]
+            let p = s.corners[t]
+            let n = p[1].sub(p[0]).cross(p[2].sub(p[0]))
+            all[which] = all[which] + n.length()
+            holds[which] = holds[which] + p[0].sub(mesh_.at(which)).dot(n) / 3.0
+        }
+    }
+    // Of one that has a thin fin the rest is enough. One that is thinner than half a cell all over must lie within others.
+    let need = [all[v] * (if holds[v].abs() * 2.0 < all[v] * m.step * 0.5 { 0.98 } else { 0.6 }) for v in 0..all.len()]
+    let near = Vec.new<Touch>()
+    for s in 0..clay.skins.len() {
+        let l = clay.skins[s]
+        for t in 0..l.from.len() {
+            let which = piece[owner[l.from[t][0]]]
+            if found[which] >= need[which] { continue }
+            let (p, q, r) = (l.corners[t][0], l.corners[t][1], l.corners[t][2])
+            let share = q.sub(p).cross(r.sub(p)).length() * 0.25
+            for x in [p, q, r, p.add(q).add(r).mul(1.0 / 3.0)] { if m.traced(clay, x, mut near) { found[which] = found[which] + share } }
+        }
+        for c3 in l.from {
+            let which = piece[owner[c3[0]]]
+            if found[which] < need[which] { return s }
+        }
+    }
+    NONE
+}
+/// Whether a place of the grid within a cell of `at` lies inside.
+@overflow(wrap) priv fn Mold.traced(mut m: Mold, clay: Clay, at: V3, mut near: Vec<Touch>) -> bool {
+    let p = at.mul(1.0 / m.step).sub(m.low)
+    let (i, j, k) = (p.x.to_u64(), p.y.to_u64(), p.z.to_u64())
+    for q in 0..8u64 { if m.ask(clay, i + (q & 1), j + (q >> 1 & 1), k + (q >> 2), mut near) < 0.0 { return true } }
+    for x in 0..27u64 { if m.ask(clay, i + x % 3 - 1, j + x / 3 % 3 - 1, k + x / 9 - 1, mut near) < 0.0 { return true } }
+    false
+}
+
+/// The place of the mirror across x, if the shapes are the same on both sides of it, and which shape is which on the other.
+@overflow(wrap) priv fn mirror_of(m: Mesh, counts: [u64], radii: [f64]) -> Option<(f64, Vec<u64>)> {
+    let (low, high) = (m.at(m.corners[0]), m.at(m.corners[0]))
+    for v in m.corners {
+        low = low.least(m.at(v))
+        high = high.most(m.at(v))
+    }
+    let mid = (low.x + high.x) * 0.5
+    let slack = high.sub(low).length() * 1.0e-6
+    let near = v3(slack, slack, slack)
+    let made = m.find(MATERIAL)
+    let patch = m.patches(m.twins())
+    // The middle of every face, and the box around each shape.
+    let at = Vec.with_capacity<V3>(m.faces())
+    let first: Vec<u64> = [0]
+    let boxes = Vec.new<(V3, V3)>()
+    for n in counts {
+        let from = first[first.len() - 1]
+        first.push(from + n)
+        let (l, h) = (v3(FAR, FAR, FAR), v3(-FAR, -FAR, -FAR))
+        for f in from..(from + n) {
+            let sum = v3(0.0, 0.0, 0.0)
+            for c in m.starts[f]..m.starts[f + 1] {
+                sum = sum.add(m.corner(c))
+                l = l.least(m.corner(c))
+                h = h.most(m.corner(c))
+            }
+            at.push(sum.mul(1.0 / (m.starts[f + 1] - m.starts[f]).to_f64()))
+        }
+        boxes.push((l, h))
+    }
+    let other = Vec.filled<u64>(counts.len(), NONE)
+    let (list, beyond, home) = (Vec.new<u64>(), Vec.filled<u64>(m.faces(), NONE), Vec.filled<u64>(m.faces(), NONE))
+    for s in 0..counts.len() {
+        for t in 0..counts.len() {
+            if other[s] != NONE || counts[t] != counts[s] || radii[t] != radii[s] { continue }
+            let (l, h) = boxes[s]
+            let (a, b) = (v3(2.0 * mid - h.x, l.y, l.z).sub(boxes[t].0), v3(2.0 * mid - l.x, h.y, h.z).sub(boxes[t].1))
+            if a.length() > slack * 2.0 || b.length() > slack * 2.0 { continue }
+            let tree = Boxes.new([at[f].sub(near) for f in first[t]..first[t + 1]], [at[f].add(near) for f in first[t]..first[t + 1]], [0 for _f in 0..counts[t]])
+            let ok = true
+            for f in first[s]..first[s + 1] {
+                let p = v3(2.0 * mid - at[f].x, at[f].y, at[f].z)
+                tree.touching(p, p, mut list)
+                let alike = false
+                for g0 in list {
+                    let g = first[t] + g0
+                    if m.starts[g + 1] - m.starts[g] != m.starts[f + 1] - m.starts[f] { continue }
+                    let corners_ = true
+                    for c in m.starts[f]..m.starts[f + 1] {
+                        let q = v3(2.0 * mid - m.corner(c).x, m.corner(c).y, m.corner(c).z)
+                        let there = false
+                        for d in m.starts[g]..m.starts[g + 1] { if m.corner(d).sub(q).length() <= slack * 2.0 { there = true } }
+                        if !there { corners_ = false }
+                    }
+                    if !corners_ { continue }
+                    if made is .Some(l) { if m.layers[l].data[f] != m.layers[l].data[g] { continue } }
+                    if beyond[patch[f]] != NONE && beyond[patch[f]] != patch[g] { continue }
+                    alike = true
+                    beyond[patch[f]] = patch[g]
+                    break
+                }
+                if !alike {
+                    ok = false
+                    break
+                }
+            }
+            for f in first[s]..first[s + 1] { beyond[patch[f]] = NONE }
+            if ok { other[s] = t }
+        }
+        if other[s] == NONE { return .None }
+    }
+    let _unused = home.len()
+    .Some((mid, other))
+}
+
+/// The same with x, y and z one place on, `times` over.
+priv fn Mesh.rolled(m: Mesh, times: u64) -> Mesh {
+    let out = m.clone()
+    for _k in 0..times {
+        roll(mut out.co)
+        if out.find(NORMAL) is .Some(l) { roll(mut out.layers[l].data) }
+    }
+    out
+}
+@overflow(wrap) priv fn roll(mut co: Vec<f64>) {
+    for v in 0..(co.len() / 3) {
+        let x = co[v * 3]
+        co[v * 3] = co[v * 3 + 1]
+        co[v * 3 + 1] = co[v * 3 + 2]
+        co[v * 3 + 2] = x
+    }
+}
+
+/// The shapes in `m` as one: `counts` says how many faces each has, one after another, and `radii` how wide it flows into the others, below
+/// 0 for `radius`. Colours fade over `fade`, and `want` is how many triangles there are at most, 0 for as many as look round.
+@overflow(wrap) pub fn blended(m: Mesh, counts: [u64], radii: [f64], radius: f64, fade: f64, want: u64) -> Blended {
+    let twin = m.twins()
+    let owner = m.owners()
+    let shape = Vec.with_capacity<u64>(m.faces())
+    for s in 0..counts.len() { for _f in 0..counts[s] { shape.push(s) } }
+    for c in 0..twin.len() { if twin[c] == NONE { return Blended { trouble: 1, which: shape[owner[c]], mesh: Mesh.empty() } } }
+    // How large all of it is, and how thick its thinnest piece.
+    let piece = m.pieces()
+    let (areas, holds) = (Vec.filled<f64>(m.verts(), 0.0), Vec.filled<f64>(m.verts(), 0.0))
+    let each = Vec.filled<f64>(counts.len(), 0.0)
+    let area = 0.0f64
+    for f in 0..m.faces() {
+        let a = m.area2(f)
+        areas[piece[f]] = areas[piece[f]] + a.length() * 0.5
+        holds[piece[f]] = holds[piece[f]] + m.corner(m.starts[f]).sub(m.at(piece[f])).dot(a) / 6.0
+        each[shape[f]] = each[shape[f]] + a.length() * 0.5
+    }
+    // From the smallest up, so that the sum is the same to the last bit in whatever order the shapes come.
+    each.sort_unstable_by { (a: f64, b: f64) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    for a in each { area = area + a }
+    let thin = 1.0e300f64
+    for f in 0..m.faces() {
+        let p = piece[f]
+        if !(areas[p] > 0.0) || holds[p].abs() < areas[p] * std.f64.sqrt(areas[p]) * 1.0e-6 { return Blended { trouble: 3, which: shape[f], mesh: Mesh.empty() } }
+        thin = std.f64.min(thin, holds[p].abs() / areas[p])
+    }
+    for axis in 0..3u64 {
+        // The other two only when it is the same on both sides there.
+        let r = m.rolled(axis)
+        if mirror_of(r, counts, radii) is .Some((mid, other)) {
+            let out = blended_across(r, counts, radii, radius, fade, want, area, thin, .Some(mid), other)
+            if out.trouble == 0 && axis > 0 { out.mesh = out.mesh.rolled(3 - axis) }
+            return out
+        }
+    }
+    let none = Vec.new<u64>()
+    blended_across(m, counts, radii, radius, fade, want, area, thin, .None, none)
+}
+
+@overflow(wrap) priv fn blended_across(m: Mesh, counts: [u64], radii: [f64], radius: f64, fade: f64, want: u64, area: f64, thin: f64, mirror: Option<f64>, other: [u64]) -> Blended {
+    let clay = clay(m, counts, radii, radius)
+    let cells = greater(SOME_CELLS, want.to_f64() * 2.0)
+    let (low, high) = (v3(FAR, FAR, FAR), v3(-FAR, -FAR, -FAR))
+    for s in clay.skins {
+        low = low.least(s.low)
+        high = high.most(s.high)
+    }
+    let wide = high.sub(low)
+    let finest = greater(std.f64.sqrt(area / greater(FULL_CELLS, want.to_f64() * 2.0)), std.f64.cbrt(wide.x * wide.y * wide.z / FULL_GRID))
+    // A plate as thick as `t` holds `t / 2` for each square of its skin, and a step of two thirds of `t` never misses it.
+    let step = greater(lesser(std.f64.sqrt(area / cells), thin * 1.3), finest)
+    let net = Net { place: [], mask: [], far: [], tri: [] }
+    let mold = Mold { step: step, low: v3(0.0, 0.0, 0.0), n: [0, 0, 0], middle: .None, block: [], value: [], seen: [], rows: [] }
+    let tries = 0u64
+    while true {
+        mold = mold_of(clay, step, mirror)
+        net = Net { place: [], mask: [], far: [], tri: [] }
+        let fits = mold.search(clay, mut net)
+        let which = if fits { mold.lost(clay, m) } else { NONE }
+        if fits && which == NONE && net.place.len() > 0 { break }
+        tries += 1
+        if tries == 4 || !fits || step <= finest * 0.8 { return Blended { trouble: 2, which: if which == NONE { 0 } else { which }, mesh: Mesh.empty() } }
+        step = greater(step * 0.5, finest * 0.75)
+    }
+    let (home, under) = (Vec.new<u64>(), Vec.new<u64>())
+    let raw = knit(step, mold.low, net, mut home, mut under)
+    let w = weave_of(raw, mold.low, step, mold.middle, mirror, home, net)
+    for v in 0..w.at.len() { if w.out[v] != NONE {
+        let near = Vec.new<Touch>()
+        let (p, up) = clay.land(w.at[v], step * 1.5, 3, mut near)
+        // The grid knows it to within a cell. A shape whose skin crosses itself may say otherwise from one side.
+        if p.sub(w.at[v]).length() <= step * 1.2 { w.at[v] = w.on_its_side(v, p) }
+        w.up[v] = up
+        if w.mirror is .Some(x) { if w.kind[v] == 1 {
+            w.at[v].x = x
+            w.up[v] = v3(0.0, up.y, up.z).unit()
+        } }
+    } }
+    w.find_folds(clay, step)
+    w.find_stains(clay, m, fade)
+    w.sort_points()
+    w.mend()
+    let off = clay.size * UNDER
+    let half = if mirror is .Some(_) { want / 2 } else { want }
+    w.even(clay, off, half, step * 0.7, clay.size * 0.09)
+    let made = w.count() * (if mirror is .Some(_) { 2 } else { 1 })
+    if want > 0 && made > want { return Blended { trouble: 4, which: made, mesh: Mesh.empty() } }
+    Blended { trouble: 0, which: 0, mesh: w.dressed(clay, m, fade, other) }
+}
+
+/// An empty grid around the shapes, that a mirror goes through the middle of a column of.
+priv fn mold_of(clay: Clay, step: f64, mirror: Option<f64>) -> Mold {
+    let (low, high) = (v3(FAR, FAR, FAR), v3(-FAR, -FAR, -FAR))
+    for s in clay.skins {
+        low = low.least(s.low)
+        high = high.most(s.high)
+    }
+    let swell = 0.0f64
+    for s in clay.skins { swell = greater(swell, s.swell) }
+    let room = std.f64.ceil(greater(clay.reach, swell) / step) + 3.0
+    // Not on round numbers, where flat sides often are.
+    let from = v3(std.f64.floor(low.x / step) - room + 0.37, std.f64.floor(low.y / step) - room + 0.37, std.f64.floor(low.z / step) - room + 0.37)
+    let count = [std.f64.ceil(high.x / step - from.x) + room, std.f64.ceil(high.y / step - from.y) + room, std.f64.ceil(high.z / step - from.z) + room]
+    let middle: Option<u64> = .None
+    if mirror is .Some(x) {
+        let h = std.f64.ceil((x - low.x) / step) + room
+        from.x = x / step - h - 0.5
+        count[0] = h * 2.0 + 2.0
+        middle = .Some(h.to_u64())
+    }
+    let n: [u64; 3] = [count[0].to_u64(), count[1].to_u64(), count[2].to_u64()]
+    let blocks = ((n[0] + 7) >> 3) * ((n[1] + 7) >> 3) * ((n[2] + 7) >> 3)
+    let rows = Vec.with_capacity<Rows>(clay.skins.len())
+    for s in clay.skins { rows.push(rows_of(s, step, from, n)) }
+    Mold { step: step, low: from, n: n, middle: middle, block: Vec.filled<u64>(blocks, NONE), value: [], seen: [], rows: move rows }
+}
+
+/// The first skin as triangles, without hollows that nobody sees, and one half of it when there is a mirror.
+@overflow(wrap) priv fn weave_of(raw: Mesh, low: V3, step: f64, middle: Option<u64>, mirror: Option<f64>, home: [u64], net: Net) -> Weave {
+    let piece = raw.pieces()
+    let holds = Vec.filled<f64>(raw.verts(), 0.0)
+    for f in 0..raw.faces() { holds[piece[f]] = holds[piece[f]] + raw.corner(raw.starts[f]).sub(raw.at(piece[f])).dot(raw.area2(f)) }
+    let w = Weave { at: [], up: [], want: [], kind: [], out: [], tri: [], twin: [], line: [], label: [], cell: [], mirror: mirror, grain: step }
+    let name = Vec.filled<u64>(raw.verts(), NONE)
+    for f in 0..raw.faces() {
+        if holds[piece[f]] <= 0.0 { continue }
+        let v = raw.corners[raw.starts[f]..raw.starts[f + 1]]
+        let right = true
+        if middle is .Some(h) { for x in v { if (net.place[home[x]] & 0x1fffff) < h { right = false } } }
+        if !right { continue }
+        let r: [u64; 4] = [0, 0, 0, 0]
+        for i in 0..4u64 {
+            let x = v[i]
+            if name[x] == NONE {
+                name[x] = w.at.len()
+                let p = raw.at(x)
+                let on_ = false
+                if middle is .Some(h) { if (net.place[home[x]] & 0x1fffff) == h { on_ = true } }
+                if on_ { if mirror is .Some(c) { p.x = c } }
+                w.at.push(p)
+                let c = net.place[home[x]]
+                w.cell.push(low.add(v3((c & 0x1fffff).to_f64(), (c >> 21 & 0x1fffff).to_f64(), (c >> 42).to_f64())).mul(step))
+                w.up.push(v3(0.0, 0.0, 0.0))
+                w.want.push(step)
+                w.kind.push(if on_ { 1 } else { 0 })
+            }
+            r[i] = name[x]
+        }
+        let (a, b) = (w.at[r[0]].sub(w.at[r[2]]).length(), w.at[r[1]].sub(w.at[r[3]]).length())
+        let pick: [u64; 6] = if a <= b { [0, 1, 2, 0, 2, 3] } else { [0, 1, 3, 1, 2, 3] }
+        for i in pick {
+            w.tri.push(r[i])
+            w.line.push(0)
+        }
+        w.label.push(0)
+        w.label.push(0)
+    }
+    w.link()
+    w
+}
+
+/// Finds the edges of the skin, where the way it faces jumps, and puts points on them (after dual contouring: Ju and others, 2002).
+@overflow(wrap) pub fn Weave.find_folds(mut w: Weave, clay: Clay, step: f64) {
+    let (fan, near) = (Vec.new<u64>(), Vec.new<Touch>())
+    let (was, face) = (w.at.clone(), w.up.clone())
+    let edge = Vec.filled<bool>(w.at.len(), false)
+    // The second time for the points that it left out although the skin turns sharply there: the edge only just misses their cells.
+    for again in [false, true] { for v in 0..w.at.len() {
+        let open = w.fan(v, mut fan)
+        if fan.len() == 0 { continue }
+        if again {
+            let sharp = false
+            for c in fan { if w.twin[c] != NONE { if w.face(c / 3).unit().dot(w.face(w.twin[c] / 3).unit()) < 0.5 { sharp = true } } }
+            if edge[v] || !sharp { continue }
+        }
+        let on_mirror = w.kind[v] != 0
+        // The two around it that face most apart.
+        let around_ = Vec.new<u64>()
+        around_.push(v)
+        for c in fan { around_.push(w.tri[on(c)]) }
+        if open { around_.push(w.tri[back(fan[fan.len() - 1])]) }
+        let (a, b, least) = (0u64, 0u64, JUMP)
+        for x in around_ { for y in around_ {
+            let c = face[x].dot(face[y])
+            if x < y && c < least {
+                least = c
+                a = x
+                b = y
+            }
+        } }
+        if a == b { continue }
+        // Where their planes meet, nearest to where the point is, and a third one if it is a corner.
+        let p = was[v]
+        let (n1, n2) = (face[a], face[b])
+        let (x, y) = (n1.dot(was[a].sub(p)), n2.dot(was[b].sub(p)))
+        let s = 1.0 / (1.0 - least * least)
+        if !(s < 1.0e3) { continue }
+        let to = p.add(n1.mul((x - least * y) * s)).add(n2.mul((y - least * x) * s))
+        let along = n1.cross(n2).unit()
+        let (third, most) = (NONE, 0.4f64)
+        for q in around_ { if face[q].dot(along).abs() > most {
+            most = face[q].dot(along).abs()
+            third = q
+        } }
+        if third != NONE {
+            let n = face[third]
+            to = to.add(along.mul(n.dot(was[third].sub(to)) / n.dot(along)))
+        }
+        if on_mirror { if w.mirror is .Some(x) { to.x = x } }
+        // It is the business of the cell that it runs through, not of those beside it.
+        let i = to.sub(w.cell[v]).mul(1.0 / step)
+        let (least_, most_) = (lesser(i.x, lesser(i.y, i.z)), greater(i.x, greater(i.y, i.z)))
+        let room = if again { 0.6 } else { 0.08 }
+        if least_ < 0.0 - room || most_ > 1.0 + room { continue }
+        // The jump must be there from close by, too: a skin that only bends quickly has none.
+        clay.near(to, clay.reach * 1.6, mut near)
+        if clay.between(near).0 > 0.0 { continue }
+        let small = step * 0.04
+        let (s1, s2) = (along.cross(n1).unit(), along.cross(n2).unit())
+        if s1.dot(n2) > 0.0 { s1 = s1.mul(-1.0) }
+        if s2.dot(n1) > 0.0 { s2 = s2.mul(-1.0) }
+        let hollow = was[b].sub(was[a]).dot(n1) > 0.0
+        if hollow {
+            s1 = s1.mul(-1.0)
+            s2 = s2.mul(-1.0)
+        }
+        // The planes came from beside it. On an edge that bends, those of the skin right here meet a little elsewhere.
+        for _k in 0..2u64 {
+            let (q1, m1) = clay.land(to.add(s1.mul(step * 0.2)), step, 1, mut near)
+            let (q2, m2) = clay.land(to.add(s2.mul(step * 0.2)), step, 1, mut near)
+            let c = m1.dot(m2)
+            if c > JUMP { break }
+            let (x, y) = (m1.dot(q1.sub(to)), m2.dot(q2.sub(to)))
+            let by = m1.mul((x - c * y) / (1.0 - c * c)).add(m2.mul((y - c * x) / (1.0 - c * c)))
+            if !(by.length() < step * 0.3) { break }
+            to = to.add(by)
+            if on_mirror { if w.mirror is .Some(x) { to.x = x } }
+        }
+        let (_p1, u1) = clay.land(to.add(s1.mul(small)), step, 1, mut near)
+        let (_p2, u2) = clay.land(to.add(s2.mul(small)), step, 1, mut near)
+        if u1.dot(u2) > JUMP + 0.04 { continue }
+        if clay.spot(to, step, mut near) is .Some(z) { if z.far.abs() > step * 0.25 { continue } } else { continue }
+        w.at[v] = w.on_its_side(v, to)
+        w.up[v] = n1.add(n2).unit()
+        edge[v] = true
+    } }
+    // An edge of the skin runs from one such point to the next. Where it crosses a square, the square is cut along it.
+    for c in 0..w.tri.len() {
+        let d = w.twin[c]
+        if d == NONE || d < c { continue }
+        let (a, b, x, y) = (w.tri[c], w.tri[on(c)], w.tri[back(c)], w.tri[back(d)])
+        if !edge[x] || !edge[y] || edge[a] && edge[b] || w.mirrored(x) && w.mirrored(y) { continue }
+        let (p, q, r, s) = (w.at[a], w.at[b], w.at[x], w.at[y])
+        let (i, j) = (s.sub(p).cross(r.sub(p)), r.sub(q).cross(s.sub(q)))
+        if i.length() < step * step * 0.05 || j.length() < step * step * 0.05 { continue }
+        if i.unit().dot(j.unit()) > JUMP || i.dot(w.up[a]) <= 0.0 || j.dot(w.up[b]) <= 0.0 { continue }
+        let _open = w.fan(x, mut fan)
+        let there = false
+        for h in fan { if w.tri[on(h)] == y || w.tri[back(h)] == y { there = true } }
+        if there { continue }
+        w.swap(c)
+    }
+    for c in 0..w.tri.len() {
+        let d = w.twin[c]
+        if d == NONE || !edge[w.tri[c]] || !edge[w.tri[on(c)]] { continue }
+        if w.face(c / 3).unit().dot(w.face(d / 3).unit()) < JUMP { w.line[c] = w.line[c] | FOLD }
+    }
+}
+
+/// Finds where colours or materials end in a line.
+@overflow(wrap) pub fn Weave.find_stains(mut w: Weave, clay: Clay, m: Mesh, fade: f64) {
+    let made = m.find(MATERIAL)
+    let owner = m.owners()
+    // What a face is made of: its shape, its patch and its material.
+    let (kinds, many) = (Vec.new<(u64, u64, f64)>(), false)
+    let of = Vec.new<Vec<u64>>()
+    for s in 0..clay.skins.len() {
+        let ids = Vec.with_capacity<u64>(clay.skins[s].patch.len())
+        let last = NONE
+        for t in 0..clay.skins[s].patch.len() {
+            let stuff = if made is .Some(l) { m.layers[l].data[owner[clay.skins[s].from[t][0]]] } else { 0.0 }
+            let kind = (s, clay.skins[s].patch[t], stuff)
+            if last == NONE || kinds[last] != kind {
+                last = NONE
+                for k in 0..kinds.len() { if kinds[k] == kind { last = k } }
+                if last == NONE {
+                    last = kinds.len()
+                    kinds.push(kind)
+                }
+            }
+            ids.push(last)
+        }
+        of.push(move ids)
+    }
+    for a in kinds { for b in kinds { if ends_at(a, b, fade) { many = true } } }
+    if !many { return }
+    let near = Vec.new<Touch>()
+    let n = w.tri.len() / 3
+    for t in 0..n {
+        let p = w.at[w.tri[t * 3]].add(w.at[w.tri[t * 3 + 1]]).add(w.at[w.tri[t * 3 + 2]]).mul(1.0 / 3.0)
+        clay.near(p, clay.reach + w.want[w.tri[t * 3]] * 4.0, mut near)
+        let best = NONE
+        for i in 0..near.len() { if best == NONE || near[i].far < near[best].far { best = i } }
+        if best != NONE { w.label[t] = of[near[best].skin][near[best].tri] }
+    }
+    // A single triangle of one kind among another only makes the line ragged.
+    for _k in 0..4u64 {
+        let next = w.label.clone()
+        for t in 0..n {
+            for c in (t * 3)..(t * 3 + 3) {
+                let (d, e) = (w.twin[c], w.twin[on(c)])
+                if d == NONE || e == NONE { continue }
+                if w.label[d / 3] == w.label[e / 3] && w.label[d / 3] != w.label[t] { next[t] = w.label[d / 3] }
+            }
+        }
+        w.label = move next
+    }
+    for c in 0..w.tri.len() {
+        let d = w.twin[c]
+        if d != NONE { if ends_at(kinds[w.label[c / 3]], kinds[w.label[d / 3]], fade) { w.line[c] = w.line[c] | STAIN } }
+    }
+    // From here on the shape and the patch in one number.
+    for t in 0..n { w.label[t] = kinds[w.label[t]].0 << 32 | kinds[w.label[t]].1 }
+}
+
+/// Whether one colour or material ends in a line where the other begins.
+priv fn ends_at(a: (u64, u64, f64), b: (u64, u64, f64), fade: f64) -> bool { a.2 != b.2 || a.1 != b.1 && (a.0 == b.0 || !(fade > 0.0)) }
+
+/// The finished mesh, both halves of it, with all that the shapes say of their surface.
+@overflow(wrap) pub fn Weave.dressed(w: Weave, clay: Clay, m: Mesh, fade: f64, other: [u64]) -> Mesh {
+    let out = Mesh.empty()
+    let name = Vec.filled<u64>(w.at.len(), NONE)
+    let (hard, label) = (Vec.new<f64>(), Vec.new<u64>())
+    let striped = false
+    for l in w.line { if l & STAIN != 0 { striped = true } }
+    for t in 0..(w.tri.len() / 3) {
+        if w.tri[t * 3] == NONE { continue }
+        for c in (t * 3)..(t * 3 + 3) {
+            let v = w.tri[c]
+            if name[v] == NONE { name[v] = out.vert(w.at[v]) }
+            out.corners.push(name[v])
+            hard.push(if w.line[c] & FOLD != 0 { 1.0 } else { 0.0 })
+        }
+        out.starts.push(out.corners.len())
+        label.push(w.label[t])
+    }
+    if w.mirror is .Some(x) {
+        // The other half: the same triangles the other way round.
+        let (nv, nf) = (out.verts(), out.faces())
+        let far = Vec.with_capacity<u64>(nv)
+        for v in 0..nv {
+            let p = out.at(v)
+            far.push(if p.x == x { v } else { out.vert(v3(2.0 * x - p.x, p.y, p.z)) })
+        }
+        for f in 0..nf {
+            let c = f * 3
+            let (a, b, d) = (out.corners[c], out.corners[c + 1], out.corners[c + 2])
+            out.face([far[a], far[d], far[b]])
+            for h in [hard[c + 2], hard[c + 1], hard[c]] { hard.push(h) }
+            label.push(0)
+        }
+        // Which patch is there is known from its shape and from a place on it.
+        for f in 0..nf { label[nf + f] = other[label[f] >> 32] << 32 | 0xffffffff }
+    }
+    out.dress_as(clay, m, fade, striped, label)
+    out.layers.push(Layer { id: CREASE, on: ON_FACE, width: 1, mixes: false, data: Vec.filled<f64>(out.faces(), 180.0) })
+    let any = false
+    for h in hard { if h != 0.0 { any = true } }
+    if any { out.layers.push(Layer { id: SHARP, on: ON_CORNER, width: 1, mixes: false, data: move hard }) }
+    out
+}
+
+/// Gives the skin the colours, materials, bones and morphs of the shapes beneath it.
+@overflow(wrap) priv fn Mesh.dress_as(mut out: Mesh, clay: Clay, m: Mesh, fade: f64, striped: bool, label: [u64]) {
+    let owner = m.owners()
+    let near = Vec.new<Touch>()
+    let all = Vec.new<Touch>()
+    let first: Vec<u64> = [0]
+    let shares = Vec.new<f64>()
+    let some = Vec.new<f64>()
+    let slack = clay.size * 0.02
+    for v in 0..out.verts() {
+        clay.near(out.at(v), clay.reach + greater(fade, 0.0) + slack, mut near)
+        mingle(near, fade, mut some)
+        for i in 0..near.len() {
+            all.push(near[i])
+            shares.push(some[i])
+        }
+        first.push(all.len())
+    }
+    // The place that each face takes its material from.
+    let under = Vec.with_capacity<Touch>(out.faces())
+    let patch = Vec.with_capacity<u64>(out.faces())
+    for f in 0..out.faces() {
+        let p = out.corner(f * 3).add(out.corner(f * 3 + 1)).add(out.corner(f * 3 + 2)).mul(1.0 / 3.0)
+        clay.near(p, clay.reach + slack * 2.0, mut near)
+        let best = NONE
+        for i in 0..near.len() { if best == NONE || near[i].far < near[best].far { best = i } }
+        let found = if best == NONE { all[first[out.corners[f * 3]]] } else { near[best] }
+        if striped {
+            let s = label[f] >> 32
+            let want = label[f] & 0xffffffff
+            if found.skin != s || (want != 0xffffffff && clay.skins[s].patch[found.tri] != want) {
+                if clay.skins[s].on_patch(s, p, want) is .Some(t) { found = t }
+            }
+        }
+        under.push(found)
+        patch.push(clay.skins[found.skin].patch[found.tri])
+    }
+    for l in m.layers {
+        if l.id == UV || l.id == NORMAL || l.id == SOFT || l.id == CREASE || l.id == SHARP || (l.on == ON_CORNER && !l.mixes) { continue }
+        let data = Vec.new<f64>()
+        if l.on == ON_FACE {
+            for t in under { for k in 0..l.width { data.push(l.data[owner[clay.skins[t.skin].from[t.tri][0]] * l.width + k]) } }
+        } else {
+            let at = Vec.filled<f64>(out.verts() * l.width, 0.0)
+            for v in 0..out.verts() { for i in first[v]..first[v + 1] {
+                if shares[i] == 0.0 { continue }
+                clay.say(m, l, all[i], shares[i], mut at, v * l.width)
+            } }
+            if l.on == ON_VERTEX { data = move at } else {
+                let one = Vec.filled<f64>(l.width, 0.0)
+                for f in 0..out.faces() { for c in (f * 3)..(f * 3 + 3) {
+                    let v = out.corners[c]
+                    // Beside a line each face keeps to its own side.
+                    let mine = true
+                    if striped { for i in first[v]..first[v + 1] {
+                        if shares[i] == 0.0 { continue }
+                        let t = all[i]
+                        let (s, q) = (t.skin, clay.skins[t.skin].patch[t.tri])
+                        if (s == under[f].skin || !(fade > 0.0)) && q != patch[f] { mine = false }
+                    } }
+                    if mine { for k in 0..l.width { data.push(at[v * l.width + k]) } } else {
+                        for k in 0..l.width { one[k] = 0.0 }
+                        let s = under[f].skin
+                        let t = if clay.skins[s].on_patch(s, out.at(v), patch[f]) is .Some(x) { x } else { under[f] }
+                        clay.say(m, l, t, 1.0, mut one, 0)
+                        for k in 0..l.width { data.push(one[k]) }
+                    }
+                } }
+            }
+        }
+        out.layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: move data })
+    }
+}
+
+/// The nearest place on one patch of a shape.
+priv fn Lump.on_patch(s: Lump, which: u64, p: V3, patch: u64) -> Option<Touch> {
+    let best = Found { tri: NONE, at: p, far: FAR }
+    for t in 0..s.corners.len() {
+        if patch != 0xffffffff && s.patch[t] != patch { continue }
+        let q = nearest(s.corners[t], p)
+        let far = q.sub(p).length()
+        if far < best.far { best = Found { tri: t, at: q, far: far } }
+    }
+    if best.tri == NONE { .None } else { .Some(s.touch_at(which, p, best, .None)) }
+}
+
+/// Adds a share of what a layer says at a place on a shape.
+@overflow(wrap) priv fn Clay.say(c: Clay, m: Mesh, l: Layer, t: Touch, share: f64, mut out: [f64], at: u64) {
+    let from = c.skins[t.skin].from[t.tri]
+    for i in 0..3u64 {
+        let place = if l.on == ON_CORNER { from[i] } else { m.corners[from[i]] }
+        for k in 0..l.width { out[at + k] = out[at + k] + l.data[place * l.width + k] * t.share[i] * share }
+    }
+}

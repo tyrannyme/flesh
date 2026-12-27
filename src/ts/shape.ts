@@ -1264,6 +1264,74 @@ export function join(...shapes: Shape[]): Shape {
   return new Shape({ co, starts, corners, layers }, together ? first.origin : [0, 0, 0]);
 }
 
+export interface BlendOptions {
+  /** At most this many triangles. Without it, as many as look round at that size. */
+  triangles?: number;
+  /** Over how many metres colours fade where two shapes meet: the radius, unless you say otherwise. 0 makes a sharp line. */
+  fade?: number;
+}
+/** A shape, or a shape and the radius it has for itself: `[nose, 0.01]`. */
+export type Blending = Shape | readonly [shape: Shape, radius: number];
+
+/** One closed skin in which the shapes flow into each other, as clay does. `radius` is that of the hollow between them: a finger of that
+ * size smoothed it. `blend(0.05, body, head, join(armL, armR), [nose, 0.01])`. Shapes joined first don't flow into each other. */
+export function blend(radius: number, ...shapes: Blending[]): Shape;
+export function blend(radius: number, ...shapes: [...Blending[], BlendOptions]): Shape;
+export function blend(radius: number, ...given: (Blending | BlendOptions)[]): Shape {
+  if ((radius as unknown) instanceof Shape || Array.isArray(radius)) throw new Error("blend: the radius comes first: blend(0.05, body, head).");
+  need("blend", "radius", radius, 0);
+  const last = given.at(-1);
+  const options = last && !(last instanceof Shape) && !Array.isArray(last) && typeof last === "object" ? (given.slice(-1)[0] as BlendOptions) : undefined;
+  const { triangles, fade = radius, ...rest } = options ?? {};
+  for (const word of Object.keys(rest)) throw new Error(`blend: there is no option ${word}. There are triangles and fade.`);
+  if (triangles !== undefined && (!Number.isInteger(triangles) || triangles < 100 || triangles > MANY)) throw new Error(`blend: triangles is ${triangles}. It must be a whole number from 100 to ${MANY}. Leave it out for as many as look round.`);
+  need("blend", "fade", fade, 0);
+  const radii: number[] = [];
+  const shapes = (options ? given.slice(0, -1) : given).map((g, i) => {
+    const [s, r] = Array.isArray(g) ? (g as [Shape, number]) : [g as Shape, undefined];
+    if (!(s instanceof Shape)) throw new Error(`blend: argument ${i + 2} is not a shape. Write blend(radius, body, head, …), and [nose, 0.01] for one with a radius of its own.`);
+    if (Array.isArray(g) && (g.length !== 2 || typeof r !== "number" || !(r >= 0) || !Number.isFinite(r))) throw new Error(`blend: argument ${i + 2} is a list. It must be a shape and its radius, as [nose, 0.01]. To put shapes together without letting them flow, write join(a, b).`);
+    if (!s.mesh.corners.length) throw new Error(`blend: argument ${i + 2} is empty.`);
+    radii.push(r ?? -1);
+    return s;
+  });
+  if (!shapes.length) throw new Error("blend: give it at least one shape after the radius: blend(0.05, body, head).");
+  const all = join(...shapes);
+  const used = [...new Set(all.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])].map((k) => materials[k]!);
+  const drawn = used.find((m) => m.image || m.bumps || m.finish || m.shine);
+  if (drawn) throw new Error(`blend: ${drawn.name ? `the material "${drawn.name}"` : "a material of these shapes"} has a picture, which can't follow onto new faces. Blend first, then put the picture on.`);
+  // What fades is the colour that is seen, not the share of each material's own.
+  const mixed = used.some((m) => m.base.some((x, k) => x !== used[0]!.base[k]));
+  const mesh = mixed ? tinted(all.mesh, (x, base) => x * base) : all.mesh;
+  const some = (x: number) => +x.toPrecision(2);
+  const r = call(op.blend, [radius, fade, ...radii], [shapes.length, triangles ?? 0, ...shapes.map((s) => s.mesh.starts.length - 1)], [mesh]);
+  const trouble = r.int();
+  const which = r.int();
+  if (trouble === 4) throw new Error(`blend: ${some(triangles!)} triangles are too few for these ${shapes.length} shapes. Ask for { triangles: ${Math.ceil((which * 1.1) / 100) * 100} } or more, or leave small shapes out and join them afterwards.`);
+  if (trouble) {
+    const small = shapes[which]!.size;
+    const who = `argument ${which + 2}, of ${small.map(some).join(" by ")} m,`;
+    if (trouble === 1) throw new Error(`blend: ${who} has a hole, so it has no inside. Close it: a loft or a tube without { open: true }, a sheet with a thickness, as plate(outline, depth) has.`);
+    if (trouble === 3) throw new Error(`blend: ${who} has a piece without a thickness. Give it one, or leave it out and join it afterwards: join(blend(…), leaf).`);
+    throw new Error(`blend: ${who} has a piece too thin to flow into something of ${some(Math.max(...all.size))} m. Make it thicker, or leave it out and join it afterwards: join(blend(…), whisker).`);
+  }
+  const made = r.mesh();
+  return new Shape(mixed ? tinted(made, (x, base) => (base > 0 ? x / base : 1)) : made, all.origin);
+}
+/** The colours of a mesh, each changed by what its material has of that colour. */
+function tinted(mesh: Mesh, change: (x: number, base: number) => number): Mesh {
+  const { corners, starts, layers } = mesh;
+  const made = layers.find((l) => l.id === MATERIAL)?.data;
+  const old = layers.find((l) => l.id === COLOR)?.data;
+  const data = new Float64Array(corners.length * 4).fill(1);
+  if (old) data.set(old);
+  for (let f = 0; f + 1 < starts.length; f++) {
+    const { base } = materials[made?.[f] ?? 0]!;
+    for (let c = starts[f]!; c < starts[f + 1]!; c++) for (let k = 0; k < 3; k++) data[c * 4 + k] = change(data[c * 4 + k]!, base[k]!);
+  }
+  return { ...mesh, layers: [...layers.filter((l) => l.id !== COLOR), { id: COLOR, on: 2, width: 4, mixes: true, data }] };
+}
+
 /** The same change to every part, in groups within groups too. */
 export const each = <T extends Parts>(parts: T, change: (shape: Shape, name: string) => Shape): T =>
   Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part instanceof Shape ? change(part, name) : part instanceof Socket ? part : each(part, change)])) as T;

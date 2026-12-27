@@ -34,6 +34,7 @@ Blender's cylinders stand along Z, so they are `drum` or `rod`, upright here too
 | Bevel modifier, `catkit_soften` | `.round(radius)` |
 | Boolean modifier: difference, union, intersect | `.cut`, `.union`, `.keep` |
 | Subdivision; crease | `.subdivide(times, sharp)`, where `sharp` says by place which edges stay |
+| Metaballs; joined parts smoothed over; Skin modifier | `blend(radius, a, b, …)` |
 | Remesh, voxel; Smooth; Decimate | `.remesh(size)`, `.relax(times)`, `.simplify(triangles)` |
 | Mirror, Array | `.mirror("x")`, `.row`, `.around`, `.corners` |
 | join, parenting to an empty | `join`, or a list of parts: `{ body: { hull, mast } }` |

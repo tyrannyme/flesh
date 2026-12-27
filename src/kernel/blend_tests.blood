@@ -1,0 +1,106 @@
+namespace flesh
+
+/// Shapes as `blended` takes them: all in one mesh, and how many faces each has.
+priv fn batch(shapes: [(Mesh, V3)]) -> (Mesh, Vec<u64>) {
+    let (all, counts) = (Mesh.empty(), Vec.new<u64>())
+    for (m, by) in shapes {
+        heap(mut all, m, by)
+        counts.push(m.faces())
+    }
+    (move all, move counts)
+}
+
+/// How many edges turn by more than 60 degrees without being marked as one.
+priv fn gaps(m: Mesh) -> u64 {
+    let (twin, owner, flat) = (m.twins(), m.owners(), m.normals())
+    let sharp = m.find(SHARP)
+    let n = 0u64
+    for c in 0..twin.len() {
+        let marked = if sharp is .Some(l) { m.layers[l].data[c] > 0.5 } else { false }
+        if flat[owner[c]].dot(flat[owner[twin[c]]]) < 0.5 && !marked { n += 1 }
+    }
+    n
+}
+
+test "a pole on a drum keeps both rims whole, wherever the grid lies" {
+    for k in 0..12u64 {
+        let r = 0.18 + k.to_f64() * 0.004
+        let low = lathe([0.0, 0.0, r, 0.0, r, 0.2, 0.0, 0.2], 24, false)
+        let pole = lathe([0.0, 0.0, 0.08, 0.0, 0.08, 0.5, 0.0, 0.5], 24, false)
+        let (all, counts) = batch([(low, v3(0.0, 0.0, 0.0)), (pole, v3(0.0, 0.1, 0.0))])
+        let made = blended(all, counts, [-1.0, -1.0], 0.05, 0.05, 0)
+        assert made.trouble == 0
+        assert whole(made.mesh)
+        assert gaps(made.mesh) == 0
+    }
+}
+
+test "two balls flow into each other: closed, thicker between them, and as they were further away" {
+    let ball = ico(0.5, 8)
+    let (all, counts) = batch([(ball.clone(), v3(0.0, 0.0, 0.0)), (ball, v3(0.0, 0.8, 0.0))])
+    let plain = blended(all, counts, [-1.0, -1.0], 0.0, 0.0, 0)
+    let soft = blended(all, counts, [-1.0, -1.0], 0.15, 0.15, 0)
+    assert plain.trouble == 0 && soft.trouble == 0
+    assert whole(plain.mesh) && whole(soft.mesh)
+    assert soft.mesh.volume() > plain.mesh.volume() * 1.003
+    for v in 0..soft.mesh.verts() {
+        let p = soft.mesh.at(v)
+        let far = std.f64.min(p.length(), p.sub(v3(0.0, 0.8, 0.0)).length()) - 0.5
+        assert far > -0.004 && far < 0.08
+        if (p.y - 0.4).abs() > 0.25 { assert far.abs() < 0.004 }
+    }
+}
+
+test "the order of the shapes changes nothing, and neither does doing it again" {
+    let (a, b, c) = (ico(0.5, 6), box(0.4, 1.2, 0.3), ico(0.3, 5))
+    let (x, y, z) = (v3(0.1, 0.0, 0.0), v3(0.3, 0.5, 0.1), v3(-0.3, 0.45, 0.2))
+    let (one, first) = batch([(a.clone(), x), (b.clone(), y), (c.clone(), z)])
+    let (two, second) = batch([(c, z), (a, x), (b, y)])
+    let m = blended(one, first, [-1.0, 0.02, -1.0], 0.08, 0.08, 0)
+    let n = blended(two, second, [-1.0, -1.0, 0.02], 0.08, 0.08, 0)
+    assert m.trouble == 0 && n.trouble == 0
+    assert m.mesh.co == n.mesh.co && m.mesh.corners == n.mesh.corners
+    let again = blended(one, first, [-1.0, 0.02, -1.0], 0.08, 0.08, 0)
+    assert again.mesh.co == m.mesh.co && again.mesh.corners == m.mesh.corners
+}
+
+test "what is the same on both sides stays so to the last bit" {
+    let arm = box(0.6, 0.2, 0.2)
+    let (all, counts) = batch([(ico(0.4, 8), v3(0.0, 0.0, 0.0)), (arm.clone(), v3(0.5, 0.1, 0.0)), (arm, v3(-0.5, 0.1, 0.0))])
+    let made = blended(all, counts, [-1.0, -1.0, -1.0], 0.07, 0.07, 0)
+    assert made.trouble == 0 && whole(made.mesh)
+    let at = Vec.new<(f64, f64, f64)>()
+    for v in 0..made.mesh.verts() { at.push((made.mesh.at(v).x, made.mesh.at(v).y, made.mesh.at(v).z)) }
+    for p in at {
+        let there = false
+        for q in at { if q.0 == 0.0 - p.0 && q.1 == p.1 && q.2 == p.2 { there = true } }
+        assert there
+    }
+}
+
+test "no more triangles than asked for, and a word for what can't be done" {
+    let (all, counts) = batch([(ico(0.5, 8), v3(0.0, 0.0, 0.0)), (ico(0.3, 6), v3(0.0, 0.6, 0.0))])
+    for want in [300u64, 1000, 5000] {
+        let made = blended(all, counts, [-1.0, -1.0], 0.1, 0.1, want)
+        assert made.trouble == 0 && whole(made.mesh)
+        assert made.mesh.faces() <= want && made.mesh.faces() * 10 > want * 6
+    }
+    let paper = box(1.0, 0.0001, 1.0)
+    let (flat, two) = batch([(ico(0.5, 8), v3(0.0, 0.0, 0.0)), (paper, v3(0.0, 2.0, 0.0))])
+    let no = blended(flat, two, [-1.0, -1.0], 0.1, 0.1, 0)
+    assert no.trouble == 2 && no.which == 1
+}
+
+test "rims stay whole on walls that lean, too" {
+    for top in [0.6f64, 0.5, 0.4, 0.3, 0.24] {
+        let barrel = lathe([0.0, 0.0, 0.32, 0.0, 0.5, 0.5, 0.5, 1.2, top, 1.7, 0.0, 1.7], 24, false)
+        let stone = lathe([0.0, 0.0, 0.1, 0.1, 0.0, 0.2], 12, false)
+        let (all, counts) = batch([(barrel, v3(0.0, 0.0, 0.0)), (stone, v3(0.55, 0.5, 0.0))])
+        let made = blended(all, counts, [-1.0, -1.0], 0.18, 0.18, 0)
+        assert made.trouble == 0
+        assert whole(made.mesh)
+        assert gaps(made.mesh) == 0
+        // Both of its rims are marked all the way round.
+        assert made.mesh.find(SHARP) is .Some(_)
+    }
+}

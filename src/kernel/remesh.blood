@@ -20,7 +20,7 @@ pub struct Remade {
 }
 
 /// The grid cells that the skin passes, in the order of their places.
-priv struct Net {
+pub struct Net {
     /// z, y and x, 21 bits each.
     place: Vec<u64>
     /// Which of the eight corners are inside. Corner `x + 2 y + 4 z`.
@@ -48,7 +48,10 @@ priv struct Net {
     let trouble = sweep_grid(m, tri, step, low, count.x.to_u64(), count.y.to_u64(), count.z.to_u64(), mut net)
     if trouble != 0 { return Remade { trouble: trouble, mesh: Mesh.empty() } }
     if net.place.len() == 0 { return Remade { trouble: 3, mesh: Mesh.empty() } }
-    Remade { trouble: 0, mesh: knit(m, tri, step, low, net) }
+    let (home, under) = (Vec.with_capacity<u64>(net.place.len()), Vec.with_capacity<u64>(net.place.len()))
+    let out = knit(step, low, net, mut home, mut under)
+    dress(m, tri, net, home, under, mut out)
+    Remade { trouble: 0, mesh: move out }
 }
 
 /// The triangles, those of a part that was made inside out turned over: where it meets another part, the two would count as nothing.
@@ -120,6 +123,7 @@ priv struct Net {
     let near = Vec.filled<u64>(flat * 2, NONE)
     let inside = Vec.filled<u64>(flat * 2, 0u64)
     let turns = Vec.filled<i64>(flat, 0i64)
+    let holes = Vec.new<(u64, i64)>()
     let wet: [Vec<u64>; 2] = [[], []]
     for k in 0..nz {
         let z = (low.z + k.to_f64()) * step
@@ -141,7 +145,7 @@ priv struct Net {
         }
         for t in live {
             let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
-            pierce(a, b, c, z, step, low, nx, ny, mut turns)
+            pierce(a, b, c, z, step, low, nx, ny, mut holes)
             let from = a.least(b).least(c)
             let to = a.most(b).most(c)
             let up = b.sub(a).cross(c.sub(a)).unit()
@@ -174,6 +178,8 @@ priv struct Net {
                 }
             }
         }
+        for h in holes { turns[h.0] = turns[h.0] + h.1 }
+        holes.clear()
         for j in 0..ny {
             let sum = 0i64
             for i in 0..nx {
@@ -215,7 +221,7 @@ priv struct Net {
 }
 
 /// Where the rows of a slice go through a triangle: from there on, a row is one deeper inside, or one less.
-@overflow(wrap) priv fn pierce(a: V3, b: V3, c: V3, z: f64, step: f64, low: V3, nx: u64, ny: u64, mut turns: Vec<i64>) {
+@overflow(wrap) priv fn pierce(a: V3, b: V3, c: V3, z: f64, step: f64, low: V3, nx: u64, ny: u64, mut holes: Vec<(u64, i64)>) {
     let up = v3(0.0, 0.0, 0.0)
     let down = up
     let hit = false
@@ -232,16 +238,15 @@ priv struct Net {
     let way: i64 = if up.y > down.y { 1 } else { -1 }
     let (s, e) = if up.y < down.y { (up, down) } else { (down, up) }
     // From a row before the first, because this division may round. What counts is the comparison below, the same for both triangles.
-    let y = std.f64.max(std.f64.floor(s.y / step) - 1.0 - low.y, 0.0)
+    let y = std.f64.max(std.f64.floor(s.y / step - low.y) - 1.0, 0.0)
     while y < ny.to_f64() {
         let at = (low.y + y) * step
         if at >= e.y { return }
         if at >= s.y {
             let x = s.x + (e.x - s.x) * ((at - s.y) / (e.y - s.y))
-            let i = std.f64.max(std.f64.ceil(x / step) - low.x, 0.0).to_u64()
+            let i = std.f64.max(std.f64.ceil(x / step - low.x), 0.0).to_u64()
             if i < nx {
-                let k = y.to_u64() * nx + i
-                turns[k] = turns[k] + way
+                holes.push((y.to_u64() * nx + i, way))
             }
         }
         y = y + 1.0
@@ -365,8 +370,8 @@ priv struct Share { b: f64, c: f64 }
     for i in 0..12u64 { if of_[i] == y { of_[i] = x } }
 }
 
-/// The skin, from the cells it passes.
-@overflow(wrap) priv fn knit(m: Mesh, tri: [u64], step: f64, low: V3, net: Net) -> Mesh {
+/// The skin, from the cells it passes. `home` gets the cell that each point is in, and `under` the triangle under each face.
+@overflow(wrap) priv fn knit(step: f64, low: V3, net: Net, mut home: Vec<u64>, mut under: Vec<u64>) -> Mesh {
     let n = net.place.len()
     // The passed cell before each one, along x, y and z.
     let before = Vec.filled<u64>(n * 3, NONE)
@@ -398,9 +403,6 @@ priv struct Share { b: f64, c: f64 }
     let out = Mesh.empty()
     let sheet = Vec.with_capacity<u64>(n)
     let first = Vec.with_capacity<u64>(n)
-    // The cell that each point is in, and the triangle under each face.
-    let home = Vec.with_capacity<u64>(n)
-    let under = Vec.with_capacity<u64>(n)
     for c in 0..n {
         let of_ = sheets(net.mask[c], other[c])
         sheet.push(of_)
@@ -453,7 +455,6 @@ priv struct Share { b: f64, c: f64 }
         out.co[v * 3 + 1] = to.y
         out.co[v * 3 + 2] = to.z
     }
-    dress(m, tri, net, home, under, mut out)
     out
 }
 
