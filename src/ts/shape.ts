@@ -750,7 +750,7 @@ export class Shape {
       spots[k * 4] = high[to]!;
       for (let a = 0; a < 3; a++) spots[k * 4 + 1 + a] = under[k * EACH + a]!;
     }
-    return this.#hung(mesh, call(op.finish, spots, marks), size, base, bright, hard);
+    return this.#hung(mesh, call(op.finish, spots, marks), size, base, bright, { hard });
     function smoothed(): void {
       const edges = edgesOf(size, places, spot, tones, finishes, glows);
       const inside = new Float64Array(EACH);
@@ -794,8 +794,9 @@ export class Shape {
       return [k, { bumps: bumps && heights.get(bumps), image: image && unpng(image.png), finish: finish && unpng(finish.png), shine: shine && unpng(shine.png) }] as const;
     }));
   }
-  /** The laid-out mesh with the pictures the kernel made for it. `base` is the colour each material's picture is a share of. */
-  #hung(mesh: Mesh, r: Reply, size: number, base: Map<number, [number, number, number]>, bright: number, hard?: boolean): Shape {
+  /** The laid-out mesh with the pictures the kernel made for it. `base` is the colour each material's picture is a share of.
+   * What it is made of stays under paint, and is drawn into a finish. */
+  #hung(mesh: Mesh, r: Reply, size: number, base: Map<number, [number, number, number]>, bright: number, { hard, done }: { hard?: boolean; done?: boolean }): Shape {
     const [rougher, glowing, bumpy] = [r.int(), r.int(), r.int()];
     let at = 0;
     const take = (n: number) => r.bytes.subarray(at, (at += n));
@@ -817,7 +818,7 @@ export class Shape {
     };
     const shining = glowing ? { glow: [bright, bright, bright] as const, shine: picture("glow") } : {};
     const plain = { id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(mesh.starts.length - 1) } as const;
-    return new Shape(mesh, this.origin).#layer(this.mesh.layers.find((l) => l.id === MATERIAL) ?? plain).#material((_, k) => ({ base: base.get(k)!, kind: undefined, ...painted, ...shining }));
+    return new Shape(mesh, this.origin).#layer(this.mesh.layers.find((l) => l.id === MATERIAL) ?? plain).#material((_, k) => ({ base: base.get(k)!, ...(done ? { kind: undefined } : {}), ...painted, ...shining }));
   }
   static {
     aged = (shape, use) => shape.#aged(use);
@@ -846,7 +847,7 @@ export class Shape {
     const r = call(op.worn, flatten(Float64Array, floats), flatten(Int32Array, ints), [{ ...inked, layers }]);
     const mesh = r.mesh();
     const base = new Map([...old.keys()].map((k) => [k, [r.num(), r.num(), r.num()] as [number, number, number]]));
-    return this.#hung(mesh, r, size, base, Math.max(1, ...[...old.keys()].flatMap((k) => materials[k]!.glow)));
+    return this.#hung(mesh, r, size, base, Math.max(1, ...[...old.keys()].flatMap((k) => materials[k]!.glow)), { done: true });
   }
 
   /** A colour chosen for each whole face, from its middle. Return nothing to leave the colour there. */

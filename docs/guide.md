@@ -146,7 +146,7 @@ Say it for every part, right after its colour. One word sets how it shines, and 
 
 | Write | Get |
 | --- | --- |
-| `.wood()` | rings and fibres, along each plank whichever way it is turned |
+| `.wood()` | carved grain with knots, along each plank whichever way it is turned, and around the bend of a hook, a claw or a root |
 | `.stone()` | grit, pits and a tone for each block |
 | `.metal()` | long reflections, faint brush marks, dull spots with age |
 | `.leather()` | pebbles and creases, shiny where hands rubbed it |
@@ -192,7 +192,8 @@ const crate = join(planks, frame).color("#8a5a34").paint(([x, y, z], here) => {
 
 Give back a colour, or `{ color, rough, metal, glow, bump }` with any of them, so rust is dull where brass shines and a flame is
 brightest at its heart. `bump` raises the surface by that many metres, or presses it in below 0, for the light only: wood
-grain, scratches, stitches, hammered steel. A thousandth of the model's size is already a lot.
+grain, scratches, stitches, hammered steel. A thousandth of the model's size is already a lot. What a part is made of shows through
+paint: say `.wood()` too, and paint only the rest, or leave the word out and paint all of it.
 
 `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
 (1 out in the open, 0 deep inside), `rough` and `metal`. `mix(a, b, amount)` blends two

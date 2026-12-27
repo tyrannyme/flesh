@@ -44,7 +44,7 @@ test "the grain of a plank runs the long way, whichever way it was turned" {
             m.co[v * 3] = p.x * c - p.y * s
             m.co[v * 3 + 1] = p.x * s + p.y * c
         }
-        let (all, of) = owns(m, Vec.filled<u64>(m.faces(), WOOD))
+        let (all, of, _) = owns(m, Vec.filled<u64>(m.faces(), WOOD))
         assert all.len() == 1 && of[0] == 0
         assert all[0].long.dot(v3(-s, c, 0.0)).abs() > 0.9999
         assert (all[0].wide - 0.2).abs() < 1.0e-9
@@ -57,7 +57,39 @@ test "pieces of one kind that hang together share a frame, and what is of nothin
     kind[0] = STONE
     kind[1] = STONE
     kind[2] = CLOTH
-    let (all, of) = owns(m, kind)
+    let (all, of, _) = owns(m, kind)
     assert all.len() == 2
     assert of[0] == of[1] && of[2] != of[0] && of[3] == NONE
+}
+
+test "the grain of a hook goes around its bend" {
+    // Half a circle of 1 m, of a bar 0.2 m thick.
+    let path = Vec.new<f64>()
+    let scale = Vec.new<f64>()
+    for k in 0..17u64 {
+        let a = 3.141592653589793 * k.to_f64() / 16.0
+        path.push(std.f64.cos(a))
+        path.push(std.f64.sin(a))
+        path.push(0.0)
+        scale.push(0.1)
+        scale.push(0.1)
+    }
+    let ring = Vec.new<f64>()
+    for k in 0..8u64 {
+        ring.push(std.f64.cos(0.7853981633974483 * k.to_f64()))
+        ring.push(std.f64.sin(0.7853981633974483 * k.to_f64()))
+    }
+    let m = sweep(path, scale, ring, v3(0.0, 1.0, 0.0), false)
+    let (all, _, joints) = owns(m, Vec.filled<u64>(m.faces(), WOOD))
+    assert all.len() == 1 && all[0].count > 10
+    assert (all[0].wide - 0.2).abs() < 0.03
+    // Halfway around lies halfway along, and nothing lies further from the middle than the bar is thick.
+    let last = joints[joints.len() - 1].along
+    assert (last - 3.0).abs() < 0.3
+    let top = all[0].place(joints, v3(0.0, 1.1, 0.0))
+    assert (top.z - last * 0.5).abs() < 0.15
+    for v in 0..m.verts() {
+        let q = all[0].place(joints, m.at(v))
+        if q.z > 0.1 && q.z < last - 0.1 { assert std.f64.sqrt(q.x * q.x + q.y * q.y) < 0.13 }
+    }
 }

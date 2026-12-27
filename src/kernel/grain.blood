@@ -11,11 +11,132 @@ pub const GLAZE: u64 = 5
 pub const SKIN: u64 = 6
 const KINDS: u64 = 7
 
-/// The frame of one piece: its middle, and its longest, middle and shortest way. `wide` is how far it goes the middle way.
+/// The frame of one piece: its middle, and its longest, middle and shortest way. `wide` is how far it goes the middle way,
+/// or for something bent, such as a hook, how wide its bar is.
 /// `chance`, from 0 to 1, moves the pattern, so that no two planks are the same one, and `tone`, from -1 to 1, makes them lighter
-/// and darker.
+/// and darker. A bent bar has `count` joints from `first`, and its long way is along them.
 @derive(Copy)
-pub struct Own { mid: V3, long: V3, side: V3, thin: V3, wide: f64, chance: V3, tone: f64 }
+pub struct Own { mid: V3, long: V3, side: V3, thin: V3, wide: f64, chance: V3, tone: f64, first: u64, count: u64 }
+
+/// A place on the middle line of a bent bar: how far along it lies, the way it goes on from there, and one way across.
+@derive(Copy)
+pub struct Joint { at: V3, way: V3, side: V3, along: f64 }
+
+/// Where a plane cuts some faces near a place: the middle of the cut, and how long it is all the way around.
+@overflow(wrap) priv fn cut_near(m: Mesh, faces: [u64], at: V3, way: V3, reach: f64) -> (V3, f64) {
+    let sum = v3(0.0, 0.0, 0.0)
+    let around = 0.0f64
+    for f in faces {
+        let over = way.cross(m.area2(f))
+        let hits: [V3; 8] = [at; 8]
+        let n = 0u64
+        let from = m.starts[f]
+        let to = m.starts[f + 1]
+        let a = m.corner(to - 1)
+        let high = a.sub(at).dot(way)
+        for c in from..to {
+            let b = m.corner(c)
+            let next = b.sub(at).dot(way)
+            if (high < 0.0) != (next < 0.0) && n < 8 {
+                // In the order they lie in, so that each two of them are one piece of the cut.
+                let hit = a.add(b.sub(a).mul(high / (high - next)))
+                let k = n
+                while k > 0 && hits[k - 1].dot(over) > hit.dot(over) {
+                    hits[k] = hits[k - 1]
+                    k = k - 1
+                }
+                hits[k] = hit
+                n = n + 1
+            }
+            a = b
+            high = next
+        }
+        for k in 0..(n / 2) {
+            let (a, b) = (hits[k * 2], hits[k * 2 + 1])
+            let mid = a.add(b).mul(0.5)
+            if mid.sub(at).length() > reach { continue }
+            let long = b.sub(a).length()
+            sum = sum.add(mid.mul(long))
+            around = around + long
+        }
+    }
+    (if around > 0.0 { sum.mul(1.0 / around) } else { at }, around)
+}
+
+/// The middle line of a bent bar, from slice to slice, or nothing where it is no bar. It starts with the shortest cut near the
+/// middle, which is straight across, and walks both ways from there.
+@overflow(wrap) priv fn walk(m: Mesh, faces: [u64], own: Own, size: f64) -> Vec<Joint> {
+    let none = Vec.new<Joint>()
+    let near = own.mid
+    let best = 1.0e300f64
+    let out = v3(0.0, 0.0, 0.0)
+    for f in faces { for c in m.starts[f]..m.starts[f + 1] {
+        let d = m.corner(c).sub(own.mid).length()
+        if d < best {
+            best = d
+            near = m.corner(c)
+            out = m.area2(f)
+        }
+    } }
+    let reach = own.wide * 1.3
+    let start = near.sub(out.unit().mul(own.wide * 0.3))
+    let least = 1.0e300f64
+    let way = own.long
+    for i in 0..5u64 { for j in 0..12u64 {
+        let up = i.to_f64() / 4.0
+        let flat = std.f64.sqrt(1.0 - up * up)
+        let turn = (j.to_f64() + 0.5 * i.to_f64()) * 0.5235987755982988
+        let d = own.long.mul(up).add(own.side.mul(flat * std.f64.cos(turn))).add(own.thin.mul(flat * std.f64.sin(turn)))
+        let (_, around) = cut_near(m, faces, start, d, reach)
+        if around > own.wide && around < least {
+            least = around
+            way = d
+        }
+    } }
+    if least > 1.0e299 { return none }
+    let (middle, _) = cut_near(m, faces, start, way, reach)
+    let sides = [Vec.new<V3>(), Vec.new<V3>()]
+    let step = own.wide * 0.6
+    let most = std.num.min((size * 4.0 / step).to_u64() + 2, 200u64)
+    for s in 0..2u64 {
+        let at = middle
+        let d = if s == 0 { way } else { way.mul(-1.0) }
+        for k in 0..most {
+            let ahead = at.add(d.mul(step))
+            let (c, around) = cut_near(m, faces, ahead, d, reach)
+            // Past its end, or around a ring and back.
+            if around <= 0.0 || (k > 3 && c.sub(middle).length() < step) { break }
+            let on = c.sub(at)
+            if on.length() < step * 0.5 || on.dot(d) <= 0.0 { break }
+            sides[s].push(c)
+            at = c
+            d = d.add(on.unit().mul(2.0)).unit()
+        }
+    }
+    let line = Vec.with_capacity<V3>(sides[0].len() + sides[1].len() + 1)
+    let back = sides[1].len()
+    while back > 0 {
+        back = back - 1
+        line.push(sides[1][back])
+    }
+    line.push(middle)
+    for p in sides[0] { line.push(p) }
+    if line.len() < 4 { return none }
+    let all = Vec.with_capacity<Joint>(line.len())
+    let along = 0.0f64
+    let side = own.thin
+    for k in 0..line.len() {
+        let on = if k + 1 < line.len() { line[k + 1].sub(line[k]) } else { line[k].sub(line[k - 1]) }
+        let d = on.unit()
+        // Carried along without a twist.
+        side = side.sub(d.mul(side.dot(d)))
+        if side.length() < 1.0e-6 { side = own.side.sub(d.mul(own.side.dot(d))) }
+        side = side.unit()
+        all.push(Joint { at: line[k], way: d, side: side, along: along })
+        along = along + on.length()
+    }
+    all
+}
 
 /// The size of the box around some points, with its sides along the three `ways`, and its middle in space.
 @overflow(wrap) priv fn boxed(m: Mesh, points: [u64], ways: [V3; 3]) -> (V3, V3) {
@@ -75,7 +196,7 @@ pub struct Own { mid: V3, long: V3, side: V3, thin: V3, wide: f64, chance: V3, t
     [x, y, x.cross(y).unit()]
 }
 
-@overflow(wrap) priv fn Own.of(m: Mesh, points: [u64], nth: u64) -> Own {
+@overflow(wrap) priv fn Own.of(m: Mesh, points: [u64], nth: u64, area: f64) -> (Own, f64) {
     let ways = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)]
     let (size, mid) = boxed(m, points, ways)
     // The box around a turned plank is much smaller when it is turned too.
@@ -93,43 +214,100 @@ pub struct Own { mid: V3, long: V3, side: V3, thin: V3, wide: f64, chance: V3, t
     let (one, two) = ((long + 1) % 3, (long + 2) % 3)
     let side = if size.on(one) >= size.on(two) { one } else { two }
     let c = nth.to_u32() + 1u32
-    Own {
-        mid: mid, long: ways[long], side: ways[side], thin: ways[3 - long - side], wide: size.on(side)
+    (Own {
+        mid: mid, long: ways[long], side: ways[side], thin: ways[3 - long - side], wide: std.f64.min(size.on(side), std.f64.max(area * 0.5 / std.f64.max(size.on(long), 1.0e-9), size.on(3 - long - side) * 0.5))
         chance: v3(grain(c * 374761393u32 ^ 90821u32), grain(c * 668265263u32 ^ 57173u32), grain(c * 1440662683u32 ^ 31337u32))
         tone: grain(c * 1274126177u32 ^ 7919u32) * 2.0 - 1.0
-    }
+        first: 0, count: 0
+    }, size.on(side))
 }
 
 /// The frames of the pieces, and which one each face is in. `kind` says what each face is made of: 0 needs no frame, and says
-/// `NONE`. Faces that hang together share a frame while they are of one kind.
-@overflow(wrap) pub fn owns(m: Mesh, kind: [u64]) -> (Vec<Own>, Vec<u64>) {
+/// `NONE`, and the joints of what is bent. Faces that hang together share a frame while they are of one kind.
+@overflow(wrap) pub fn owns(m: Mesh, kind: [u64]) -> (Vec<Own>, Vec<u64>, Vec<Joint>) {
     let piece = m.pieces()
     let slot = Vec.filled<u64>(m.verts() * KINDS, NONE)
     let of = Vec.filled<u64>(m.faces(), NONE)
     let points = Vec.new<Vec<u64>>()
+    let area = Vec.new<f64>()
+    let faces = Vec.new<Vec<u64>>()
     for f in 0..m.faces() {
         if kind[f] == 0 { continue }
         let at = piece[f] * KINDS + kind[f]
         if slot[at] == NONE {
             slot[at] = points.len()
             points.push(Vec.new<u64>())
+            area.push(0.0)
+            faces.push(Vec.new<u64>())
         }
         of[f] = slot[at]
+        area[slot[at]] = area[slot[at]] + m.area2(f).length() * 0.5
+        faces[slot[at]].push(f)
         for c in m.starts[f]..m.starts[f + 1] { points[slot[at]].push(m.corners[c]) }
     }
     let all = Vec.with_capacity<Own>(points.len())
+    let joints = Vec.new<Joint>()
     for k in 0..points.len() {
         // Each point counts once.
         points[k].sort()
         let once = Vec.with_capacity<u64>(points[k].len())
         for v in points[k] { if once.len() == 0 || once[once.len() - 1] != v { once.push(v) } }
-        all.push(Own.of(m, once, k))
+        let (own, flat) = Own.of(m, once, k, area[k])
+        // Much wider than its bar: a hook, a handle, a horn. Then its grain goes around the bend.
+        if own.wide < flat * 0.75 {
+            let line = walk(m, faces[k], own, flat)
+            if line.len() > 0 {
+                own.first = joints.len()
+                own.count = line.len()
+                own.wide = area[k] / (3.14159 * line[line.len() - 1].along)
+                for j in line { joints.push(j) }
+            }
+        }
+        all.push(own)
     }
-    (move all, move of)
+    (move all, move of, move joints)
 }
 
 /// A place inside a piece, in metres: across it, through it and along it.
-@inline(always) pub fn Own.place(o: Own, p: V3) -> V3 {
+@overflow(wrap) pub fn Own.place(o: Own, joints: [Joint], p: V3) -> V3 {
+    if o.count > 0 {
+        let best = 1.0e300f64
+        let found = v3(0.0, 0.0, 0.0)
+        for k in o.first..(o.first + o.count - 1) {
+            let j = joints[k]
+            let d = p.sub(j.at)
+            let z = d.dot(j.way)
+            // It goes on past its two ends.
+            if k > o.first { z = std.f64.max(z, 0.0) }
+            if k + 2 < o.first + o.count { z = std.f64.min(z, joints[k + 1].along - j.along) }
+            let off = d.sub(j.way.mul(z))
+            let far = off.dot(off)
+            if far < best {
+                best = far
+                found = v3(d.dot(j.side), d.dot(j.way.cross(j.side)), j.along + z)
+            }
+        }
+        return found
+    }
     let d = p.sub(o.mid)
     v3(d.dot(o.side), d.dot(o.thin), d.dot(o.long))
+}
+
+/// The knots of wood at a place: how deep in one it is, and how far aside the lines around it are pushed. A branch went out through the
+/// thin way, so a knot shows on both faces. `long` is how far apart the lines are. About every third stretch has one.
+@overflow(wrap) pub fn Own.knot(o: Own, at: V3, long: f64) -> (f64, f64) {
+    let span = std.f64.max(o.wide * 2.4, long * 7.0)
+    let along = at.z / span + o.chance.z * 64.0 + 4096.0
+    let cell = std.f64.floor(along)
+    let c = cell.to_u32() * 2246822519u32 ^ (o.chance.x * 65536.0).to_u32()
+    if grain(c) > 0.35 { return (0.0, 0.0) }
+    let big = long * (0.3 + 0.2 * grain(c ^ 40503u32))
+    let x = at.x - (grain(c * 374761393u32 ^ 12289u32) - 0.5) * 0.6 * o.wide
+    let z = (along - cell - 0.35 - 0.3 * grain(c * 668265263u32 ^ 786433u32)) * span * 0.45
+    let r = std.f64.sqrt(x * x + z * z) / big
+    let near = 1.0 - r / 3.6
+    if near <= 0.0 { return (0.0, 0.0) }
+    let ring = r - std.f64.floor(r)
+    let deep = std.f64.max(1.0 - r / 1.6, 0.0) * 1.1 + (if r < 1.6 { 0.35 * (1.0 - (2.0 * ring - 1.0).abs()) } else { 0.0 })
+    (std.f64.min(deep, 1.0), (if x < 0.0 { -1.0 } else { 1.0 }) * near * near * big * 1.3)
 }

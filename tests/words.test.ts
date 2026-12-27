@@ -3,7 +3,9 @@ import test from "node:test";
 import * as words from "../src/ts/index.ts";
 import { ball, box, curve, drum, finish, loft, mesh, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
-import { linear, type Shape } from "../src/ts/shape.ts";
+import { MATERIAL } from "../src/ts/kernel.ts";
+import { unpng } from "../src/ts/png.ts";
+import { linear, materials as kinds, type Shape } from "../src/ts/shape.ts";
 import { check, kitOf } from "../src/ts/check.ts";
 import { pieces } from "../src/ts/picture.ts";
 import { explain } from "../src/ts/help.ts";
@@ -122,4 +124,15 @@ test("every normal in a file is one long, even on a face with no area", () => {
   const at = start + (json.bufferViews[bufferView].byteOffset ?? 0) + byteOffset;
   assert.ok(count > 3);
   for (let i = 0; i < count; i++) assert.ok(Math.abs(Math.hypot(...[0, 4, 8].map((k) => view.getFloat32(at + i * 12 + k, true))) - 1) < 1e-6);
+});
+
+test("what a part is made of stays under its paint until it is finished", () => {
+  const plank = box(0.2, 1, 0.05).color("#8a5a34").wood();
+  const tones = (s: Shape) => {
+    const { image } = kinds[finish(s, 0).mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!;
+    return new Set(unpng(image!.png).rgba).size;
+  };
+  const painted = plank.paint((_, here) => here.color, 64);
+  assert.ok(tones(painted) > tones(box(0.2, 1, 0.05).color("#8a5a34")) * 2, `${tones(painted)}`);
+  assert.equal(kinds[finish(painted, 0).mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!.kind, undefined);
 });
