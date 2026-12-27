@@ -10,11 +10,26 @@ export interface Pixels {
 /** The pixels of the files written here, for as long as anyone holds the file. */
 const written = new WeakMap<Uint8Array, { width: number; height: number; rgb: Uint8Array }>();
 
-/** Pixels as a PNG: three numbers each, or four with clear ones. The pixels may not be changed after. `file` is that PNG where the
- * kernel has made it already. */
-export function png(p: { width: number; height: number; rgb: Uint8Array }, file?: Uint8Array): Uint8Array {
-  file ??= call(op.png, [], withBytes([p.width, p.height, p.rgb.length / (p.width * p.height)], p.rgb)).bytes;
+/** Pixels as a PNG: three numbers each, or four with clear ones. The pixels may not be changed after. */
+export function png(p: { width: number; height: number; rgb: Uint8Array }): Uint8Array {
+  const file = call(op.png, [], withBytes([p.width, p.height, p.rgb.length / (p.width * p.height)], p.rgb)).bytes;
   written.set(file, p);
+  return file;
+}
+
+/** A square picture painted here, as it goes into a file: a PNG that has lost what nobody sees. `what` says whether it holds colours (0),
+ * a finish (1) or bumps (2). A large finish is halved, for which `done` says which pixels are painted. */
+export function thin(size: number, what: 0 | 1 | 2, done: Uint8Array, rgb: Uint8Array): Uint8Array {
+  const halved = what === 1 && size >= 2048 ? done.length : 0;
+  const all = new Int32Array(2 + (halved + rgb.length) / 4);
+  const bytes = new Uint8Array(all.buffer);
+  all.set([size, what]);
+  if (halved) bytes.set(done, 8);
+  bytes.set(rgb, 8 + halved);
+  const r = call(op.thin, [], all);
+  const wide = r.int();
+  const file = r.bytes.slice(wide * wide * 3);
+  written.set(file, { width: wide, height: wide, rgb: r.bytes.subarray(0, wide * wide * 3) });
   return file;
 }
 
@@ -32,13 +47,7 @@ export function unpng(file: Uint8Array): Pixels {
   if (known) {
     const { width, height, rgb } = known;
     if (rgb.length === width * height * 4) return { width, height, rgba: rgb };
-    const rgba = new Uint8Array(width * height * 4).fill(255);
-    for (let from = 0, to = 0; from < rgb.length; from += 3, to += 4) {
-      rgba[to] = rgb[from]!;
-      rgba[to + 1] = rgb[from + 1]!;
-      rgba[to + 2] = rgb[from + 2]!;
-    }
-    return { width, height, rgba };
+    return { width, height, rgba: opaque(rgb) };
   }
   const r = call(op.unpng, [], withBytes([file.length], file));
   const trouble = r.int();
@@ -46,4 +55,15 @@ export function unpng(file: Uint8Array): Pixels {
   if (trouble === 2 || trouble === 3) throw new Error(`This PNG is ${trouble === 2 ? "interlaced" : `${r.int()} bits deep`}, which can't be read yet. Save it with 8 bits and not interlaced.`);
   if (trouble) throw new Error("This PNG is damaged or cut short. Save it again.");
   return { width: r.int(), height: r.int(), rgba: r.bytes };
+}
+
+/** Three numbers a pixel as four, with nothing clear. */
+export function opaque(rgb: Uint8Array): Uint8Array {
+  const rgba = new Uint8Array((rgb.length / 3) * 4).fill(255);
+  for (let from = 0, to = 0; from < rgb.length; from += 3, to += 4) {
+    rgba[to] = rgb[from]!;
+    rgba[to + 1] = rgb[from + 1]!;
+    rgba[to + 2] = rgb[from + 2]!;
+  }
+  return rgba;
 }

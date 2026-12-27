@@ -1,0 +1,121 @@
+namespace flesh
+
+// A painted picture made ready for a model's file. The pictures are nearly all of a file's bytes, so they lose here what nobody sees:
+// a step or two of each number, and in large ones every second pixel of how rough and open it is. It happens once, when the file is
+// written: what is painted later still starts from every pixel.
+//
+// A number is stored as its difference from what the ones beside it foretell. It is that difference which is rounded, as in JPEG-LS
+// (Weinberger, Seroussi and Sapiro, 2000): a step of three is then off by one at most, and packs far better than even numbers do.
+
+/// What a picture holds.
+const ROUGHNESS: u64 = 1
+const RELIEF: u64 = 2
+/// From this width on, roughness is stored at half of it. Bumps are not: the weave of cloth would go flat.
+const LARGE: u64 = 2048
+
+/// How hard the packer looks at these. 3 takes half the time for 15% more, 9 more than twice the time for 3% less.
+const FINAL: u8 = 6
+
+/// Takes the width of a square picture, what it holds, which pixels are painted if it is to be halved, and three bytes for each. Gives
+/// the width it is stored at and the length of its file, and as bytes the pixels in it and the file.
+pub fn write_thin(mut r: Reader, mut out: Block) {
+    let size = r.count()
+    let what = r.count()
+    let done = r.bytes(if size >= LARGE && what == ROUGHNESS { size * size } else { 0 })
+    let rgb = r.bytes(size * size * 3)
+    if done.len() > 0 {
+        size = size / 2
+        halved(mut done, mut rgb, size)
+        let past = Past.of(mut done, size)
+        spread(mut rgb, done, past, size)
+    }
+    let lines = std.bytes.Bytes.with_capacity((size * 3 + 1) * size)
+    foretold(mut rgb, size, if what == ROUGHNESS { 2 } else { 1 }, what == RELIEF, mut lines)
+    out.b.push_bytes(rgb)
+    let from = out.b.len()
+    png_of(lines.view_of(), size, size, 3, FINAL, mut out.b)
+    out.i.push(size.to_i32())
+    out.i.push((out.b.len() - from).to_i32())
+}
+
+/// The rows of a picture by the PNG specification's fourth filter, Paeth's, with every number off by at most `off`, 1 or 2. The pixels
+/// become what a reader finds. None, all and what is flat in a picture of bumps stay what they are.
+@overflow(wrap) @inline(never) priv fn foretold(mut rgb: Vec<u8>, size: u64, off: u64, bumps: bool, mut out: std.bytes.Bytes) {
+    let line = size * 3
+    // Pixels are read and written sixteen bytes at a time.
+    for _k in 0..16u64 { rgb.push(0u8) }
+    let above = Vec.filled<u8>(line + 16, 0u8)
+    let now = Vec.filled<u8>(line + 16, 0u8)
+    let far = Vec.filled<u8>(line + 16, 0u8)
+    for y in 0..size {
+        guessed(rgb[(y * line)..((y + 1) * line + 16)], above, mut now, mut far, off, if bumps { 128u8 } else { 0u8 })
+        rgb.copy_from_slice(y * line, now, 0, line)
+        out.push_byte(4u8)
+        out.push_bytes(far[0..line])
+        std.mem.swap(mut above, mut now)
+    }
+    rgb.truncate(line * size)
+}
+
+@overflow(wrap) @inline(always) priv fn gap(a: simd<u8, 16>, b: simd<u8, 16>) -> simd<u8, 16> { std.simd.u8x16.sat_sub(a, b) | std.simd.u8x16.sat_sub(b, a) }
+
+/// What a number of 0 to 15 lacks to the nearest multiple of 3 or of 5, or has too much.
+const LACKS: [[u8; 16]; 2] = [[0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], [0, 0, 0, 2, 1, 0, 0, 0, 2, 1, 0, 0, 0, 2, 1, 0]]
+const HAS: [[u8; 16]; 2] = [[0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0], [0, 1, 2, 0, 0, 0, 1, 2, 0, 0, 0, 1, 2, 0, 0, 0]]
+
+/// Rounds a row to what differs from the guess by whole steps, and gives those differences. `flat` stays as it is, and 0 and 255 too.
+@overflow(wrap) @inline(never) priv fn guessed(row: [u8], above: [u8], mut now: [u8], mut far: [u8], off: u64, flat: u8) {
+    let (none, all) = (std.simd.u8x16.splat(0u8), std.simd.u8x16.splat(255u8))
+    let (even, low, four) = (std.simd.u8x16.splat(flat), std.simd.u8x16.splat(15u8), std.simd.u8x16.splat(4u8))
+    let (lacks, has) = (std.simd.u8x16.load_slice(LACKS[off - 1], 0), std.simd.u8x16.load_slice(HAS[off - 1], 0))
+    let (left, corner) = (none, none)
+    let k = 0u64
+    while k + 16 < row.len() {
+        let up = std.simd.u8x16.load_slice(above, k)
+        let is = std.simd.u8x16.load_slice(row, k)
+        // How far left + up - corner is from each of the three.
+        let (a, b) = (gap(up, corner), gap(left, corner))
+        let c = std.simd.u8x16.select((up >= corner) ^ (left >= corner), gap(a, b), std.simd.u8x16.sat_add(a, b))
+        let guess = std.simd.u8x16.select((a <= b) & (a <= c), left, std.simd.u8x16.select(b <= c, up, corner))
+        let by = gap(is, guess)
+        // 16 leaves 1 when divided by 3 or 5, so its two halves together leave what the whole number does. So do the halves of that.
+        let two = (by >> four) + (by & low)
+        let one = (two >> four) + (two & low)
+        let steps = by + std.simd.u8x16.swizzle(lacks, one) - std.simd.u8x16.swizzle(has, one)
+        let to = std.simd.u8x16.select(is >= guess, std.simd.u8x16.sat_add(guess, steps), std.simd.u8x16.sat_sub(guess, steps))
+        let kept = (is == none) | (is == all) | (is == even) | (to == none) | (to == all)
+        let new = std.simd.u8x16.select(kept, is, to)
+        std.simd.u8x16.store_slice(new, mut now, k)
+        std.simd.u8x16.store_slice(new - guess, mut far, k)
+        left = new
+        corner = up
+        k += 3
+    }
+}
+
+/// Every four pixels as their average. Only painted ones count, so nothing from beside a piece gets into it.
+@overflow(wrap) @inline(never) priv fn halved(mut done: Vec<u8>, mut rgb: Vec<u8>, size: u64) {
+    let wide = size * 2
+    for y in 0..size {
+        for x in 0..size {
+            let from = y * 2 * wide + x * 2
+            let (r, g, b, n) = (0u32, 0u32, 0u32, 0u32)
+            for k in [from, from + 1, from + wide, from + wide + 1] {
+                if done[k] != 1u8 { continue }
+                r += rgb[k * 3].to_u32()
+                g += rgb[k * 3 + 1].to_u32()
+                b += rgb[k * 3 + 2].to_u32()
+                n += 1u32
+            }
+            // What is written lies before all that is still to be read.
+            let to = y * size + x
+            done[to] = if n > 0u32 { 1u8 } else { 0u8 }
+            if n == 0u32 { continue }
+            rgb[to * 3] = ((r + n / 2u32) / n).to_u8()
+            rgb[to * 3 + 1] = ((g + n / 2u32) / n).to_u8()
+            rgb[to * 3 + 2] = ((b + n / 2u32) / n).to_u8()
+        }
+    }
+    done.truncate(size * size)
+    rgb.truncate(size * size * 3)
+}

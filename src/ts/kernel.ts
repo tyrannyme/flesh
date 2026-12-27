@@ -30,7 +30,7 @@ export const MORPH = 9;
 /** On faces: which object of a finished file each belongs to. */
 export const OBJECT = 10;
 
-export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22, unwrap: 23, judge: 24, worn: 25, finish: 26, drape: 27, feet: 28, follow: 43, remesh: 44, relax: 45, simplify: 46, subdivide: 48, crossing: 49, facts: 50, flush: 51, png: 52, unpng: 53 } as const;
+export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22, unwrap: 23, judge: 24, worn: 25, finish: 26, drape: 27, feet: 28, follow: 43, remesh: 44, relax: 45, simplify: 46, subdivide: 48, crossing: 49, facts: 50, flush: 51, png: 52, unpng: 53, thin: 54 } as const;
 
 interface Exports {
   memory: WebAssembly.Memory;

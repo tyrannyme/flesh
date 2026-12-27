@@ -562,9 +562,10 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, o
     to[k * 3 + 2] = c.to_u8()
 }
 
-/// Gives which pictures there are (rough and metal, glow, bumps), then as bytes the heights if it has bumps, and each picture:
-/// its pixels, and its PNG file, whose length comes after the pictures there are.
+/// Gives which pictures there are (rough and metal, glow, bumps), then as bytes which pixels are painted, the heights if it has bumps,
+/// and the pixels of each picture.
 priv fn Canvas.give(mut c: Canvas, mut out: Block, place: (u64) -> V3) {
+    out.b.push_bytes(c.done)
     let past = Past.of(mut c.done, c.size)
     out.i.push(if c.rougher { 1 } else { 0 })
     out.i.push(if c.glowing { 1 } else { 0 })
@@ -582,9 +583,6 @@ priv fn Canvas.give(mut c: Canvas, mut out: Block, place: (u64) -> V3) {
 priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: Past, size: u64, mut out: Block) {
     spread(mut rgb, done, past, size)
     out.b.push_bytes(rgb)
-    let from = out.b.len()
-    png(rgb, size, size, 3, mut out.b)
-    out.i.push((out.b.len() - from).to_i32())
 }
 
 /// The rows of a picture as a PNG holds them: each as its difference from the one above, which packs a smooth picture best for
@@ -654,7 +652,7 @@ priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: Past, size: u64, mut o
 }
 
 /// Carries colours a few pixels past the edge of what is painted, and their average everywhere else, so no seam shows.
-@overflow(wrap) priv fn spread(mut rgb: [u8], done: [u8], past: Past, size: u64) {
+@overflow(wrap) pub fn spread(mut rgb: [u8], done: [u8], past: Past, size: u64) {
     let sum = [0u64, 0u64, 0u64, 0u64]
     for y in 0..size { total(rgb, done, y * size, (y + 1) * size, mut sum) }
     past.carry(mut rgb)
@@ -683,7 +681,7 @@ priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: Past, size: u64, mut o
 /// from `starts[k]` to `starts[k + 1]`.
 struct Past { pixels: Vec<u32>, starts: Vec<u32>, from: Vec<u32> }
 
-@overflow(wrap) @inline(never) priv fn Past.of(mut done: Vec<u8>, size: u64) -> Past {
+@overflow(wrap) @inline(never) pub fn Past.of(mut done: Vec<u8>, size: u64) -> Past {
     let p = Past { pixels: past_the_edge(mut done, size), starts: [0u32], from: [] }
     for k in p.pixels {
         let mark = done[k.to_u64()]

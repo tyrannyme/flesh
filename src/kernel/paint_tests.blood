@@ -13,20 +13,13 @@ priv fn aged(m: Mesh, size: u64, amount: f64, metal: f64, had: bool) -> Block {
     out
 }
 
-/// How long the files of its last pictures are together.
-priv fn files(made: Block, count: u64) -> u64 {
-    let long = 0u64
-    for k in 0..count { long += made.i[made.i.len() - 1 - k].to_u64() }
-    long
-}
-
 test "a worn box has its pictures, the same ones every time" {
     let m = box(1.0, 0.6, 0.3)
     let a = aged(m, 64, 0.5, 1.0, false)
     let b = aged(m, 64, 0.5, 1.0, false)
     let one = 64u64 * 64 * 3
-    // The heights, then bumps, colours and finishes, each with its file.
-    assert a.b.view_of().len() == 64 * 64 * 4 + 3 * one + files(a, 3)
+    // What is painted and the heights, then bumps, colours and finishes.
+    assert a.b.view_of().len() == 64 * 64 * 5 + 3 * one
     assert a.b.view_of() == b.b.view_of()
 }
 
@@ -34,12 +27,51 @@ test "wear leaves stone without bumps, and paints over the picture it had" {
     let m = box(1.0, 0.6, 0.3)
     let one = 64u64 * 64 * 3
     let plain = aged(m, 64, 0.0, 0.0, true)
-    let colors = plain.b.view_of()[0..one]
-    assert plain.b.view_of().len() == 2 * one + files(plain, 2)
+    let colors = plain.b.view_of()[64 * 64..64 * 64 + one]
+    assert plain.b.view_of().len() == 64 * 64 + 2 * one
     // Orange has no blue in it, whatever its share.
     let blue = 0u64
     for k in 0u64..(64 * 64) { blue = std.num.max(blue, colors[k * 3 + 2].to_u64()) }
     assert blue == 0
+}
+
+test "at half the width pieces beside each other don't mix" {
+    // A flat piece ends after pixel 4 of 16, and a slanted one begins at 7. What lies between is rubbish.
+    let (done, rgb) = (Vec.filled<u8>(256, 0u8), Vec.filled<u8>(768, 77u8))
+    for k in 0..256u64 {
+        let x = k % 16
+        if x == 5 || x == 6 { continue }
+        done[k] = 1u8
+        rgb[k * 3] = if x < 5 { 128u8 } else { 31u8 }
+        rgb[k * 3 + 1] = 128u8
+        rgb[k * 3 + 2] = 255u8
+    }
+    halved(mut done, mut rgb, 8)
+    for k in 0..64u64 {
+        let x = k % 8
+        assert done[k] == 1u8 && rgb[k * 3] == (if x < 3 { 128u8 } else { 31u8 }) && rgb[k * 3 + 1] == 128u8 && rgb[k * 3 + 2] == 255u8
+    }
+}
+
+test "a stored picture is off by its step at most, and what is empty, full or flat not at all" {
+    // Grain on a slope, with flat places in it.
+    let was = Vec.new<u8>()
+    for k in 0..4096u64 {
+        let flat = k % 64 > 40 && k / 64 > 20
+        let some = std.f64.floor(grain(k.to_u32()) * 30.0).to_u64()
+        for c in 0..3u64 { was.push(if flat { [128u8, 128, 255][c] } else { std.num.min(k / 64 * 4 + some, 255).to_u8() }) }
+    }
+    for off in [1u64, 2] {
+        let now = was.clone()
+        foretold(mut now, 64, off, true, mut std.bytes.Bytes.new())
+        let most = 0i32
+        for k in 0..was.len() {
+            let by = (was[k].to_i32() - now[k].to_i32()).abs()
+            most = std.num.max(most, by)
+            if was[k] == 0u8 || was[k] == 255u8 || (k / 3 % 64 > 40 && k / 192 > 20) { assert by == 0 }
+        }
+        assert most == off.to_i32()
+    }
 }
 
 test "the grain of a plank runs the long way, whichever way it was turned" {

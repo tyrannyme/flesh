@@ -1,5 +1,5 @@
 import type { Parts } from "./finish.ts";
-import { png, unpng, type Pixels } from "./png.ts";
+import { opaque, png, thin, unpng, type Pixels } from "./png.ts";
 import { Socket } from "./socket.ts";
 import { call, COLOR, CREASE, MATERIAL, maths, MORPH, NORMAL, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
 
@@ -75,12 +75,32 @@ export interface Material {
 }
 /** The bumps of the normal maps painted here, in metres, so that a later picture can take them over. */
 const heights = new WeakMap<Texture, { size: number; high: Float32Array }>();
+/** Every pixel of the pictures painted here, of which a file holds less: painting again starts from these. */
+const painted = new WeakMap<Texture, { size: number; rgb: Uint8Array }>();
+/** A picture painted here. Its file is made when somebody wants it: most are painted over before that. */
+function picture(name: string, size: number, what: 0 | 1 | 2, done: Uint8Array, rgb: Uint8Array, hard: boolean): Texture {
+  let file: Uint8Array | undefined;
+  const made: Texture = {
+    name,
+    // Squares that show are few colours already, and each of them is meant.
+    get png() {
+      return (file ??= hard ? png({ width: size, height: size, rgb }) : thin(size, what, done, rgb));
+    },
+    ...(hard ? { hard } : {}),
+  };
+  painted.set(made, { size, rgb });
+  return made;
+}
+const everyPixel = (t: Texture): Pixels => {
+  const { size, rgb } = painted.get(t) ?? {};
+  return rgb ? { width: size!, height: size!, rgba: opaque(rgb) } : unpng(t.png);
+};
 export const materials: Material[] = [];
 const known = new Map<string, number>();
 const textures = new Map<Texture, number>();
 export function store(m: Material): number {
   const key = JSON.stringify(m, (_, v) => {
-    if (!v || !(v.png instanceof Uint8Array)) return v;
+    if (!v || !(painted.has(v) || v.png instanceof Uint8Array)) return v;
     if (!textures.has(v)) textures.set(v, textures.size);
     return textures.get(v);
   });
@@ -902,7 +922,7 @@ export class Shape {
     return new Map([...new Set(this.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])].map((k) => {
       const { image, finish, shine, bumps } = materials[k]!;
       if (bumps && !heights.has(bumps)) throw new Error("paint: this has a normal map that was not painted here, which can't be laid out anew. Paint first, and give the material its `bumps` after.");
-      return [k, { bumps: bumps && heights.get(bumps), image: image && unpng(image.png), finish: finish && unpng(finish.png), shine: shine && unpng(shine.png) }] as const;
+      return [k, { bumps: bumps && heights.get(bumps), image: image && everyPixel(image), finish: finish && everyPixel(finish), shine: shine && everyPixel(shine) }] as const;
     }));
   }
   /** The laid-out mesh with the pictures the kernel made for it. `base` is the colour each material's picture is a share of.
@@ -911,25 +931,23 @@ export class Shape {
     const [rougher, glowing, bumpy] = [r.int(), r.int(), r.int()];
     let at = 0;
     const take = (n: number) => r.bytes.subarray(at, (at += n));
-    const picture = (name: string): Texture => {
-      const rgb = take(size * size * 3);
-      return { name, png: png({ width: size, height: size, rgb }, take(r.int()).slice()), ...(hard ? { hard } : {}) };
-    };
+    const filled = take(size * size);
+    const laid = (name: string, what: 0 | 1 | 2) => picture(name, size, what, filled, take(size * size * 3), Boolean(hard));
     const relief = (): Texture => {
-      const high = new Float32Array(r.bytes.buffer, r.bytes.byteOffset, size * size);
+      const high = new Float32Array(r.bytes.buffer, r.bytes.byteOffset + at, size * size);
       at += size * size * 4;
-      const made = picture("bumps");
+      const made = laid("bumps", 2);
       heights.set(made, { size, high });
       return made;
     };
-    const painted = {
+    const all = {
       ...(bumpy ? { bumps: relief() } : {}),
-      image: picture("paint"),
-      ...(rougher ? { rough: 1, metal: 1, shaded: true, finish: picture("finish") } : {}),
+      image: laid("paint", 0),
+      ...(rougher ? { rough: 1, metal: 1, shaded: true, finish: laid("finish", 1) } : {}),
     };
-    const shining = glowing ? { glow: [bright, bright, bright] as const, shine: picture("glow") } : {};
+    const shining = glowing ? { glow: [bright, bright, bright] as const, shine: laid("glow", 0) } : {};
     const plain = { id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(mesh.starts.length - 1) } as const;
-    return new Shape(mesh, this.origin).#layer(this.mesh.layers.find((l) => l.id === MATERIAL) ?? plain).#material((_, k) => ({ base: base.get(k)!, ...(done ? { kind: undefined } : {}), ...painted, ...shining }));
+    return new Shape(mesh, this.origin).#layer(this.mesh.layers.find((l) => l.id === MATERIAL) ?? plain).#material((_, k) => ({ base: base.get(k)!, ...(done ? { kind: undefined } : {}), ...all, ...shining }));
   }
   static {
     aged = (shape, use) => shape.#aged(use);

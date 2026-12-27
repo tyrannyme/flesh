@@ -26,8 +26,13 @@ const TORN: i32 = 4
 pub fn png(pixels: [u8], wide: u64, high: u64, each: u64, mut out: std.bytes.Bytes) {
     let lines = std.bytes.Bytes.with_capacity((wide * each + 1) * high)
     rows(pixels, high, wide * each, mut lines)
+    png_of(lines.view_of(), wide, high, each, PACKING, mut out)
+}
+
+/// Appends a PNG of rows that are filtered already, each behind the number of its filter.
+pub fn png_of(lines: [u8], wide: u64, high: u64, each: u64, level: u8, mut out: std.bytes.Bytes) {
     let packed = Vec.with_capacity<u8>(lines.len() / 2 + 65568)
-    std.compress.deflate.deflate_zlib_level_into(lines.view_of(), PACKING, mut packed)
+    std.compress.deflate.deflate_zlib_level_into(lines, level, mut packed)
     out.push_bytes([137u8, 80, 78, 71, 13, 10, 26, 10])
     let head = std.bytes.Bytes.new()
     head.push_u32_be(wide.to_u32())
