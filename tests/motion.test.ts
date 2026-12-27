@@ -7,6 +7,7 @@ import { glb, type Part } from "../src/ts/glb.ts";
 import { load, WEIGHT } from "../src/ts/kernel.ts";
 import { moving, type Moving } from "../src/ts/motion.ts";
 import { ball, box, join, rod, tube, type Shape } from "../src/ts/shape.ts";
+import { morphs, read } from "../src/ts/read.ts";
 import { strays } from "../src/ts/check.ts";
 import { finish } from "../src/ts/finish.ts";
 
@@ -102,4 +103,21 @@ test("a clip that sinks a part or pulls one off says so, and a hop does not", ()
   assert.deepEqual(said({ body: there(0, 0.3), arm: there(0, 0.3), foot: there(0, 0.3) }), []);
   assert.deepEqual(said({ foot: there(0, -0.08) }), ["In the clip clip, foot goes 0.08 m into the ground, at 0.5 s."]);
   assert.deepEqual(said({ arm: there(0.3, 0) }), ["In the clip clip, arm comes off body, by 0.2 m at 0.5 s."]);
+});
+
+test("a finished file is read at a second of a clip, or with one morph on, as the script has it", () => {
+  const face = box(1, 1, 1).morph("long", ([x, y, z]) => [x > 0 ? x + 1 : x, y, z]).at(0, 3, 0).follow("hip");
+  const wink = { face: { 0: {}, 0.5: { long: 1 } } };
+  const m = moving({ leg: limb(), face }, { bones, clips: { kick, wink } });
+  const bytes = file(m);
+  const at = (parts: Part[], name: string) => find(parts, name).shape!.bounds;
+  for (const second of [0, 0.3, 0.77, 1, 5]) {
+    const [ours, wanted] = [at(read(bytes, { clip: 0, at: second }), "leg"), at(m.at("kick", Math.min(second, m.long("kick"))), "leg")];
+    near([...ours.low, ...ours.high], [...wanted.low, ...wanted.high], 1e-3);
+  }
+  near(at(read(bytes, { morph: "long" }), "face").high, [1.5, 3.5, 0.5]);
+  near(at(read(bytes), "face").high, [0.5, 3.5, 0.5]);
+  const [long] = morphs(bytes);
+  assert.deepEqual([long!.name, long!.meshes, Math.round(long!.reach * 1e4) / 1e4], ["long", ["face"], 1]);
+  assert.throws(() => read(bytes, { clip: 7 }), /no clip 7/);
 });

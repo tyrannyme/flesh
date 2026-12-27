@@ -10,42 +10,60 @@ export const FOUR: Point[] = [[0.62, 0.38, 1], [1, 0.12, 0.001], [-0.62, 0.38, -
 
 /** A texture the way the kernel takes it: its size, how many numbers a pixel has, whether it has hard pixels or holds amounts, and its
  * bytes. */
-function pixels(t: Texture, amounts: boolean): Int32Array[] {
+function pixels(t: Texture, amounts: boolean, cuts: boolean): Int32Array[] {
   const { width, height, each, data } = pixelsOf(t.png);
-  const facts = Int32Array.of(width, height, each, (t.hard ? 1 : 0) + (amounts ? 2 : 0));
+  const facts = Int32Array.of(width, height, each, (t.hard ? 1 : 0) + (amounts ? 2 : 0) + (cuts && each === 4 ? 4 : 0));
   const whole = data.length % 4 === 0 && data.byteOffset % 4 === 0;
   const bytes = whole ? data : new Uint8Array(Math.ceil(data.length / 4) * 4);
   if (!whole) bytes.set(data);
   return [facts, new Int32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4)];
 }
 
-/** The model drawn from each direction, side by side. With a `frame`, that box fills the pictures instead of the whole model. */
-export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string; fitted?: boolean; frame?: { low: Point; high: Point } } = {}): { width: number; height: number; rgb: Uint8Array } {
+/** Whether a texture has clear pixels. */
+function clear(t: Texture): boolean {
+  const { each, data } = pixelsOf(t.png);
+  if (each === 4) for (let at = 3; at < data.length; at += 4) if (data[at]! < 255) return true;
+  return false;
+}
+
+/** A camera of its own: where it stands, what it looks at, and how wide it sees, as a share of the distance. A narrow one far away draws
+ * without perspective. */
+export interface Camera { at: Point; to: Point; wide: number }
+
+/** The model drawn from each direction, side by side. With a `frame`, that box fills the pictures instead of the whole model. With
+ * `cameras`, each picture is what one of them sees. `bare` leaves out the floor, and `sides` what a game doesn't draw: the back of faces
+ * whose material has one side. */
+export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string; fitted?: boolean; frame?: { low: Point; high: Point }; cameras?: Camera[]; bare?: boolean; sides?: boolean } = {}): { width: number; height: number; rgb: Uint8Array } {
   const size = options.size ?? 480;
-  const from = options.from ?? FOUR;
+  const { cameras } = options;
+  const from = cameras ? cameras.map(({ at, to }) => [0, 1, 2].map((k) => at[k]! - to[k]!) as unknown as Point) : options.from ?? FOUR;
   const whole = join(...everything(parts));
   // Only the textures this model shows, however many others were made.
   const shown = new Set(whole.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0]);
   const textures: Texture[] = [];
   const amounts = new Set<Texture>();
+  const cuts = new Set<Texture>();
   const looks = materials.map((m, k) => {
     const at = (t: Texture | undefined) => (!t || !shown.has(k) ? 0 : (textures.includes(t) || textures.push(t), textures.indexOf(t) + 1));
     if (m.finish) amounts.add(m.finish);
     if (m.bumps) amounts.add(m.bumps);
-    return { m, image: at(m.image), shine: at(m.shine), finish: at(m.finish), bumps: at(m.bumps) };
+    // Only a picture with clear pixels cuts anything out.
+    const cut = m.cut && m.image && shown.has(k) && clear(m.image);
+    if (cut) cuts.add(m.image!);
+    return { m, cut, image: at(m.image), shine: at(m.shine), finish: at(m.finish), bumps: at(m.bumps) };
   });
   const { low, high } = options.frame ?? {};
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
-  const most = options.frame ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, options.frame ? 2 : options.fitted === false ? 0 : 1, looks.length, textures.length, most];
-  const drawn = textures.flatMap((t) => pixels(t, amounts.has(t)));
+  const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, options.bare ? 1 : 0, looks.length, ...looks.map(({ m, cut }) => (m.double || !options.sides ? 1 : 0) + (cut ? 2 : 0)), textures.length, most];
+  const drawn = textures.flatMap((t) => pixels(t, amounts.has(t), cuts.has(t)));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);
   const { bytes } = call(
     op.draw,
-    [...looks.flatMap(({ m, image, shine, finish, bumps }) => [m.rough, m.metal, ...m.glow, ...m.base, m.glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners],
+    [...looks.flatMap(({ m, image, shine, finish, bumps }) => [m.rough, m.metal, ...m.glow, ...m.base, m.glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide])],
     ints,
     [whole.mesh],
   );

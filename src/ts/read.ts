@@ -1,7 +1,7 @@
 import type { Part, Place } from "./glb.ts";
-import { COLOR, MATERIAL, MORPH, NORMAL, UV, WEIGHT, type Layer } from "./kernel.ts";
+import { COLOR, MATERIAL, maths, MORPH, NORMAL, UV, WEIGHT, type Layer } from "./kernel.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton, type Track } from "./rig.ts";
-import { Shape, store, type Texture } from "./shape.ts";
+import { Shape, store, type Point, type Texture } from "./shape.ts";
 
 /** What a GLB file holds: what `glb` takes to write it again. */
 export interface Model {
@@ -11,11 +11,56 @@ export interface Model {
   clips: Clip[];
 }
 
+/** How a model with clips and morphs stands: at a second of a clip, by its place in the file, or with one morph all the way on and the
+ * others off. */
+export interface Stance { clip?: number; at?: number; morph?: string }
+
 /** A binary glTF file as parts that stand still. Their shapes hold where they are in the model. */
-export const read = (file: Uint8Array): Part[] => unpack(file, true).parts;
+export const read = (file: Uint8Array, stance: Stance = {}): Part[] => unpack(file, true, stance).parts;
 
 /** A binary glTF file as parts with places of their own, its skeletons and its clips. */
-export const open = (file: Uint8Array): Model => unpack(file, false);
+export const open = (file: Uint8Array, stance: Stance = {}): Model => unpack(file, false, stance);
+
+/** What one morph moves in the whole model: the objects, how many of their points, and how far at most. */
+export interface Morphed { name: string; meshes: string[]; vertices: number; reach: number; points: Point[]; facing: Point }
+
+/** The morphs of a binary glTF file by name, each with the places its points leave and reach, and the way they face together. */
+export function morphs(file: Uint8Array): Morphed[] {
+  const { json, numbers, stands, pose: posed, pull: pulled } = opened(file);
+  const found = new Map<string, Morphed>();
+  for (const [at, n] of (json.nodes ?? []).entries()) {
+    const mesh = json.meshes?.[n.mesh];
+    if (!mesh || !stands[at]) continue;
+    const pose = posed(json.skins?.[n.skin]);
+    for (const p of mesh.primitives) for (const [k, target] of (p.targets ?? []).entries()) {
+      const name: string = mesh.extras?.targetNames?.[k] ?? `Morph ${k}`;
+      const one = found.get(name) ?? { name, meshes: [], vertices: 0, reach: 0, points: [], facing: [0, 0, 0] };
+      found.set(name, one);
+      if (target.POSITION === undefined) continue;
+      const [from, by] = [numbers(p.attributes.POSITION), numbers(target.POSITION)];
+      const out = p.attributes.NORMAL === undefined ? new Float64Array(from.length) : numbers(p.attributes.NORMAL);
+      const pull = pulled(p.attributes, from.length / 3, pose.length);
+      for (let i = 0; i < from.length / 3; i++) {
+        const { m, all } = pose.length ? held(pose, pull, i) ?? { m: NOWHERE, all: 1 } : { m: stands[at]!, all: 1 };
+        move(from, i, m, all);
+        move(by, i, m, all, 0);
+        move(out, i, m, all, 0);
+        const [x, y, z] = [by[i * 3]!, by[i * 3 + 1]!, by[i * 3 + 2]!];
+        const far = Math.sqrt(x * x + y * y + z * z);
+        // Less than a tenth of a millimetre is rounding.
+        if (far <= 0.0001) continue;
+        const name = n.name ?? mesh.name ?? `Mesh_${n.mesh}`;
+        if (!one.meshes.includes(name)) one.meshes.push(name);
+        one.vertices++;
+        one.reach = Math.max(one.reach, far);
+        const rest = [from[i * 3]!, from[i * 3 + 1]!, from[i * 3 + 2]!] as const;
+        one.points.push([...rest], [rest[0] + x, rest[1] + y, rest[2] + z]);
+        one.facing = [0, 1, 2].map((r) => one.facing[r]! + out[i * 3 + r]!) as unknown as Point;
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+}
 
 /** A file opened: what it says, its numbers, and where every node stands when nothing moves. */
 interface Opened {
@@ -24,13 +69,51 @@ interface Opened {
   numbers(at: number): Float64Array;
   roots: number[];
   stands: Matrix[];
+  /** How far each morph of a node's mesh is on. */
+  morphed(node: number): number[];
   /** Where each bone of a skin takes a point of the shape in the pose the parts stand in. */
   pose(skin: any): Matrix[];
   /** How much each bone moves each of the points of a surface, one number for every bone. */
   pull(attributes: any, points: number, bones: number): Float64Array;
 }
 
-function opened(file: Uint8Array): Opened {
+/** What a track says at a second. Its keys are in order, and before the first and after the last nothing changes. */
+function said(times: Float64Array, values: Float64Array, how: string | undefined, second: number, turn: boolean): number[] {
+  const curved = how === "CUBICSPLINE";
+  const wide = values.length / times.length / (curved ? 3 : 1);
+  // A key of a curve has the way it comes in, its value and the way it goes out.
+  const key = (k: number, part = 1) => Array.from(values.subarray((k * (curved ? 3 : 1) + (curved ? part : 0)) * wide, (k * (curved ? 3 : 1) + (curved ? part : 0) + 1) * wide));
+  let k = times.findLastIndex((t) => t <= second);
+  if (k < 0) return key(0);
+  if (k >= times.length - 1 || how === "STEP") return key(k);
+  const long = times[k + 1]! - times[k]!;
+  const t = (second - times[k]!) / long;
+  const [a, b] = [key(k), key(k + 1)];
+  let [p, q] = [1 - t, t];
+  if (curved) {
+    const [out, into] = [key(k, 2), key(k + 1, 0)];
+    const made = a.map((x, i) => (2 * t ** 3 - 3 * t ** 2 + 1) * x + (t ** 3 - 2 * t ** 2 + t) * long * out[i]! + (3 * t ** 2 - 2 * t ** 3) * b[i]! + (t ** 3 - t ** 2) * long * into[i]!);
+    return turn ? unit(made) : made;
+  }
+  if (turn) {
+    // The short way round, evenly.
+    const near = a.reduce((n, x, i) => n + x * b[i]!, 0);
+    if (Math.abs(near) < 0.9995) {
+      const [sin, wideness] = [maths("sin"), maths("acos")(Math.abs(near))];
+      [p, q] = [sin((1 - t) * wideness) / sin(wideness), sin(t * wideness) / sin(wideness)];
+    }
+    if (near < 0) q = -q;
+  }
+  const made = a.map((x, i) => x * p + b[i]! * q);
+  return turn ? unit(made) : made;
+}
+
+const unit = (v: number[]): number[] => {
+  const long = Math.sqrt(v.reduce((n, x) => n + x * x, 0)) || 1;
+  return v.map((x) => x / long);
+};
+
+function opened(file: Uint8Array, stance: Stance = {}): Opened {
   const head = new DataView(file.buffer, file.byteOffset, file.byteLength);
   if (file.length < 20 || head.getUint32(0, true) !== 0x46546c67) throw new Error("This is not a GLB file.");
   const size = head.getUint32(12, true);
@@ -69,11 +152,27 @@ function opened(file: Uint8Array): Opened {
       }
     return out;
   };
+  // What the clip makes of each node at that second.
+  const moved = new Map<number, { translation?: number[]; rotation?: number[]; scale?: number[]; weights?: number[] }>();
+  const clip = stance.clip === undefined ? undefined : json.animations?.[stance.clip];
+  if (stance.clip !== undefined && !clip) throw new Error(`This model has no clip ${stance.clip}.`);
+  for (const { sampler, target } of clip?.channels ?? []) {
+    if (target.node === undefined || !["translation", "rotation", "scale", "weights"].includes(target.path)) continue;
+    const { input, output, interpolation } = clip.samplers[sampler];
+    moved.set(target.node, { ...moved.get(target.node), [target.path]: said(numbers(input), numbers(output), interpolation, stance.at ?? 0, target.path === "rotation") });
+  }
+  const morphed = (at: number): number[] => {
+    const n = json.nodes[at];
+    const mesh = json.meshes[n.mesh];
+    const count: number = mesh.primitives[0]?.targets?.length ?? 0;
+    const own: number[] = moved.get(at)?.weights ?? n.weights ?? mesh.weights ?? [];
+    return Array.from({ length: count }, (_, k) => (stance.morph === undefined ? own[k] ?? 0 : (mesh.extras?.targetNames?.[k] ?? `Morph ${k}`) === stance.morph ? 1 : 0));
+  };
   // Everywhere a part stands when nothing moves, for the shapes that bones bend.
   const stands: Matrix[] = [];
   const stand = (at: number, above: Matrix): void => {
     const n = json.nodes[at];
-    stands[at] = times(above, n.matrix ? turned(n.matrix) : placed(own(n)));
+    stands[at] = times(above, n.matrix ? turned(n.matrix) : placed(own({ ...n, ...moved.get(at) })));
     for (const c of n.children ?? []) stand(c, stands[at]!);
   };
   const roots: number[] = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
@@ -93,7 +192,7 @@ function opened(file: Uint8Array): Opened {
     }
     return out;
   };
-  return { json, view, numbers, roots, stands, pose, pull };
+  return { json, view, numbers, roots, stands, morphed, pose, pull };
 }
 
 /** Where the bones hold point `i`: their matrices added by how much each moves it, and how much that is together. Nothing where none does. */
@@ -117,8 +216,8 @@ function move(a: Float64Array, i: number, m: Matrix, all = 1, one = 1): void {
 /** The place a node gives itself. */
 const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
 
-function unpack(file: Uint8Array, still: boolean): Model {
-  const { json, view, numbers, roots, stands, pose: posed, pull: pulled } = opened(file);
+function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
+  const { json, view, numbers, roots, stands, morphed, pose: posed, pull: pulled } = opened(file, stance);
   const kept = new Map<string, Texture>();
   const texture = (t: { index: number } | undefined, what: string): { [k: string]: Texture } => {
     if (!t) return {};
@@ -151,7 +250,7 @@ function unpack(file: Uint8Array, still: boolean): Model {
     });
   });
 
-  const shape = (at: number, skin?: any): Shape => {
+  const shape = (at: number, skin?: any, on: number[] = []): Shape => {
     const co: number[] = [];
     const corners: number[] = [];
     const colors: number[] = [];
@@ -183,6 +282,12 @@ function unpack(file: Uint8Array, still: boolean): Model {
         const at = p.targets?.[k]?.POSITION;
         return at === undefined ? new Float64Array(pos.length) : numbers(at);
       });
+      for (const [k, much] of on.entries()) {
+        if (!much) continue;
+        targets[k]!.forEach((x, i) => (pos[i]! += x * much));
+        const lean = p.targets?.[k]?.NORMAL;
+        if (nor && lean !== undefined) numbers(lean).forEach((x, i) => (nor[i]! += x * much));
+      }
       const pull = pulled(p.attributes, pos.length / 3, pose.length);
       // Put every point where its bones hold it, and turn its normal and morphs along.
       if (skin)
@@ -255,7 +360,7 @@ function unpack(file: Uint8Array, still: boolean): Model {
   const node = (at: number): Part => {
     const n = json.nodes[at];
     const skin = json.skins?.[n.skin];
-    const made = n.mesh === undefined ? undefined : shape(n.mesh, skin);
+    const made = n.mesh === undefined ? undefined : shape(n.mesh, skin, still ? morphed(at) : []);
     const parts: Part[] = (n.children ?? []).map(node);
     if (still) return { name: names[at]!, ...(made && { shape: skin ? made : made.matrix(stands[at]!) }), parts };
     const targets: string[] = Array.from({ length: json.meshes?.[n.mesh]?.primitives[0]?.targets?.length ?? 0 }, (_, k) => json.meshes[n.mesh].extras?.targetNames?.[k] ?? `Morph ${k}`);

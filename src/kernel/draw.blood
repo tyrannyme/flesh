@@ -90,7 +90,9 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
 }
 
 @derive(Copy)
-struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64, lit: V3, shine: u64, finish: u64, bumps: u64, varied: bool }
+struct Look { rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64, lit: V3, shine: u64, finish: u64, bumps: u64, varied: bool,
+    /// Whether its faces are seen from behind too, and whether its picture cuts them out.
+    both: bool, cut: bool }
 
 struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: V3, look: u64, uv: [f64; 6], fine: f64 }
 
@@ -105,7 +107,24 @@ priv fn Tri.bent(t: Tri, n: V3, map: V3) -> V3 {
 }
 
 /// A texture: pixels as light, side by side, four numbers each, and the same at half the size, again and again.
-struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
+struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>>,
+    /// How solid each pixel is, from 0 to 255, at the size the picture came in. Empty unless it cuts something out.
+    solid: Vec<u8>, solid_wide: u64 }
+
+/// Whether the picture has something at a place: at least half.
+@overflow(wrap) @inline(always) priv fn Picture.there(p: Picture, u: f64, v: f64) -> bool {
+    let (w, h) = (p.solid_wide, p.solid.len() / p.solid_wide)
+    if p.hard { return p.solid[around(1.0 - v, h) * w + around(u, w)] >= 128u8 }
+    let x = u * w.to_f64() - 0.5
+    let y = (1.0 - v) * h.to_f64() - 0.5
+    let fx = x - std.f64.floor(x)
+    let fy = y - std.f64.floor(y)
+    let (i, j) = (step_to(std.f64.floor(x), w), step_to(std.f64.floor(y), h))
+    let (i2, j2) = (if i + 1 == w { 0 } else { i + 1 }, if j + 1 == h { 0 } else { j + 1 })
+    let up = p.solid[j * w + i].to_f64() * (1.0 - fx) + p.solid[j * w + i2].to_f64() * fx
+    let down = p.solid[j2 * w + i].to_f64() * (1.0 - fx) + p.solid[j2 * w + i2].to_f64() * fx
+    up * (1.0 - fy) + down * fy >= 127.5
+}
 
 /// Reads the bytes of a picture, and halves it until it is at most `most` wide, unless its pixels are hard.
 @overflow(wrap) priv fn Picture.read(mut r: Reader, most: u64) -> Picture {
@@ -113,17 +132,23 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
     let high = r.count()
     // Numbers for each pixel, of which three count.
     let each = r.count()
-    // 1 for hard pixels, and 2 more for amounts that are stored as they are.
+    // 1 for hard pixels, 2 more for amounts that are stored as they are, and 4 more when its fourth number cuts things out.
     let kind = r.int()
     let hard = kind % 2 != 0
     let light = Vec.with_capacity<f32>(256)
     for k in 0..256u64 {
         let x = k.to_f64() / 255.0
-        light.push((if kind >= 2 { x } else if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }).to_f32())
+        light.push((if kind / 2 % 2 != 0 { x } else if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }).to_f32())
     }
     let words = r.ints((wide * high * each + 3) / 4)
     let rgb = Vec.filled<u8>(words.len() * 4, 0u8)
     unpack(words, mut rgb)
+    let solid = Vec.new<u8>()
+    let solid_wide = wide
+    if kind >= 4 && each == 4 {
+        solid = Vec.with_capacity<u8>(wide * high)
+        for k in 0..(wide * high) { solid.push(rgb[k * 4 + 3]) }
+    }
     if each != 3 { for y in 0..high { without_fourth(mut rgb, y * wide, wide, each) } }
     rgb.truncate(wide * high * 3)
     while !hard && std.num.max(wide, high) > most && wide % 2 == 0 && high % 2 == 0 {
@@ -150,7 +175,7 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>> }
         w = hw
         h = hh
     }
-    Picture { wide: wide, high: high, hard: hard, levels: levels }
+    Picture { wide: wide, high: high, hard: hard, levels: levels, solid: move solid, solid_wide: solid_wide }
 }
 
 @inline(always) pub fn around(x: f64, n: u64) -> u64 {
@@ -659,9 +684,11 @@ priv fn tones() -> Vec<f64> {
     let views = r.count()
     let looks = Vec.new<Look>()
     // Fitted, the model fills every picture. Otherwise it keeps one size from every side, for turning it.
-    // With 2, a box of the model fills them.
+    // With 2, a box of the model fills them. With 3, each picture has a camera: a place, a place it looks at, and how much of what is a
+    // metre away it is wide.
     let framing = r.int()
     let fitted = framing != 0
+    let bare = r.int() != 0
     let count = r.count()
     for _i in 0..count {
         let rough = r.num()
@@ -673,9 +700,10 @@ priv fn tones() -> Vec<f64> {
         let shine = r.num().to_u64()
         let finish = r.num().to_u64()
         let bumps = r.num().to_u64()
+        let sides = r.int()
         // A glow with a picture of its own is added at the end, where that picture is read.
         let dark = v3(0.0, 0.0, 0.0)
-        looks.push(Look { rough: rough, metal: metal, glow: if shine > 0 { dark } else { glow }, base: base, clear: clear, picture: picture, lit: glow, shine: shine, finish: finish, bumps: bumps, varied: picture + shine + finish + bumps > 0 })
+        looks.push(Look { rough: rough, metal: metal, glow: if shine > 0 { dark } else { glow }, base: base, clear: clear, picture: picture, lit: glow, shine: shine, finish: finish, bumps: bumps, varied: picture + shine + finish + bumps > 0, both: sides % 2 != 0, cut: sides >= 2 })
     }
     let pictures = Vec.new<Picture>()
     let textures = r.count()
@@ -686,6 +714,8 @@ priv fn tones() -> Vec<f64> {
     for _i in 0..views { eyes.push(r.point().unit()) }
     let frame = Vec.new<V3>()
     if framing == 2 { for _i in 0..8 { frame.push(r.point()) } }
+    let cameras = Vec.new<(V3, V3, f64)>()
+    if framing == 3 { for _i in 0..views { cameras.push((r.point(), r.point(), r.num())) } }
     let m = r.mesh()
 
     let normals = m.corner_normals()
@@ -754,11 +784,12 @@ priv fn tones() -> Vec<f64> {
     let busy = Vec.filled<bool>((SUN / CELL) * (SUN / CELL), false)
     let glass = false
     for t in tris {
-        // Light goes through glass.
+        // Light goes through glass. What is cut out gives no shade either: it would be that of the whole face.
         if looks[t.look].clear > 0.0 {
             glass = true
             continue
         }
+        if looks[t.look].cut { continue }
         let b = t.a.add(t.ab)
         let c = t.a.add(t.ac)
         let up = t.ab.cross(t.ac)
@@ -784,10 +815,12 @@ priv fn tones() -> Vec<f64> {
     // Light on the floor, once for all views.
     let wide = 160u64
     let span = reach * 3.2
-    let pool = light.sky.floor(m, corners, [looks[t.look].clear <= 0.0 for t in tris], mid, floor, span, wide)
+    let pool = light.sky.floor(m, corners, [looks[t.look].clear <= 0.0 && !looks[t.look].cut for t in tris], mid, floor, span, wide)
 
     let table = tones()
     let empty = toned(table, back)
+    // Without a floor it is where no line of sight meets it inside the light's map.
+    let ground_at = if bare { floor - reach * 1.0e6 } else { floor }
     let blank: [u8; 3] = [(empty.x * 255.0 + 0.5).to_u8(), (empty.y * 255.0 + 0.5).to_u8(), (empty.z * 255.0 + 0.5).to_u8()]
     let image = Vec.filled<u8>(views * size * size * 3, 0u8)
     let line = [blank[k % 3] for k in 0..(size * 3)]
@@ -816,6 +849,10 @@ priv fn tones() -> Vec<f64> {
         let page = nth * size * size * 3
         let eye = mid.add(eye_dir.mul(far))
         let z = eye_dir.mul(-1.0)
+        if framing == 3 {
+            eye = cameras[nth].0
+            z = cameras[nth].1.sub(eye).unit()
+        }
         let x = z.cross(v3(0.0, 1.0, 0.0)).unit()
         if x.length() == 0.0 { x = v3(1.0, 0.0, 0.0) }
         let y = x.cross(z)
@@ -842,21 +879,36 @@ priv fn tones() -> Vec<f64> {
             mx = 0.0
             my = 0.0
         }
+        if framing == 3 { zoom = size.to_f64() / cameras[nth].2 }
+        let near = reach * 1.0e-4
         let c0 = half * size.to_f64()
         nothing_seen(mut depth, mut seen)
         nothing_seen(mut pane_depth, mut pane)
         for k in 0..tris.len() {
             let t = tris[k]
             let pa = t.a.sub(eye)
-            if solid && t.ab.cross(t.ac).dot(pa) >= 0.0 { continue }
+            if (solid || !looks[t.look].both) && t.ab.cross(t.ac).dot(pa) >= 0.0 { continue }
             let pb = pa.add(t.ab)
             let pc = pa.add(t.ac)
+            if framing == 3 && lesser(pa.dot(z), lesser(pb.dot(z), pc.dot(z))) < near {
+                // Only what lies before the camera is seen.
+                let ring = before_camera([pa, pb, pc], z, near)
+                let flat = [v3(c0 + (p.dot(x) / p.dot(z) - mx) * zoom, c0 - (p.dot(y) / p.dot(z) - my) * zoom, 1.0 / p.dot(z)) for p in ring]
+                for q in 2..flat.len() {
+                    if looks[t.look].clear > 0.0 { mark(mut pane_depth, mut pane, size, flat[0], flat[q - 1], flat[q], (k + 1).to_u32()) } else { mark(mut depth, mut seen, size, flat[0], flat[q - 1], flat[q], (k + 1).to_u32()) }
+                }
+                continue
+            }
             let wa = 1.0 / pa.dot(z)
             let wb = 1.0 / pb.dot(z)
             let wc = 1.0 / pc.dot(z)
             let a = v3(c0 + (pa.dot(x) * wa - mx) * zoom, c0 - (pa.dot(y) * wa - my) * zoom, wa)
             let b = v3(c0 + (pb.dot(x) * wb - mx) * zoom, c0 - (pb.dot(y) * wb - my) * zoom, wb)
             let c = v3(c0 + (pc.dot(x) * wc - mx) * zoom, c0 - (pc.dot(y) * wc - my) * zoom, wc)
+            if looks[t.look].cut {
+                mark_cut(mut depth, mut seen, size, a, b, c, (k + 1).to_u32(), t.uv, pictures[looks[t.look].picture - 1])
+                continue
+            }
             if looks[t.look].clear > 0.0 { mark(mut pane_depth, mut pane, size, a, b, c, (k + 1).to_u32()) } else { mark(mut depth, mut seen, size, a, b, c, (k + 1).to_u32()) }
         }
         let wide_ = size / STEP + 2
@@ -896,12 +948,12 @@ priv fn tones() -> Vec<f64> {
         // The floor at every fourth pixel. Between four that no shadow of the sun can reach, it only changes slowly.
         let tiles = Vec.with_capacity<Tile>(wide_ * wide_)
         for j in 0..wide_ {
-            for i in 0..wide_ { tiles.push(ground(pool, wide, span, mid, floor, light, view, (i * STEP).to_f64(), (j * STEP).to_f64(), false)) }
+            for i in 0..wide_ { tiles.push(ground(pool, wide, span, mid, ground_at, light, view, (i * STEP).to_f64(), (j * STEP).to_f64(), false)) }
         }
         // Tiles of the picture with nothing in them keep the background.
         let full = Vec.with_capacity<bool>(wide_ * wide_)
         for j in 0..wide_ { with_something(tiles, seen, size, wide_, j, mut full) }
-        let frame = Shot { size: size, view: view, lattice: move lattice, tiles: move tiles, full: move full, floor: floor, mid: mid, wide: wide, span: span, empty: empty }
+        let frame = Shot { size: size, view: view, lattice: move lattice, tiles: move tiles, full: move full, floor: ground_at, mid: mid, wide: wide, span: span, empty: empty }
         for j in 0..size { frame.row(tris, looks, pictures, light, pool, table, ramp, floors, bytes, seen, j, mut image[(page + j * size * 3)..(page + (j + 1) * size * 3)]) }
         if !glass { continue }
         // The nearest glass, over what was drawn behind it.
@@ -933,8 +985,20 @@ priv fn tones() -> Vec<f64> {
 /// Draws the depths of what stands in the way of light from one direction. The far side of something solid adds nothing to its near side.
 @overflow(wrap) @inline(never) priv fn shade_from(m: Mesh, corners: [u64], tris: [Tri], looks: [Look], from: Shade, solid: bool, mut at: [Landed], mut casts: [bool], mut depth: [f32], start: u64) {
     seen_from(m, from, mut at)
-    for k in 0..tris.len() { casts[k] = looks[tris[k].look].clear <= 0.0 && (!solid || tris[k].ab.cross(tris[k].ac).dot(from.z) > 0.0) }
+    for k in 0..tris.len() { casts[k] = looks[tris[k].look].clear <= 0.0 && !looks[tris[k].look].cut && (!solid || tris[k].ab.cross(tris[k].ac).dot(from.z) > 0.0) }
     cover_all(m, corners, casts, at, MAP, mut depth, start)
+}
+
+/// The part of a triangle, seen from the camera, that lies further along `z` than `near`.
+priv fn before_camera(t: [V3; 3], z: V3, near: f64) -> Vec<V3> {
+    let ring = Vec.with_capacity<V3>(4)
+    for k in 0..3u64 {
+        let (a, b) = (t[k], t[(k + 1) % 3])
+        let (da, db) = (a.dot(z) - near, b.dot(z) - near)
+        if da >= 0.0 { ring.push(a) }
+        if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) { ring.push(a.add(b.sub(a).mul(da / (da - db)))) }
+    }
+    ring
 }
 
 /// One view, ready to be coloured: what is seen from where, the light at every fourth pixel, and which squares have anything in them.
@@ -1138,6 +1202,37 @@ struct Steps { ux: simd<f64, 2>, uy: simd<f64, 2>, vx: simd<f64, 2>, vy: simd<f6
     let x = std.simd.f64x2.from_array([DX[s], DX[s + 1]])
     let y = std.simd.f64x2.from_array([DY[s], DY[s + 1]])
     Steps { ux: x * std.simd.f64x2.splat(ux), uy: y * std.simd.f64x2.splat(uy), vx: x * std.simd.f64x2.splat(vx), vy: y * std.simd.f64x2.splat(vy), gx: x * std.simd.f64x2.splat(gx), gy: y * std.simd.f64x2.splat(gy) }
+}
+
+/// The same for a triangle whose picture cuts it out, one sample at a time.
+@overflow(wrap) @inline(never) priv fn mark_cut(mut depth: [f32], mut seen: [u32], size: u64, a: V3, b: V3, c: V3, id: u32, uv: [f64; 6], p: Picture) {
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if area.abs() < 1.0e-12 { return }
+    let edge = size.to_f64()
+    let x0 = std.f64.clamp(std.f64.floor(lesser(a.x, lesser(b.x, c.x))), 0.0, edge).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(greater(a.x, greater(b.x, c.x))), 0.0, edge).to_u64()
+    let y0 = std.f64.clamp(std.f64.floor(lesser(a.y, lesser(b.y, c.y))), 0.0, edge).to_u64()
+    let y1 = std.f64.clamp(std.f64.ceil(greater(a.y, greater(b.y, c.y))), 0.0, edge).to_u64()
+    for y in y0..y1 {
+        for x in x0..x1 {
+            for s in 0..4u64 {
+                let px = x.to_f64() + DX[s] - a.x
+                let py = y.to_f64() + DY[s] - a.y
+                let q = (px * (c.y - a.y) - py * (c.x - a.x)) / area
+                let r = (py * (b.x - a.x) - px * (b.y - a.y)) / area
+                if q < 0.0 || r < 0.0 || q + r > 1.0 { continue }
+                let near = a.z * (1.0 - q - r) + b.z * q + c.z * r
+                let at = (y * size + x) * 4 + s
+                if near.to_f32() <= depth[at] { continue }
+                // How much of each corner there is on the triangle itself, not on the picture of it.
+                let (wb, wc) = (q * b.z / near, r * c.z / near)
+                let wa = 1.0 - wb - wc
+                if !p.there(uv[0] * wa + uv[2] * wb + uv[4] * wc, uv[1] * wa + uv[3] * wb + uv[5] * wc) { continue }
+                depth[at] = near.to_f32()
+                seen[at] = id
+            }
+        }
+    }
 }
 
 @overflow(wrap) @inline(never) priv fn mark(mut depth: [f32], mut seen: [u32], size: u64, a: V3, b: V3, c: V3, id: u32) {
