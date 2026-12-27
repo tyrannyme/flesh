@@ -1,0 +1,124 @@
+namespace flesh
+
+// Where one part of a figure goes through another while it moves: a sleeve through the robe, a hand through a thigh.
+//
+// Only what goes in counts. A point that was inside when the figure was made belongs there, as a sleeve sewn into a shoulder or a leg
+// in a robe. And where two surfaces lay side by side then, they may press into each other, as in an armpit.
+
+/// The rest form is `m`, and `moves` has the places of its points at each moment, one moment after the other. Points belong to the
+/// groups `of`, and `may[a * groups + b]` says whether to look at a point of `a` in a surface of `b`. Reported for each such pair is the
+/// deepest point past `least`: a, b, the moment, then how deep and where. `beside` is how near two surfaces lie side by side.
+@overflow(wrap) pub fn pierced(m: Mesh, moves: [f64], of: [u64], groups: u64, may: [bool], least: f64, beside: f64, mut out: Block) {
+    let n = m.verts()
+    let tri = m.triangles()
+    let count = tri.len() / 3
+    let pieces = m.pieces()
+    let owner = m.owners()
+    let whole = Vec.filled<bool>(n, true)
+    let twins = m.twins()
+    for c in 0..twins.len() { if twins[c] == NONE { whole[pieces[owner[c]]] = false } }
+    let part = [pieces[owner[tri[t * 3]]] for t in 0..count]
+    let still = tree_of(m, tri, part)
+    let deep = Vec.filled<f64>(groups * groups, 0.0)
+    let when = Vec.filled<u64>(groups * groups, 0)
+    let place = Vec.filled<V3>(groups * groups, v3(0.0, 0.0, 0.0))
+    let used = Vec.filled<bool>(n, false)
+    let own = Vec.filled<u64>(n, NONE)
+    for c in 0..m.corners.len() {
+        used[m.corners[c]] = true
+        own[m.corners[c]] = pieces[owner[c]]
+    }
+    let found = Vec.new<u64>()
+    let now = m.clone()
+    now.layers.clear()
+    for k in 0..(moves.len() / (n * 3)) {
+        for i in 0..(n * 3) { now.co[i] = moves[k * n * 3 + i] }
+        let tree = tree_of(now, tri, part)
+        let corners = [[now.corner(tri[t * 3]), now.corner(tri[t * 3 + 1]), now.corner(tri[t * 3 + 2])] for t in 0..count]
+        let out_of = Vec.filled<V3>(n, v3(0.0, 0.0, 0.0))
+        for f in 0..now.faces() {
+            let a = now.area2(f)
+            for c in now.starts[f]..now.starts[f + 1] { out_of[now.corners[c]] = out_of[now.corners[c]].add(a) }
+        }
+        // The points inside each piece, piece by piece.
+        let inside: Vec<(u64, u64)> = []
+        for v in 0..n {
+            if !used[v] || out_of[v].length() <= 0.0 { continue }
+            // Off its own skin.
+            let p = now.at(v).add(out_of[v].unit().mul(least * 0.05))
+            for b in holders(now, tri, tree, part, p, mut found) {
+                if !whole[b] { continue }
+                let was = false
+                for q in holders(m, tri, still, part, m.at(v), mut found) { if q == b && b != own[v] { was = true } }
+                if !was { inside.push((b, v)) }
+            }
+        }
+        inside.sort_by { (x: (u64, u64), y: (u64, u64)) -> std.Ordering => if x.0 == y.0 { x.1.cmp(y.1) } else { x.0.cmp(y.0) } }
+        let not = Vec.filled<bool>(n, true)
+        for (b, v) in inside {
+            not[b] = false
+            let nearest_one = tree.nearest_but(corners, now.at(v), least * 1.0e6, not)
+            not[b] = true
+            if nearest_one is .Some(hit) {
+                if hit.far <= least { continue }
+                let to = of[m.corners[tri[hit.tri * 3]]]
+                let pair = of[v] * groups + to
+                if !may[pair] || hit.far <= deep[pair] { continue }
+                let near = false
+                for c in 0..3u64 { if m.corner(tri[hit.tri * 3 + c]).sub(m.at(v)).length() < beside { near = true } }
+                if near { continue }
+                deep[pair] = hit.far
+                when[pair] = k
+                place[pair] = now.at(v)
+            }
+        }
+    }
+    for a in 0..groups {
+        for b in 0..groups {
+            let pair = a * groups + b
+            if deep[pair] <= 0.0 { continue }
+            for x in [a, b, when[pair]] { out.i.push(x.to_i32()) }
+            for x in [deep[pair], place[pair].x, place[pair].y, place[pair].z] { out.f.push(x) }
+        }
+    }
+}
+
+priv fn tree_of(m: Mesh, tri: [u64], part: [u64]) -> Boxes {
+    let low = Vec.with_capacity<V3>(tri.len() / 3)
+    let high = Vec.with_capacity<V3>(tri.len() / 3)
+    for t in 0..(tri.len() / 3) {
+        let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+        low.push(a.least(b).least(c))
+        high.push(a.most(b).most(c))
+    }
+    Boxes.new(move low, move high, part)
+}
+
+/// The pieces that a point is inside of: a line out of it leaves them once more than it enters.
+@overflow(wrap) priv fn holders(m: Mesh, tri: [u64], tree: Boxes, part: [u64], p: V3, mut found: Vec<u64>) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    if tree.nodes.len() == 0 { return out }
+    // Nearly along X, so the box around the line is thin, and off it, so it runs along no edge.
+    let far = tree.nodes[0].high.x - p.x
+    if far <= 0.0 { return out }
+    let d = v3(1.0, 0.000371, 0.000613)
+    let end = p.add(d.mul(far))
+    tree.touching(p, end, mut found)
+    let seen: Vec<(u64, i64)> = []
+    for t in found {
+        let (det, at) = pass(m, tri, t, p, d)
+        if det == 0.0 || at <= 0.0 { continue }
+        let step: i64 = if det < 0.0 { 1 } else { -1 }
+        let known = false
+        for i in 0..seen.len() {
+            if seen[i].0 == part[t] {
+                seen[i] = (part[t], seen[i].1 + step)
+                known = true
+                break
+            }
+        }
+        if !known { seen.push((part[t], step)) }
+    }
+    for (b, sum) in seen { if sum > 0 { out.push(b) } }
+    out
+}

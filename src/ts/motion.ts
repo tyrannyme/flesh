@@ -1,5 +1,6 @@
 import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong } from "./anatomy.ts";
 import { along, slopes } from "./ease.ts";
+import { aimed, aims, eyesOf, type Aim } from "./look.ts";
 import type { Part, Place } from "./glb.ts";
 import { call, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
@@ -41,7 +42,9 @@ export type Unnatural = string | { [bone: string]: string | { from?: number; to?
 /** Seconds, and the pose at each. */
 export type Keys = { [seconds: number]: Pose };
 /** A list is spread evenly over the `seconds` of the clip. In one that loops, the first pose follows the last. */
-export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatural | boolean | number | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames; unnatural?: Unnatural };
+export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatural | Aim | { [seconds: number]: Aim } | boolean | number | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames; unnatural?: Unnatural;
+  /** What every `eye` of the model looks at: a place, a bone or part by name, or "ahead". Or that for each second. */
+  look?: Aim | { [seconds: number]: Aim } };
 /** All poses of a moment, from 0 at the start of the clip to 1 at its end. */
 export type Frames = (t: number) => { [thing: string]: Pose };
 
@@ -51,7 +54,7 @@ type Now = Map<string, Partial<Record<Track["what"], number[]>>>;
 /** Moments in a second at which a curve is written down. */
 const RATE = 30;
 /** Words with a meaning of their own, so nothing that moves can have them as its name. */
-const TAKEN = ["loop", "ease", "seconds", "pose", "unnatural"];
+const TAKEN = ["loop", "ease", "seconds", "pose", "unnatural", "look"];
 const REST = { move: [0, 0, 0], turn: [0, 0, 0], scale: [1, 1, 1] } as const;
 
 /** A model that moves. */
@@ -101,6 +104,10 @@ export class Moving {
     for (const p of this.parts) walk(p, p.name, NOWHERE);
     return stands;
   }
+  /** The same at a moment of a clip, or as it was made. */
+  places = (clip?: string, seconds = 0): Map<string, Matrix> => this.#stands(clip === undefined ? new Map() : this.#now(clip, seconds));
+  moment = moment;
+
   /** How each of these bones is turned and moved at a moment, away from how it was made. */
   bones(names: readonly string[], clip: string, seconds: number): Matrix[] {
     const [stands, rest] = [this.#stands(this.#now(clip, seconds)), this.#stands(new Map())];
@@ -241,14 +248,18 @@ function quarters(name: string, rest: Turn = STILL): Turn {
 }
 
 /** What a shape carries for bones and morphs, by name, and the shape without it. */
-function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Array>; morphs: Map<string, Float64Array> } {
-  const [bones, morphs, bare] = [new Map<string, Float64Array>(), new Map<string, Float64Array>(), [] as Layer[]];
+function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Array>; chains: Map<string, Float64Array>; morphs: Map<string, Float64Array>; eye?: Float64Array } {
+  const [bones, chains, morphs, bare] = [new Map<string, Float64Array>(), new Map<string, Float64Array>(), new Map<string, Float64Array>(), [] as Layer[]];
+  let eye: Float64Array | undefined;
   for (const l of shape.mesh.layers) {
     const c = carried(l.id);
     if (!c) bare.push(l);
-    else (c.kind === "bone" ? bones : morphs).set(c.name, l.data);
+    // Painted together, every part gets what any of them has, as zeros.
+    else if (l.data.every((x) => !x)) continue;
+    else if (c.kind === "eye") eye = l.data;
+    else ({ bone: bones, chain: chains, morph: morphs })[c.kind].set(c.name, l.data);
   }
-  return { bare, bones, morphs };
+  return { bare, bones, chains, morphs, ...(eye && { eye }) };
 }
 
 /**
@@ -388,6 +399,24 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural
     notes,
   );
   out.went = went;
+  const eyes = [...shapes].flatMap(([path, x]) => {
+    const { eye, morphs } = unpacked(x);
+    if (!eye || !morphs.has("lookLeft")) return [];
+    if (held.get(path)?.weights && script.some((c) => c.moves.look !== undefined)) throw new Error(`moving: ${path} has an eye and bends with several bones, so it can't look at anything. Hold it to one: ${path.split(".").pop()}.follow("Head").`);
+    const [x0, y0, z0] = x.origin;
+    return [eyesOf(path, went.get(path)!, { mesh: shape(path, [x0, y0, z0]).shape!.mesh } as Shape, [...morphs.keys()], eye)];
+  });
+  for (const { name, moves } of script) {
+    if (moves.look === undefined) continue;
+    if (!eyes.length) throw new Error(`moving: the clip ${name} has a look, and the model has no eyes to look with. Make them with eye(0.04, { apart: 0.12 }).`);
+    aimed(out, name, aims(name, moves.look), eyes, (to) => {
+      const joint = joints.find((j) => j.name === to);
+      if (joint) return { node: went.get(`\0${to}`)!, at: joint.from.map((x, a) => (x + joint.to[a]!) / 2) as unknown as Point };
+      const part = [...shapes.keys()].filter((p) => (p === to || p.endsWith(`.${to}`)) && !held.get(p)?.weights);
+      if (part.length !== 1) throw new Error(`moving: in the clip ${name} the eyes look at "${to}", which is no bone and no part that is held to one. ${joints.length ? `The bones are ${list(joints.map((j) => j.name))}. ` : ""}The parts are ${list(shapes.keys())}. A place is [x, y, z].`);
+      return { node: went.get(part[0]!)!, at: shapes.get(part[0]!)!.middle };
+    });
+  }
   sound(out, joints, [{ says: unnatural }, ...Object.entries(clips).map(([clip, c]) => ({ clip, says: c.unnatural }))]);
   return out;
 }
@@ -460,12 +489,21 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[]): Map
   const names = joints.map((j) => j.name);
   const count = joints.length;
   const said = new Map<string, Float64Array>();
+  const chained = new Set<string>();
   for (const [path, s] of shapes) {
-    const { bones } = unpacked(s);
-    const lost = [...bones.keys()].find((b) => !names.includes(b));
+    const { bones, chains } = unpacked(s);
+    const lost = [...bones.keys(), ...[...chains.keys()].flatMap((c) => c.split("\n"))].find((b) => !names.includes(b));
     if (lost !== undefined) throw new Error(`moving: ${path} follows "${lost}", which is no bone. ${count ? `The bones are ${list(names)}.` : `Say where it is: moving(parts, { bones: { ${lost}: { from: [x, y, z], to: [x, y, z] } } }).`}`);
     const weights = new Float64Array((s.mesh.co.length / 3) * count);
     for (const [b, data] of bones) for (let v = 0; v < data.length; v++) weights[v * count + names.indexOf(b)] = data[v]!;
+    for (const [chain, data] of chains) {
+      // In the order of the skeleton, where a bone comes after the one it hangs on.
+      const own = joints.flatMap((j, b) => (chain.split("\n").includes(j.name) ? [b] : []));
+      const above = (b: number): number => (b < 0 || own.includes(b) ? own.indexOf(b) : above(joints[b]!.on));
+      const share = call(op.handOver, own.flatMap((b) => [...joints[b]!.from, ...joints[b]!.to]), [own.length, ...own.map((b) => above(joints[b]!.on))], [{ ...s.mesh, layers: [{ id: 0, on: 0, width: 1, mixes: true, data }] }]).f;
+      for (let v = 0; v < data.length; v++) for (const [k, b] of own.entries()) weights[v * count + b]! += data[v]! * share[v * own.length + k]!;
+      if (own.length > 1 && data.every((d) => d > 0)) chained.add(path);
+    }
     said.set(path, weights);
   }
   if (!count) return out;
@@ -515,8 +553,9 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[]): Map
         if (w > 0) used.add(b);
         if (w > weights[v * count + main[v]!]!) main[v] = b;
       }
-    for (const v of alone) shared ||= weights[v * count + main[v]!]! < 0.95;
-    if (used.size > 1 && alone.length === verts && !shared) {
+    const loose = chained.has(path) ? [...main.keys()] : alone;
+    for (const v of loose) shared ||= weights[v * count + main[v]!]! < 0.95;
+    if (used.size > 1 && loose.length === verts && !shared) {
       const { starts, corners } = s.mesh;
       const torn = new Set<number>();
       for (let f = 0; f + 1 < starts.length; f++) for (let c = starts[f]! + 1; c < starts[f + 1]!; c++) if (main[corners[c]!] !== main[corners[c - 1]!]) torn.add(Math.max(main[corners[c]!]!, main[corners[c - 1]!]!));
@@ -658,6 +697,6 @@ function written(name: string, moves: Moves, does: Does[], went: (t: Thing) => s
     }
     if (thing.morphs.length) track("morphs", thing.morphs.map((m) => row((p) => (p[m] as number | undefined) ?? 0)), ease, (x) => x.every((v) => v === 0), (x) => x);
   }
-  if (!tracks.length) throw new Error(`moving: the clip ${name} moves nothing: every pose in it is how the model was made.`);
+  if (!tracks.length && moves.look === undefined) throw new Error(`moving: the clip ${name} moves nothing: every pose in it is how the model was made.`);
   return { name, loop, tracks };
 }

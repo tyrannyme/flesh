@@ -184,11 +184,21 @@ function flatten<T extends Float64Array | Int32Array>(Kind: new (n: number) => T
 
 // A bone or a morph that a shape names travels as a layer of its own on its points, so it survives whatever is done to the shape,
 // and shapes that name different ones can be joined.
-const named: { kind: "bone" | "morph"; name: string }[] = [];
+/** A `chain` is several bones, by name with a line for each, that share the points between them. */
+type Carried = "bone" | "chain" | "morph" | "eye";
+const named: { kind: Carried; name: string }[] = [];
 const FIRST = 1000;
-/** The bone or morph that a layer is about, if it is about one. */
+/** The bones or the morph that a layer is about, if it is about any. */
 export const carried = (id: number) => named[id - FIRST];
-function layerOf(kind: "bone" | "morph", name: string): number {
+/** Whether a layer says which bones hold its points. */
+const held = (l: Layer) => ["bone", "chain"].includes(carried(l.id)?.kind ?? "");
+/** Marks the back and the front of an eye, by the numbers of their points, so that `look` in a clip can aim it. */
+export function marked(shape: Shape, back: number, front: number): Shape {
+  const data = new Float64Array(shape.mesh.co.length / 3);
+  data[back] = 1, data[front] = 2;
+  return new Shape({ ...shape.mesh, layers: [...shape.mesh.layers, { id: layerOf("eye", ""), on: 0, width: 1, mixes: true, data }] }, shape.origin);
+}
+function layerOf(kind: Carried, name: string): number {
   const at = named.findIndex((n) => n.kind === kind && n.name === name);
   return FIRST + (at >= 0 ? at : named.push({ kind, name }) - 1);
 }
@@ -278,21 +288,28 @@ export class Shape {
     });
   }
 
-  /** Which bones move it, once the model is `moving`: `sword.follow("hand")` holds it stiffly to one, and
-   * `leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] }))` shares each point between some. Where `f` gives nothing, a point follows the
+  /** Which bones move it, once the model is `moving`: `sword.follow("hand")` holds it stiffly to one,
+   * `sleeve.follow(["LeftUpperArm", "LeftLowerArm"])` bends it softly with these and no others, and
+   * `leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] }))` shares each point as you say. Where `f` gives nothing, a point follows the
    * bones near it, as all do without this. */
-  follow(bones: string | ((p: Point) => { [bone: string]: number } | undefined | void)): Shape {
-    if (typeof bones !== "string" && typeof bones !== "function") throw new Error('follow: name a bone, as in sword.follow("hand"), or give a function: leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] })).');
+  follow(bones: string | readonly string[] | ((p: Point) => { [bone: string]: number } | undefined | void)): Shape {
+    const list = Array.isArray(bones) ? (bones as readonly string[]) : undefined;
+    if (list ? !list.length || !list.every((b) => typeof b === "string" && b) : typeof bones !== "string" && typeof bones !== "function") throw new Error('follow: name a bone, as in sword.follow("hand"), or the bones it bends with: sleeve.follow(["LeftUpperArm", "LeftLowerArm"]), or give a function: leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] })).');
+    if (list) {
+      const layers = this.mesh.layers.filter((l) => !held(l));
+      layers.push({ id: layerOf("chain", [...new Set(list)].join("\n")), on: 0, width: 1, mixes: true, data: new Float64Array(this.mesh.co.length / 3).fill(1) });
+      return new Shape({ ...this.mesh, layers }, this.origin);
+    }
     const pull = new Map<string, Float64Array>();
     const n = this.mesh.co.length / 3;
     this.points.forEach((p, v) => {
-      for (const [bone, much] of Object.entries((typeof bones === "string" ? { [bones]: 1 } : bones(p)) ?? {})) {
+      for (const [bone, much] of Object.entries((typeof bones === "string" ? { [bones]: 1 } : (bones as (p: Point) => { [bone: string]: number })(p)) ?? {})) {
         if (typeof much !== "number" || !(much >= 0) || much === Infinity) throw new Error(`follow: "${bone}" pulls the point [${p.map((x) => +x.toFixed(3)).join(", ")}] by ${much}. It must be 0 or more.`);
         if (!pull.has(bone)) pull.set(bone, new Float64Array(n));
         pull.get(bone)![v] = much;
       }
     });
-    const layers = this.mesh.layers.filter((l) => carried(l.id)?.kind !== "bone");
+    const layers = this.mesh.layers.filter((l) => !held(l));
     for (const [bone, data] of pull) layers.push({ id: layerOf("bone", bone), on: 0, width: 1, mixes: true, data });
     return new Shape({ ...this.mesh, layers }, this.origin);
   }
@@ -437,7 +454,15 @@ export class Shape {
     return join(this, this.flip(axis));
   }
   flip(axis: "x" | "y" | "z" = "x"): Shape {
-    return this.scale(axis === "x" ? -1 : 1, axis === "y" ? -1 : 1, axis === "z" ? -1 : 1);
+    const other = this.scale(axis === "x" ? -1 : 1, axis === "y" ? -1 : 1, axis === "z" ? -1 : 1);
+    // An eye still looks to the left with its lookLeft.
+    const swap = ({ x: ["lookLeft", "lookRight"], y: ["lookUp", "lookDown"], z: [] } as const)[axis] as readonly string[];
+    const layers = other.mesh.layers.map((l) => {
+      const c = carried(l.id);
+      const k = c?.kind === "morph" ? swap.indexOf(c.name) : -1;
+      return k < 0 ? l : { ...l, id: layerOf("morph", swap[1 - k]!) };
+    });
+    return new Shape({ ...other.mesh, layers }, other.origin);
   }
 
   // Many of it
@@ -1155,7 +1180,7 @@ export const each = <T extends Parts>(parts: T, change: (shape: Shape, name: str
   Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part instanceof Shape ? change(part, name) : part instanceof Socket ? part : each(part, change)])) as T;
 
 /** What goes round in 7 to 11 sides is meant to be round, so its sides are shaded as one. With 6 or fewer they are flats, as a nut's. */
-const roundish = (shape: Shape, sides: number) => (sides > 6 && sides < 12 ? shape.smooth(Math.min(65, (1.3 * 360) / sides)) : shape);
+const roundish = (shape: Shape, sides: number, folds?: Folds) => (folds && !folds.sharp ? shape.smooth(75) : sides > 6 && sides < 12 ? shape.smooth(Math.min(65, (1.3 * 360) / sides)) : shape);
 
 /** Which way faces look after a matrix has moved them. */
 function facing(ways: Float64Array, m: readonly number[]): Float64Array {
@@ -1299,39 +1324,75 @@ function facingFront(who: string, points: Flat[]): Flat[] {
   return area > 0 ? points : points.reverse();
 }
 
-export type Size = number | Flat;
+/** How thick a tube is at a point: a radius, `[across, up]`, or `[across, above, below]`. */
+export type Size = number | Flat | Point;
+/** Ridges that run along a shape: `count` of them, `depth` of the valleys as a share of the radius, `sharp` for hair and beards,
+ * where locks meet in a crease, and round for cloth. `wind` turns them around the shape, in degrees. A list of depths or turns is spread
+ * from one end to the other. */
+export interface Folds { count: number; depth: number | readonly number[]; sharp?: boolean; wind?: number | readonly number[] }
+
+/** Folds for so many rings of `sides` points, for the kernel. */
+function ridges(who: string, folds: Folds | undefined, rings: number, sides: number): { f: number[]; i: number[] } {
+  if (!folds) return { f: [], i: [0, 0] };
+  const { count: many, depth, sharp = false, wind = 0 } = folds;
+  const n = count(who, "count of folds", many, 1);
+  if (sides < n * 4) throw new Error(`${who}: ${n} folds need ${n * 4} points around, four for each, and there are ${sides}. Give it more points, or fewer folds.`);
+  const along = (what: string, x: number | readonly number[], most: number) => {
+    const list = typeof x === "number" ? [x] : x;
+    if (!Array.isArray(list) || !list.length) throw new Error(`${who}: ${what} of the folds is ${JSON.stringify(x)}. Give one number, or a list from one end to the other: [0, 0.2].`);
+    list.forEach((v) => need(who, `${what} of the folds`, v, -most));
+    return Array.from({ length: rings }, (_, k) => {
+      const [from, part] = spread(k, rings, list.length);
+      return part ? list[from]! + (list[from + 1]! - list[from]!) * part : list[from]!;
+    });
+  };
+  const deep = along("depth", depth, 0);
+  const worst = Math.max(...deep);
+  if (worst >= 1) throw new Error(`${who}: a depth of ${worst} would press the folds past the middle. It is a share of the radius: 0.1 is calm cloth, 0.3 a deep fold.`);
+  return { f: [...deep, ...along("wind", wind, Infinity).map((d) => d / 360)], i: [n, sharp ? 1 : 0] };
+}
+
 const circle = (n: number) => Array.from({ length: n }, (_, i): Flat => [cos((2 * Math.PI * i) / n), sin((2 * Math.PI * i) / n)]);
 
 /** A round tube along points. `radius` is one number, one for each point, or [across, up] pairs for a flatter one. A list of
- * three or more that is not as long as the points is spread evenly along them. */
-export function tube(path: readonly Point[], radius: Size | readonly Size[], sides = 12, options: { closed?: boolean; up?: Point; outline?: readonly Flat[]; smooth?: boolean | number } = {}): Shape {
+ * three or more that is not as long as the points is spread evenly along them. With `[across, above, below]` it hangs, and above stays
+ * above. `hollow` opens the far end, with a wall this thick. */
+export function tube(path: readonly Point[], radius: Size | readonly Size[], sides = 12, options: { closed?: boolean; up?: Point; outline?: readonly Flat[]; smooth?: boolean | number; folds?: Folds; hollow?: number } = {}): Shape {
   if (path.length < 2) throw new Error("tube: the path needs at least 2 points.");
   path.forEach((p, k) => [0, 1, 2].forEach((a) => need("tube", `${"xyz"[a]} of point ${k + 1}`, p[a]!)));
   sides = count("tube", "sides", sides, 3);
+  const { folds, hollow = 0 } = options;
+  need("tube", "hollow", hollow, 0);
+  if (hollow && options.closed) throw new Error("tube: a closed one has no end to open. Leave out hollow, or closed.");
+  // Four points for each fold, so that every ridge and valley is there.
+  if (folds && !options.outline) sides = Math.ceil(sides / (4 * folds.count)) * 4 * folds.count || sides;
   const flatPair = Array.isArray(radius) && radius.length === 2 && typeof radius[0] === "number" && path.length !== 2;
   const said = Array.isArray(radius) && !flatPair ? (radius as Size[]) : [radius as Size];
   if (!said.length) throw new Error("tube: the list of radii is empty. Give one number, or one for each point.");
+  const three = (s: Size): Point => (typeof s === "number" ? [s, s, s] : s.length === 3 ? s : [s[0], s[1], s[1]]);
+  const hangs = said.some((s) => Array.isArray(s) && s.length === 3);
   // Any other number of them than there are points is spread evenly from one end to the other.
-  const sizes = path.map((_, k): Size => {
+  const sizes = path.map((_, k): Point => {
     const [from, part] = spread(k, path.length, said.length);
-    if (!part) return said[from]!;
-    const [a, b] = [said[from]!, said[from + 1]!].map((x) => (typeof x === "number" ? [x, x] : x)) as [Flat, Flat];
-    return [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
+    if (!part) return three(said[from]!);
+    const [a, b] = [three(said[from]!), three(said[from + 1]!)];
+    return [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part, a[2] + (b[2] - a[2]) * part];
   });
   if (options.smooth) {
     const { smooth, ...rest } = options;
     const steps = smooth === true ? 6 : smooth;
     // The thickness goes along with the points.
-    const both = curve(path.map((p, k) => [...p, ...(typeof sizes[k] === "number" ? [sizes[k], sizes[k]] : sizes[k]!)] as number[]), steps, { closed: rest.closed, by: 3 });
-    return tube(both.map((p) => [p[0]!, p[1]!, p[2]!]), both.map((p) => [Math.max(p[3]!, 0), Math.max(p[4]!, 0)] as [number, number]), sides, rest);
+    const both = curve(path.map((p, k) => [...p, ...sizes[k]!.slice(0, hangs ? 3 : 2)]), steps, { closed: rest.closed, by: 3 });
+    return tube(both.map((p) => [p[0]!, p[1]!, p[2]!]), both.map((p) => p.slice(3).map((x) => Math.max(x, 0)) as unknown as Size), sides, rest);
   }
   const outline = options.outline ? facingFront("tube", once("tube", options.outline)) : circle(sides);
+  const ridge = ridges("tube", folds, path.length, outline.length);
   const swept = made(
     op.sweep,
-    [...(options.up ?? [0, 1, 0]), ...path.flat(), ...sizes.flatMap((s) => (typeof s === "number" ? [s, s] : s)), ...outline.flat()],
-    [path.length, outline.length, options.closed ? 1 : 0],
+    [...(options.up ?? [0, 1, 0]), ...path.flat(), ...sizes.flat(), ...outline.flat(), hollow, ...ridge.f],
+    [path.length, outline.length, options.closed ? 1 : 0, hangs ? 1 : 0, ...ridge.i],
   );
-  return options.outline ? swept : roundish(swept, sides);
+  return options.outline ? swept : roundish(swept, sides, folds);
 }
 
 /** A smooth curve through all the points, with `steps` pieces between two of them: for the path of a `tube`, and for the outline of
@@ -1422,14 +1483,15 @@ export function star(points: number, radius: number, inner: number, depth: numbe
 }
 
 /** A skin over rings of points, each ring the same length, counter-clockwise from above when they go up. */
-export function loft(rings: readonly (readonly Point[])[], options: { closed?: boolean; open?: boolean; colors?: Bands } = {}): Shape {
+export function loft(rings: readonly (readonly Point[])[], options: { closed?: boolean; open?: boolean; colors?: Bands; folds?: Folds } = {}): Shape {
   const n = rings[0]?.length ?? 0;
   if (rings.length < 2 || n < 3) throw new Error("loft: give it at least 2 rings of 3 points.");
   rings.forEach((r, k) => r.forEach((p, i) => [0, 1, 2].forEach((a) => need("loft", `${"xyz"[a]} of point ${i + 1} of ring ${k + 1}`, p[a]!))));
   const odd = rings.findIndex((r) => r.length !== n);
   if (odd >= 0) throw new Error(`loft: ring ${odd + 1} has ${rings[odd]!.length} points and the first has ${n}. They must match.`);
   const cap = options.open ? 0 : 1;
-  return bands("loft", roundish(made(op.loft, rings.flat(2), [n, rings.length, options.closed ? 1 : 0, cap, cap]), n), rings.map((r) => r.every((p) => distance(p, r[0]!) <= 1e-12)), n, options.colors);
+  const ridge = ridges("loft", options.folds, rings.length, n);
+  return bands("loft", roundish(made(op.loft, [...rings.flat(2), ...ridge.f], [n, rings.length, options.closed ? 1 : 0, cap, cap, ...ridge.i]), n, options.folds), rings.map((r) => r.every((p) => distance(p, r[0]!) <= 1e-12)), n, options.colors);
 }
 
 /** A ball of even triangles, for rocks and gems: 20 of them, with every edge cut in `split`. 0 and 1 both leave the 20 whole. */

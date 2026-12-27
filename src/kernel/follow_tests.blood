@@ -68,3 +68,45 @@ test "a big head moves only what is at the neck, not the trousers" {
     // The crown is the head's alone.
     assert out.f[(all.verts() - 13) * 4 + 3] > 0.999
 }
+
+test "a sleeve that names its bones hands over at the elbow, as wide as it is thick, and keeps its thickness bent by 100 degrees" {
+    // Along X, 0.1 thick to either side, with the elbow at 0.6. Beside it another shape that has no say.
+    let ring: Vec<f64> = []
+    for k in 0..61u64 {
+        ring.push(0.1)
+        ring.push(k.to_f64() * 0.02)
+    }
+    let up = lathe(ring, 24, false)
+    let m = Mesh { co: [], starts: [0], corners: [], layers: [] }
+    for v in 0..up.verts() { let _ = m.vert(v3(up.at(v).y, 0.0 - up.at(v).x, up.at(v).z)) }
+    for f in 0..up.faces() { m.face([up.corners[c] for c in up.starts[f]..up.starts[f + 1]]) }
+    let sleeve = m.verts()
+    beside(mut m, lathe(ring, 24, false), v3(0.6, -0.64, 0.0))
+    let mark = [if v < sleeve { 1.0f64 } else { 0.0 } for v in 0..m.verts()]
+    m.layers.push(Layer { id: 0, on: 0, width: 1, mixes: true, data: move mark })
+    let elbow = v3(0.6, 0.0, 0.0)
+    let out = Block.new()
+    hand_over(m, [v3(0.0, 0.0, 0.0), elbow, elbow, v3(1.2, 0.0, 0.0)], [NONE, 0], mut out)
+    // The bend lifts the forearm. Half way between its legs lies the crease on one side and the point of the elbow on the other.
+    let half = 100.0f64 * TURN / 720.0
+    let ridge = v3(0.0 - std.f64.sin(half), std.f64.cos(half), 0.0)
+    let inner = 0.0f64
+    let outer = 0.0f64
+    for v in 0..sleeve {
+        let p = m.at(v).sub(elbow)
+        let low = out.f[v * 2 + 1]
+        assert (out.f[v * 2] + low - 1.0).abs() < 1.0e-9
+        assert (low - 0.5).abs() < 0.03 || (low > 0.5) == (p.x > 0.0)
+        if p.x < -0.101 { assert low == 0.0 }
+        if p.x > 0.101 { assert low == 1.0 }
+        if (p.x.abs() - 0.06).abs() < 0.001 { assert low > 0.05 && low < 0.95 }
+        let bent = p.mul(1.0 - low).add(p.turned(v3(0.0, 0.0, 1.0), std.f64.cos(2.0 * half), std.f64.sin(2.0 * half)).mul(low))
+        // Near the plane between the legs, and at the front of the ring or its back.
+        let across = bent.x * std.f64.cos(half) + bent.y * std.f64.sin(half)
+        if across.abs() > 0.012 { continue }
+        let far = bent.dot(ridge)
+        if far > inner { inner = far }
+        if far < outer { outer = far }
+    }
+    assert inner - outer > 0.18
+}

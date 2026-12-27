@@ -81,6 +81,103 @@ const SHARE: f64 = 0.5
     out.f.append_copy(far)
 }
 
+/// The same for a shape that says which bones it hangs on: only these have a say, each hands over to the next at the joint between
+/// them, and no point of another shape counts. The hand-over is as long as the shape is thick there. A shorter one would leave a
+/// kink, and a longer one would make a bent limb thin. Bones come after the one they hang on. The layer of `m` marks its points.
+@overflow(wrap) pub fn hand_over(m: Mesh, ends: [V3], on: [u64], mut out: Block) {
+    let bones = on.len()
+    let n = m.verts()
+    let own = Vec.new<u64>()
+    let all = m.triangles()
+    let mark = m.layers[0]
+    for t in 0..(all.len() / 3) {
+        if mark.data[m.corners[all[t * 3]]] > 0.0 && mark.data[m.corners[all[t * 3 + 1]]] > 0.0 && mark.data[m.corners[all[t * 3 + 2]]] > 0.0 { for c in 0..3u64 { own.push(all[t * 3 + c]) } }
+    }
+    let low = Vec.with_capacity<V3>(own.len() / 3)
+    let high = Vec.with_capacity<V3>(own.len() / 3)
+    let least = m.at(0)
+    let most = m.at(0)
+    for v in 0..n {
+        least = least.least(m.at(v))
+        most = most.most(m.at(v))
+    }
+    for t in 0..(own.len() / 3) {
+        let (a, b, c) = (m.corner(own[t * 3]), m.corner(own[t * 3 + 1]), m.corner(own[t * 3 + 2]))
+        low.push(a.least(b).least(c))
+        high.push(a.most(b).most(c))
+    }
+    let boxes = Boxes.new(move low, move high, Vec.filled<u64>(own.len() / 3, NONE))
+    let size = most.sub(least).length()
+    let found = Vec.new<u64>()
+    // At each joint, which way the limb goes and half its thickness.
+    let way = Vec.with_capacity<V3>(bones)
+    let half = Vec.with_capacity<f64>(bones)
+    for k in 0..bones {
+        let a = ends[k * 2]
+        let along = ends[k * 2 + 1].sub(a)
+        let u = along.unit()
+        if on[k] != NONE {
+            let last = ends[on[k] * 2 + 1].sub(ends[on[k] * 2])
+            // Where one goes on from the other, halfway between them. A beard hangs down from a head that goes up.
+            let meets = ends[on[k] * 2 + 1].sub(a).length() <= along.length() * 0.05
+            if meets && last.unit().dot(u) > -0.5 { u = u.add(last.unit()).unit() }
+        }
+        way.push(u)
+        let (x, y, z) = (std.f64.abs(u.x), std.f64.abs(u.y), std.f64.abs(u.z))
+        let s = u.cross(if x <= y && x <= z { v3(1.0, 0.0, 0.0) } else if y <= z { v3(0.0, 1.0, 0.0) } else { v3(0.0, 0.0, 1.0) }).unit()
+        let w = u.cross(s)
+        let looks = Vec.new<f64>()
+        for (c, d) in [(0.98f64, 0.19f64), (0.56, 0.83), (-0.19, 0.98), (-0.83, 0.56), (-0.98, -0.19), (-0.56, -0.83), (0.19, -0.98), (0.83, -0.56)] {
+            let far = sideways(m, own, boxes, a, s.mul(c).add(w.mul(d)).unit(), size, mut found)
+            if far > size * 1.0e-6 { looks.push(far) }
+        }
+        looks.sort_by { (x: f64, y: f64) -> std.Ordering => if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+        // A joint outside the shape, as behind a cape, sees too little of it.
+        half.push(if looks.len() >= 5 { looks[looks.len() / 2] } else { along.length() / 2.0 })
+    }
+    for v in 0..n {
+        let p = m.at(v)
+        // How far each bone is, or the nearest of those that hang on it.
+        let far = [toward(p, ends[k * 2], ends[k * 2 + 1]).sub(p).length() for k in 0..bones]
+        for back in 0..bones {
+            let k = bones - 1 - back
+            if on[k] != NONE { far[on[k]] = lesser(far[on[k]], far[k]) }
+        }
+        let share = Vec.filled<f64>(bones, 0.0)
+        for turn in 0..=bones {
+            // First those that hang on nothing, then what hangs on each bone, which takes from it.
+            let from = if turn == 0 { NONE } else { turn - 1 }
+            let has = if turn == 0 { 1.0f64 } else { share[from] }
+            if has <= 0.0 { continue }
+            let near = NONE
+            for k in 0..bones { if on[k] == from && (near == NONE || far[k] < far[near]) { near = k } }
+            if near == NONE { continue }
+            let claim = Vec.filled<f64>(bones, 0.0)
+            let sum = 0.0f64
+            for k in 0..bones {
+                if on[k] != from { continue }
+                let past = if from == NONE { 1.0 } else { soft(0.5 + p.sub(ends[k * 2]).dot(way[k]) / (2.0 * half[k])) }
+                claim[k] = past
+                share[k] = past * soft(1.0 - (far[k] - far[near]) / half[k])
+                sum = sum + share[k]
+            }
+            let taken = 0.0f64
+            for k in 0..bones {
+                if on[k] != from { continue }
+                share[k] = if sum > 0.0 { has * claim[k] * share[k] / sum } else { 0.0 }
+                taken = taken + share[k]
+            }
+            if from != NONE { share[from] = greater(has - taken, 0.0) }
+        }
+        for s in share { out.f.push(s) }
+    }
+}
+
+@inline(always) priv fn soft(x: f64) -> f64 {
+    let t = std.f64.clamp(x, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// How far the skin is around each bone: the middle one of many looks sideways from it. A bone that sees no skin gets what the
 /// others have on average, which comes second.
 @overflow(wrap) priv fn thickness(m: Mesh, tri: [u64], boxes: Boxes, ends: [V3], size: f64) -> (Vec<f64>, f64) {
@@ -147,7 +244,7 @@ const SHARE: f64 = 0.5
 
 /// Where the way from `p` along `d` goes through a triangle: above 0 if it looks back at `p`, below 0 if away, 0 if missed.
 /// Then how far.
-@inline(always) priv fn pass(m: Mesh, tri: [u64], t: u64, p: V3, d: V3) -> (f64, f64) {
+@inline(always) fn pass(m: Mesh, tri: [u64], t: u64, p: V3, d: V3) -> (f64, f64) {
     let a = m.corner(tri[t * 3])
     let ab = m.corner(tri[t * 3 + 1]).sub(a)
     let ac = m.corner(tri[t * 3 + 2]).sub(a)

@@ -1,0 +1,63 @@
+namespace flesh
+
+// Ridges that run along a tube or a loft: the folds of a robe, the locks of a beard. The skin stays where it is on top of them and goes
+// in between them, so nothing that fitted around the shape is touched.
+
+/// How many ridges, and for every ring how deep the valleys are as a share of its radius and how far the ridges have wound, in turns.
+/// `sharp` ones are round on top with a crease between them, others are round in the valleys as well.
+pub struct Ridges { count: u64, sharp: bool, depth: Vec<f64>, wound: Vec<f64> }
+
+/// The widest ridge is wider than an even one by this share, and the narrowest is narrower.
+const UNEVEN: f64 = 0.25
+
+pub fn Ridges.none() -> Ridges { Ridges { count: 0, sharp: false, depth: Vec.new<f64>(), wound: Vec.new<f64>() } }
+
+/// Presses the valleys into rows of `n` points. Points move along their ring first, so that every ridge and valley has one.
+pub fn Ridges.press(own: Ridges, mut rows: Vec<V3>, n: u64) {
+    if own.count == 0 { return }
+    let sides = n.to_f64()
+    for r in 0..(rows.len() / n) {
+        let ring = [rows[r * n + k] for k in 0..n]
+        let mid = v3(0.0, 0.0, 0.0)
+        for p in ring { mid = mid.add(p) }
+        mid = mid.mul(1.0 / sides)
+        for k in 0..n {
+            let part = k.to_f64() / sides
+            // No two are quite alike, and the left side is the mirror of the right.
+            let at = part + own.wound[r] + UNEVEN / (2.0 * TURN) * std.f64.sin(2.0 * TURN * part)
+            let step = (at - std.f64.floor(at)) * sides
+            let whole = std.f64.floor(step)
+            let k0 = whole.to_u64() % n
+            let p = ring[k0].add(ring[(k0 + 1) % n].sub(ring[k0]).mul(step - whole))
+            let wave = std.f64.cos(TURN / 2.0 * part * own.count.to_f64())
+            let high = if own.sharp { std.f64.abs(wave) } else { wave * wave }
+            rows[r * n + k] = mid.add(p.sub(mid).mul(1.0 - own.depth[r] * (1.0 - high)))
+        }
+    }
+}
+
+/// Goes back inside from the last row, `wall` further in, as deep as the mouth is wide.
+pub fn lined(mut rows: Vec<V3>, n: u64, wall: f64) {
+    let count = rows.len() / n
+    let mids = Vec.with_capacity<V3>(count)
+    for r in 0..count {
+        let mid = v3(0.0, 0.0, 0.0)
+        for k in 0..n { mid = mid.add(rows[r * n + k]) }
+        mids.push(mid.mul(1.0 / n.to_f64()))
+    }
+    let wide = 0.0f64
+    for k in 0..n { wide = wide + rows[(count - 1) * n + k].sub(mids[count - 1]).length() * 2.0 / n.to_f64() }
+    let deep = 0.0f64
+    let r = count - 1
+    while true {
+        for k in 0..n {
+            let off = rows[r * n + k].sub(mids[r])
+            let far = off.length()
+            rows.push(mids[r].add(off.mul(if far > 0.0 { greater(1.0 - wall / far, 0.4) } else { 0.0 })))
+        }
+        // The first ring stays closed.
+        if deep >= wide || r <= 1 { break }
+        deep = deep + mids[r].sub(mids[r - 1]).length()
+        r -= 1
+    }
+}

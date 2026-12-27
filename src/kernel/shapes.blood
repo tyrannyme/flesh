@@ -61,8 +61,12 @@ priv fn skin(rows: [V3], n: u64, round: bool, looped: bool, low: bool, high: boo
 }
 
 pub fn loft(points: [f64], n: u64, looped: bool, low: bool, high: bool) -> Mesh {
+    ridged_loft(points, n, looped, low, high, Ridges.none())
+}
+pub fn ridged_loft(points: [f64], n: u64, looped: bool, low: bool, high: bool, ridges: Ridges) -> Mesh {
     let rows = Vec.with_capacity<V3>(points.len() / 3)
     for i in 0..(points.len() / 3) { rows.push(v3(points[i * 3], points[i * 3 + 1], points[i * 3 + 2])) }
+    ridges.press(mut rows, n)
     outward(skin(rows, n, true, looped, low, high))
 }
 
@@ -96,6 +100,14 @@ pub fn lathe(profile: [f64], sides: u64, looped: bool) -> Mesh {
 /// An outline (pairs, counter-clockwise from the front) carried along a path, without twisting. `scale` has a width and
 /// a height for each point of the path.
 pub fn sweep(path: [f64], scale: [f64], outline: [f64], up: V3, looped: bool) -> Mesh {
+    let both = Vec.with_capacity<f64>(scale.len() / 2 * 3)
+    for i in 0..(scale.len() / 2) { for x in [scale[i * 2], scale[i * 2 + 1], scale[i * 2 + 1]] { both.push(x) } }
+    tube(path, both, outline, up, false, looped, 0.0, Ridges.none())
+}
+
+/// The same, with a width, a height above the path and one below it for each point. `upright` keeps above above, as far as the path
+/// allows, for a sleeve that hangs. With a `wall`, the far end is open and hollow as deep as it is wide.
+pub fn tube(path: [f64], scale: [f64], outline: [f64], up: V3, upright: bool, looped: bool, wall: f64, ridges: Ridges) -> Mesh {
     let count = path.len() / 3
     let n = outline.len() / 2
     let ps = Vec.with_capacity<V3>(count)
@@ -115,6 +127,8 @@ pub fn sweep(path: [f64], scale: [f64], outline: [f64], up: V3, looped: bool) ->
         let axis = along[i - 1].cross(along[i])
         let s = axis.length()
         if s > 1.0e-12 { side = side.turned(axis.mul(1.0 / s), along[i - 1].dot(along[i]), s) }
+        // Straight up and down there is no above, and it keeps the one it had.
+        if upright { side = side.mul(0.05).add(up.unit()) }
         side = side.sub(along[i].mul(side.dot(along[i]))).unit()
         ups.push(side)
     }
@@ -143,10 +157,12 @@ pub fn sweep(path: [f64], scale: [f64], outline: [f64], up: V3, looped: bool) ->
             if stretch > 1.0001 { bend = ps[(i + 1) % count].sub(ps[i]).unit().sub(came).unit() }
         }
         for k in 0..n {
-            let off = r.mul(outline[k * 2] * scale[i * 2]).add(u.mul(outline[k * 2 + 1] * scale[i * 2 + 1]))
+            let off = r.mul(outline[k * 2] * scale[i * 3]).add(u.mul(outline[k * 2 + 1] * scale[i * 3 + if outline[k * 2 + 1] < 0.0 { 2u64 } else { 1u64 }]))
             rows.push(ps[i].add(off).add(bend.mul(off.dot(bend) * (stretch - 1.0))))
         }
     }
+    ridges.press(mut rows, n)
+    if wall > 0.0 { lined(mut rows, n, wall) }
     skin(rows, n, true, looped, true, true)
 }
 

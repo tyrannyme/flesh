@@ -53,7 +53,8 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `rod(length, radius, sides?)` | an upright bar |
 | `rod(from, to, radius, sides?)` | a bar between two points |
 | `ring(radius, thick, sides?)` | a ring lying flat. `radius` goes to the middle of the bar, and `thick` is all the way across it, twice what a `rod` or `tube` takes. `.tilt(90)` stands it up |
-| `tube(points, radius, sides?, { smooth, closed, up, outline })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[[0.04, 0.01]]`, a list with one pair of `[across, up]` in it, makes it flat all along: straps, leaves. `up: [x, y, z]` says which way its flat side looks. An `outline` of `[x, y]` points makes a rail or a moulding. The ends are closed and flat: let the last radius run small for a soft tip |
+| `tube(points, radius, sides?, { smooth, closed, up, outline, folds, hollow })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[[0.04, 0.01]]`, a list with one pair of `[across, up]` in it, makes it flat all along: straps, leaves. `up: [x, y, z]` says which way its flat side looks. An `outline` of `[x, y]` points makes a rail or a moulding. `[across, above, below]` lets it hang, as a wide sleeve does. The ends are closed and flat: let the last radius run small for a soft tip, or open the last one with `hollow: 0.012`, a wall that thick |
+| `eye(radius, { iris, lid, size, pupil, open, lean, look, apart })` | an eye that looks to +Z, to sink into a face by half: ball, iris, pupil, glints, and lids in the colour of the skin that close with its morph `blink`. `apart: 0.12` makes the pair. `open` is 1 startled, 0.7 awake, 0.4 sleepy; `lean` above 0 stern, below 0 worried |
 | `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one |
 | `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
 | `star(points, radius, inner, depth)` | a star seen from the front |
@@ -61,6 +62,9 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `loft([ring, ring, …], { open, closed, colors })` | a skin over rings of points with the same count: hulls, bodies, anything whose cross-section changes |
 | `rock(radius, split?)` | a ball of even triangles. `.move()` its points for stones and gems |
 | `mesh(points, faces)` | your own. Faces list their points counter-clockwise from outside |
+
+`folds: { count: 9, depth: [0, 0.2] }` in a `tube` or `loft` presses folds in along it, here from none at its start to a fifth of the radius at its
+end: a skirt, a robe, a curtain. `sharp: true` leaves creases between round locks, for hair and beards, and `wind: [0, 10, -8]` lets them sway, in degrees.
 
 For a `loft`, build every ring with the same function, so that point 5 of one ring lies next to point 5 of the next: a skin twists where
 they don't match. Which way around they go doesn't matter. The ends are closed; `{ open: true }` leaves them out, for a sleeve or a
@@ -253,8 +257,11 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 
 - A pose has `move` (metres), `turn` and `scale`. A bone turns around its `from`, and takes what hangs on it along.
 - Every point follows the bones near it. A limb needs a few rings of points around each joint to bend. `sword.follow("handR")` holds
-  a part stiffly to one bone, and `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say.
+  a part stiffly to one bone. `sleeve.follow(["Chest", "LeftUpperArm", "LeftLowerArm"])` bends a shape softly with those bones and no others: write it for sleeves,
+  robes, beards and hair, or they stick to what is beside them. `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say.
 - `eyes.morph("blink", ([x, y, z]) => [x, 1.4 + (y - 1.4) * 0.1, z])` gives a shape another form, for a clip to turn on from 0 to 1.
+- `look: "LeftHand"` in a clip turns every `eye` to a bone or a part, wherever it goes, or to a place `[x, y, z]`. `look: { 0: "cup", 3: "ahead" }` says it for
+  each second. Eyes that follow what the hands do bring a figure to life. They reach 40 degrees to each side: the head does the rest.
 - For a walk or a run, give each bone a list of poses and the clip its `seconds`. The list is spread evenly over them, and in a loop the first
   pose follows the last: `run: { loop: true, seconds: 0.7, thighL: [-35, -5, 30, 5].map((x) => ({ turn: [x, 0, 0] })), … }`. The other leg
   has the same list, begun half way.
@@ -262,7 +269,7 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   It needs the clip's `seconds`. A `turn` can be a list, one after the other: `[[0, 0, -75], [-20, 0, 0]]` lowers an arm, then swings it forward.
 - Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
 - `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides.
-  Every run looks at moments of each clip, too, and says what sinks into the ground and what comes off the rest.
+  Every run looks at moments of each clip, too, and says what sinks into the ground, what comes off the rest, and which limb or sleeve goes through another part.
 
 ### People, and clips many figures share
 
@@ -311,6 +318,21 @@ export const moves = (bones: Body) => {
 Then in each figure: `const bones = person(1.2);` and `export default moving({ body, … }, { bones, clips: moves(bones) })`. A flipped shape
 still follows the bone it did, so write `shoe.flip().follow("RightFoot")`. Creatures share their clips the same way, with bones of your own.
 
+A robed figure, short: folds that open toward the hem, a sleeve that hangs, a beard in locks, eyes that watch a hand.
+
+```ts
+const bones = person(1.2);
+const [arm, elbow, wrist] = [bones.LeftUpperArm.from, bones.LeftLowerArm.from, bones.LeftHand.from];
+const robe = tube([[0, 0.98, 0], [0, 0.8, 0], [0, 0.5, 0], [0, 0.02, 0]], [[0.06, 0.06], [0.12, 0.1], [0.14, 0.13], [0.28, 0.25]], 36,
+  { smooth: 4, hollow: 0.015, folds: { count: 9, depth: [0, 0, 0.05, 0.2] } }).follow(["Hips", "Spine", "Chest"]);
+const sleeve = tube([[0.05, arm[1], 0], arm, elbow, wrist], [[0.05, 0.05, 0.06], [0.06, 0.05, 0.07], [0.06, 0.05, 0.08], [0.07, 0.06, 0.16]], 20,
+  { smooth: 4, hollow: 0.012 }).follow(["Chest", "LeftUpperArm", "LeftLowerArm"]);
+const beard = tube([[0, 1.04, 0.08], [0, 0.95, 0.1], [0, 0.8, 0.15]], [[0.09, 0.05], [0.09, 0.05], [0.006, 0.006]], 32,
+  { smooth: 4, up: [0, 0, 1], folds: { count: 8, depth: 0.25, sharp: true } }).follow(["Head", "Chest"]);
+const eyes = eye(0.03, { apart: 0.09, lid: "#d9a07a" }).at(0, 1.12, 0.1).follow("Head");
+// clips: { idle: { loop: true, seconds: 4, look: "LeftHand", pose: … } }
+```
+
 ### Places for a game
 
 `socket([0, 2, 0])` in the export is a named place where a game puts something: a lamp's light, the end of a barrel, a hat. It has no shape.
@@ -346,8 +368,7 @@ still follows the bone it did, so write `shoe.flip().follow("RightFoot")`. Creat
 - **Quiet surfaces, chosen shine.** Say what each part is made of and `finish` it, then paint only what is special. Broad areas stay
   calm, and one or two small things shine: eyes, a buckle, a wet stone.
 - **A character lives in its face and its pose.** Choose one feeling, and let brows, lids and mouth all say it, so that it reads from across a
-  room. Everything in a face curves: a straight edge or an even row makes it flat. Big eyes low on the head, with an iris and a bright glint, and lids that follow the
-  eye. A mouth is a thin line on the surface. Cheeks, tufts and ears make an outline no ball has. Arms leave air between
+  room. Everything in a face curves: a straight edge or an even row makes it flat. Big eyes low on the head: `eye()` has the iris, the glint and the lids. A mouth is a thin line on the surface. Cheeks, tufts and ears make an outline no ball has. Arms leave air between
   them and the body, one of them does something, and the head or a hat sits a little askew.
 - **Fire is round and it lights things.** A few soft tongues that lean, each a `lathe` bent with `.move`, pale at the heart and orange at
   the tips. Flat jagged plates look like cut paper. A glow lights nothing around it, so paint that light: mix `#ffa050` into the

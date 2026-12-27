@@ -1,3 +1,4 @@
+export { eye } from "./eye.ts";
 export { ball, box, cone, curve, distance, drum, each, join, lathe, loft, material, mesh, mirrored, mix, noise, plate, random, ring, rock, rod, Shape, star, tube } from "./shape.ts";
 export { moving } from "./motion.ts";
 export { person, reach } from "./person.ts";

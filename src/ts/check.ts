@@ -1,3 +1,4 @@
+import { piercing } from "./pierce.ts";
 import { call, COLOR, MATERIAL, op, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
@@ -232,13 +233,16 @@ export function strays(motion: Moving): string[] {
   const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(" and "));
   const before = new Set(apart(rest).map((l) => l.part));
   const said: string[] = [];
+  const through = piercing(motion, rest, size);
   for (const { name } of motion.clips) {
     const long = motion.long(name);
     const low = new Map<string, { by: number; at: number }>();
     const off = new Map<string, { by: number; at: number; from: string }>();
+    const moments: { name: string; shape: Shape }[][] = [];
     for (let k = 0; k < LOOKS; k++) {
       const at = (long * k) / LOOKS;
       const now = flat(motion.at(name, at));
+      moments.push(now);
       now.forEach(({ name: part, shape }, i) => {
         const by = Math.min(0, rest[i]!.shape.bounds.low[1]) - shape.bounds.low[1];
         if (by > size * 0.01 && by > (low.get(part)?.by ?? 0)) low.set(part, { by, at });
@@ -254,6 +258,8 @@ export function strays(motion: Moving): string[] {
       const { by, at, from } = worst(off);
       said.push(`In the clip ${name}, ${list([...off.keys()])} come${off.size > 1 ? "" : "s"} off ${from}, by ${n(by)} at ${+at.toFixed(2)} s.`);
     }
+    for (const { a, b, by, k, at } of through(moments).slice(0, 3))
+      said.push(`In the clip ${name}, ${a} goes ${n(by)} into ${b} at ${+((long * k) / LOOKS).toFixed(2)} s, around ${at.map((x) => metres(x, size)).join(", ")}. Hold the limb further off, or make one of them slimmer there.`);
   }
   return said;
 }
