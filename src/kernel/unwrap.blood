@@ -285,7 +285,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     let sky = if even && wants & OPEN_TOO == 0 { Sky.new(0) } else if cards.mesh.faces() == 0 { Sky.around(m, tri, through, Holes.none()) } else { cards.sky(m, tri, through) }
     let off = m.across() * 0.006
     let shown = if even { Vec.filled<f64>(m.faces(), 1.0) } else { shown_of(m, tri, owner, flat, sky, off) }
-    let chart_of = charts(m, flat, shown)
+    let (chart_of, from) = charts(m, flat, shown)
     let normals = m.corner_normals()
     let place = Vec.filled<Laid>(m.corners.len(), Laid { u: 0.0, v: 0.0 })
     let was = [Laid { u: p.x, v: p.y } for p in spread_out(m, UV, owner, v3(0.0, 0.0, 0.0))]
@@ -295,9 +295,8 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     let finest = 0.0f64
     let crowd = 0u64
     for round in 0..8u64 {
-        let count = 0u64
-        for k in chart_of { count = std.num.max(count, k + 1) }
-        let list = lay(m, flat, chart_of, count, shown)
+        let count = from.len()
+        let list = lay(m, flat, chart_of, from, shown)
         let scale = arrange_boxes(mut list, size)
         finest = scale
         if scale == 0.0 && list.len() > 1 { crowd = count }
@@ -330,6 +329,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
             if next[chart_of[f]] == NONE {
                 next[chart_of[f]] = total
                 total += 1
+                from.push(from[chart_of[f]])
             }
             chart_of[f] = next[chart_of[f]]
         }
@@ -461,8 +461,9 @@ const DRAWN: f64 = 0.15
 
 /// Which chart each face is in. Charts grow from the largest face that has none, and what can be seen stays apart from what can't.
 /// Where the colour or the material jumps from one face to the next, a chart ends: that line then runs along the edge, sharp at any
-/// distance, and not along the pixels.
-@overflow(wrap) priv fn charts(m: Mesh, flat: [V3], shown: [f64]) -> Vec<u64> {
+/// distance, and not along the pixels. Beside it the way each chart grew from: all its faces look within 50 degrees of that, also when some
+/// of them, or the one it grew from, are given a chart of their own later.
+@overflow(wrap) priv fn charts(m: Mesh, flat: [V3], shown: [f64]) -> (Vec<u64>, Vec<V3>) {
     let twin = m.twins()
     let owner = m.owners()
     let ink = spread_out(m, COLOR, owner, v3(1.0, 1.0, 1.0))
@@ -472,10 +473,12 @@ const DRAWN: f64 = 0.15
     for f in 0..m.faces() { order.push(f) }
     order.sort_by { (a: u64, b: u64) -> std.Ordering => first_by(big[b], big[a], a, b) }
     let chart = Vec.filled<u64>(m.faces(), NONE)
-    let count = 0u64
+    let from = Vec.new<V3>()
     let queue = Vec.new<u64>()
     for seed in order {
         if chart[seed] != NONE { continue }
+        let count = from.len()
+        from.push(flat[seed])
         chart[seed] = count
         queue.clear()
         queue.push(seed)
@@ -494,41 +497,51 @@ const DRAWN: f64 = 0.15
                 queue.push(g)
             }
         }
-        count += 1
     }
-    chart
+    (move chart, move from)
+}
+
+/// The way that shows face `f` at its widest, by its longest side and the corner that is furthest from that.
+priv fn widest_way(m: Mesh, f: u64, long: V3) -> V3 {
+    let best = v3(0.0, 0.0, 0.0)
+    for c in m.starts[f]..m.starts[f + 1] {
+        let way = long.cross(m.corner(c).sub(m.corner(m.starts[f])))
+        if way.length() > best.length() { best = way }
+    }
+    let up = best.unit()
+    if up.length() < 0.5 { long.unit().square() } else { up }
 }
 
 /// Lays every chart on the plane it faces, turned so its box is the smallest, and as large as it deserves.
-@overflow(wrap) priv fn lay(m: Mesh, flat: [V3], chart_of: [u64], count: u64, shown: [f64]) -> Vec<Chart> {
+@overflow(wrap) priv fn lay(m: Mesh, flat: [V3], chart_of: [u64], from: [V3], shown: [f64]) -> Vec<Chart> {
+    let count = from.len()
     let open = Vec.filled<f64>(count, 0.0)
     let whole = Vec.filled<f64>(count, 0.0)
     let up = Vec.filled<V3>(count, v3(0.0, 0.0, 0.0))
     let long = Vec.filled<V3>(count, v3(0.0, 0.0, 0.0))
     let first = Vec.filled<u64>(count, NONE)
-    let big = Vec.filled<f64>(count, -1.0)
     for f in 0..m.faces() {
         let k = chart_of[f]
         let a = m.area2(f)
         up[k] = up[k].add(a)
         open[k] = open[k] + shown[f] * a.length()
         whole[k] = whole[k] + a.length()
-        if a.length() > big[k] {
-            big[k] = a.length()
-            first[k] = f
-        }
+        if first[k] == NONE { first[k] = f }
         for c in m.starts[f]..m.starts[f + 1] {
             let e = m.corner(if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }).sub(m.corner(c))
             if e.length() > long[k].length() { long[k] = e }
         }
     }
+    // The middle way of all its faces, unless one of them would then stand nearly on edge: the way it grew from has none that does.
+    for k in 0..count { up[k] = up[k].unit() }
+    let steep = Vec.filled<bool>(count, false)
+    for f in 0..m.faces() { if up[chart_of[f]].dot(flat[f]) < 0.5 { steep[chart_of[f]] = true } }
     let x = Vec.with_capacity<V3>(count)
     let y = Vec.with_capacity<V3>(count)
     for k in 0..count {
-        // The middle way of all its faces, unless one of them would then stand on edge.
-        up[k] = up[k].unit()
-        if first[k] != NONE && up[k].dot(flat[first[k]]) < 0.5 { up[k] = flat[first[k]] }
-        if up[k].length() < 0.5 { up[k] = v3(0.0, 1.0, 0.0) }
+        if steep[k] { up[k] = from[k] }
+        // A face that looks no way, as its halves look opposite ways or it is a line, is alone in its chart. Its corners say how it lies.
+        if up[k].length() < 0.5 { up[k] = if first[k] == NONE { v3(0.0, 1.0, 0.0) } else { widest_way(m, first[k], long[k]) } }
         let side = long[k].sub(up[k].mul(long[k].dot(up[k]))).unit()
         if side.length() < 0.5 { side = up[k].square() }
         x.push(side)

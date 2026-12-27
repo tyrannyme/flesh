@@ -129,6 +129,40 @@ test "a piece far smaller than a pixel still has one of its own" {
     for f in has { assert f }
 }
 
+/// Whether every face covers the middle of a pixel.
+priv fn all_seen(m: Mesh) -> bool {
+    let sheet = Sheet.of(m, 128, 0.02, true, ALL_OF_IT, [], Cards.none())
+    let has = Vec.filled<bool>(m.faces(), false)
+    for i in 0..sheet.pixels.len() { has[sheet.face(i)] = true }
+    for f in has { if !f { return false } }
+    true
+}
+
+test "a chart that loses the face it grew from has no face on edge" {
+    // A flat U, largest and last. From inside one arm three strips rise over the other, so the U lies on top of them and gets a chart of
+    // its own. That leaves the strips with the flap at its outer side, which stands at 90 degrees to them and is larger than each.
+    let m = Mesh.empty()
+    for k in 0..4u64 {
+        let t = k.to_f64() * 0.5
+        m.vert(v3(1.0 + t, t, 1.0))
+        m.vert(v3(1.0 + t, t, 3.0))
+        if k > 0 { m.face([k * 2 - 2, k * 2 - 1, k * 2 + 1, k * 2]) }
+    }
+    for p in [v3(3.0, 0.0, 0.0), v3(3.0, 0.0, 3.0), v3(3.5, -0.5, 3.0), v3(3.5, -0.5, 0.0)] { m.vert(p) }
+    m.face([8, 9, 10, 11])
+    for p in [v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 3.0), v3(2.0, 0.0, 1.0), v3(2.0, 0.0, 3.0)] { m.vert(p) }
+    m.face([12, 13, 1, 0, 14, 15, 9, 8])
+    assert all_seen(m)
+}
+
+test "an upright face whose halves look opposite ways is laid out by its corners" {
+    let m = Mesh.empty()
+    for p in [v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 1.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)] { m.vert(p) }
+    m.face([0, 1, 2, 3])
+    assert m.area2(0).length() == 0.0
+    assert all_seen(m)
+}
+
 test "a picture too small for all the pieces says how many there are" {
     assert Sheet.of(crumbs(200), 64, 0.02, false, ALL_OF_IT, [], Cards.none()).crowd == 206
 }
