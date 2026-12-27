@@ -291,6 +291,8 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 - Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
 - `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides.
   Every run looks at moments of each clip, too, and says what sinks into the ground, what comes off the rest, which limb goes through another part, and which comes out through its own sleeve.
+- Look at the six moments as someone who doesn't know the clip's name: would they say what happens? A sneeze opens the mouth, and a face and hands act along
+  with the body. In a machine follow the force: whatever drives something is joined to it, at every moment.
 
 ### People, and clips many figures share
 
