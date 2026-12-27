@@ -26,6 +26,20 @@ test("a camera sees what is before it, as large as it is wide, and nothing behin
   assert.ok(nothing(seen(long, { at: [0, 0, 0], to: [0, 0, -1], wide: 2 }, 32, 10)));
 });
 
+test("a camera looks where it is pointed, not at the middle of the model", () => {
+  const red = box(2, 2, 2).of(material("red", "#ff0000"));
+  const past: Camera = { at: [2, 0, 10], to: [2, 0, 0], wide: 0.4 };
+  assert.ok(nothing(seen(red, past)));
+  assert.ok(!nothing(seen(red, past, 10, 32)));
+  // From above and from below, the front is at the bottom of the picture.
+  const nose = box(1, 1, 1).at(0, 0, 1).of(material("red", "#ff0000"));
+  for (const y of [10, -10]) {
+    const camera: Camera = { at: [0, y, 0], to: [0, 0, 0], wide: 0.4 };
+    assert.ok(!nothing(seen(nose, camera, 32, 48)));
+    assert.ok(nothing(seen(nose, camera, 32, 16)));
+  }
+});
+
 /** One square across the front, a metre each way, with its picture the right way up. */
 const sheet = (of: number) =>
   new Shape({

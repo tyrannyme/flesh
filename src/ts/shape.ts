@@ -1,5 +1,5 @@
 import { png, unpng, type Pixels } from "./png.ts";
-import { call, COLOR, CREASE, MATERIAL, maths, MORPH, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
+import { call, COLOR, CREASE, MATERIAL, maths, MORPH, NORMAL, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
 
 export type Point = readonly [x: number, y: number, z: number];
 export type Flat = readonly [x: number, y: number];
@@ -228,7 +228,8 @@ export class Shape {
       const p = f([from[i]! + d[0], from[i + 1]! + d[1], from[i + 2]! + d[2]]);
       return [p[0] - next[i]!, p[1] - next[i + 1]!, p[2] - next[i + 2]!];
     });
-    return new Shape({ ...this.mesh, co: next, layers }, this.origin);
+    // Which way a finished file said its faces look is no longer true.
+    return new Shape({ ...this.mesh, co: next, layers: layers.filter((l) => l.id !== NORMAL) }, this.origin);
   }
   #morphs(f: (d: Point, i: number) => Point): Layer[] {
     return this.mesh.layers.map((l) => {
@@ -388,7 +389,8 @@ export class Shape {
     const det =
       m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!);
     const way = (d: Point, r: number) => m[r * 4]! * d[0] + m[r * 4 + 1]! * d[1] + m[r * 4 + 2]! * d[2];
-    const mesh = { ...this.mesh, co: next, layers: this.#morphs((d) => [way(d, 0), way(d, 1), way(d, 2)]) };
+    const layers = this.#morphs((d) => [way(d, 0), way(d, 1), way(d, 2)]).map((l) => (l.id === NORMAL ? { ...l, data: facing(l.data, m) } : l));
+    const mesh = { ...this.mesh, co: next, layers };
     return new Shape(det < 0 ? reversed(mesh) : mesh, [to(ox, oy, oz, 0), to(ox, oy, oz, 1), to(ox, oy, oz, 2)]);
   }
 
@@ -488,7 +490,7 @@ export class Shape {
     const relaxed = (co: Float64Array) => call(op.relax, pull, [times, n], [{ ...mesh, co, layers: [] }]).mesh().co;
     const co = relaxed(mesh.co);
     // A morph ends at the relaxed form of where it went.
-    const layers = mesh.layers.map((l) => {
+    const layers = mesh.layers.filter((l) => l.id !== NORMAL).map((l) => {
       if (l.id !== MORPH && carried(l.id)?.kind !== "morph") return l;
       const data = new Float64Array(l.data.length);
       for (let k = 0; k < l.width; k += 3) {
@@ -999,6 +1001,23 @@ export function join(...shapes: Shape[]): Shape {
 /** The same change to every part. */
 export const each = <T extends Record<string, Shape>>(parts: T, change: (shape: Shape, name: string) => Shape): T =>
   Object.fromEntries(Object.entries(parts).map(([name, shape]) => [name, change(shape, name)])) as T;
+
+/** Which way faces look after a matrix has moved them. */
+function facing(ways: Float64Array, m: readonly number[]): Float64Array {
+  const [a, b, c, , d, e, f, , g, h, i] = m as unknown as [number, number, number, number, number, number, number, number, number, number, number];
+  // The cofactors: they keep a way at right angles to its face when the matrix stretches it.
+  const turned = [e * i - f * h, f * g - d * i, d * h - e * g, c * h - b * i, a * i - c * g, b * g - a * h, b * f - c * e, c * d - a * f, a * e - b * d];
+  const side = a * turned[0]! + b * turned[1]! + c * turned[2]! < 0 ? -1 : 1;
+  const out = new Float64Array(ways.length);
+  for (let k = 0; k < ways.length; k += 3) {
+    const [x, y, z] = [0, 1, 2].map((r) => side * (turned[r * 3]! * ways[k]! + turned[r * 3 + 1]! * ways[k + 1]! + turned[r * 3 + 2]! * ways[k + 2]!)) as [number, number, number];
+    const long = Math.sqrt(x * x + y * y + z * z) || 1;
+    out[k] = x / long;
+    out[k + 1] = y / long;
+    out[k + 2] = z / long;
+  }
+  return out;
+}
 
 function reversed(m: Mesh): Mesh {
   const order = new Int32Array(m.corners.length);

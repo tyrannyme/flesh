@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { glb, type Part } from "../src/ts/glb.ts";
-import { load, WEIGHT } from "../src/ts/kernel.ts";
+import { load, NORMAL, WEIGHT } from "../src/ts/kernel.ts";
 import { moving, type Moving } from "../src/ts/motion.ts";
 import { ball, box, join, rod, tube, type Shape } from "../src/ts/shape.ts";
 import { morphs, read } from "../src/ts/read.ts";
@@ -120,4 +120,20 @@ test("a finished file is read at a second of a clip, or with one morph on, as th
   const [long] = morphs(bytes);
   assert.deepEqual([long!.name, long!.meshes, Math.round(long!.reach * 1e4) / 1e4], ["long", ["face"], 1]);
   assert.throws(() => read(bytes, { clip: 7 }), /no clip 7/);
+});
+
+test("a finished file's faces look the way they are turned, however a clip or a script turns them", () => {
+  const lid = box(1, 0.2, 0.6).pivot(0, 0, 0);
+  const bytes = file(moving({ lid }, { clips: { open: { lid: { 0: {}, 1: { turn: [70, 20, 0] } } } } }));
+  const turned = find(read(bytes, { clip: 0, at: 1 }), "lid").shape!;
+  for (const shape of [turned, turned.turn([1, 2, 3], 50), turned.scale(-1, 2, 0.5)]) {
+    const { co, corners, layers } = shape.mesh;
+    const ways = layers.find((l) => l.id === NORMAL)!.data;
+    for (let c = 0; c < corners.length; c += 3) {
+      const [a, b, d] = [0, 1, 2].map((k) => [0, 1, 2].map((x) => co[corners[c + k]! * 3 + x]!)) as [number[], number[], number[]];
+      const [u, v] = [b.map((x, k) => x - a[k]!), d.map((x, k) => x - a[k]!)] as [number[], number[]];
+      const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
+      near(ways.subarray(c * 3, c * 3 + 3), n.map((x) => x / Math.hypot(...n)), 1e-4);
+    }
+  }
 });
