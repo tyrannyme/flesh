@@ -100,7 +100,7 @@ Turning and scaling happen around the origin, not around the shape. So **turn fi
 `.mirror("x")` keeps it and adds its mirror image: build the right side once. `.flip("x")` is the mirror image alone, for a left arm
 that is a part of its own. `.corners(width, depth)` puts four at the
 corners of a rectangle. `.around(count)` makes a ring around the Y axis: move it out first. `.row(count, [x, y, z])` is a
-row with that step, centred on where the shape was: `.row(3, [2, 0, 0])` puts them at -2, 0 and 2. `join(a, b, …)` puts shapes together as one. `each(parts, (shape, name) => …)` changes every part.
+row with that step, centred on where the shape was: `.row(3, [2, 0, 0])` puts them at -2, 0 and 2. `join(a, b, …)` puts shapes together as one. `each(parts, (shape, name) => …)` changes every part, in groups within groups too.
 
 ## Form
 

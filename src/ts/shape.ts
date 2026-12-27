@@ -1,3 +1,4 @@
+import type { Parts } from "./finish.ts";
 import { png, unpng, type Pixels } from "./png.ts";
 import { call, COLOR, CREASE, MATERIAL, maths, MORPH, NORMAL, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
 
@@ -998,9 +999,9 @@ export function join(...shapes: Shape[]): Shape {
   return new Shape({ co, starts, corners, layers }, together ? first.origin : [0, 0, 0]);
 }
 
-/** The same change to every part. */
-export const each = <T extends Record<string, Shape>>(parts: T, change: (shape: Shape, name: string) => Shape): T =>
-  Object.fromEntries(Object.entries(parts).map(([name, shape]) => [name, change(shape, name)])) as T;
+/** The same change to every part, in groups within groups too. */
+export const each = <T extends Parts>(parts: T, change: (shape: Shape, name: string) => Shape): T =>
+  Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part instanceof Shape ? change(part, name) : each(part, change)])) as T;
 
 /** Which way faces look after a matrix has moved them. */
 function facing(ways: Float64Array, m: readonly number[]): Float64Array {

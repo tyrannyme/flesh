@@ -111,6 +111,12 @@ test("a wrong guess says what to write instead, and never passes in silence", ()
   assert.throws(() => finish(s.color("#8a5a34").wood()).color("#ff0000"), /Colour it first/);
   assert.match(explain(new SyntaxError("The requested module 'flesh' does not provide an export named 'union'")), /a\.union\(b\)/);
   assert.match(explain(new SyntaxError("The requested module 'flesh' does not provide an export named 'sphere'")), /ball\(radius\)/);
+  assert.match(explain(new TypeError("s.up is not a function")), /list or a group.*each\(group, \(shape\) => shape\.up/);
+});
+
+test("each changes every part, in groups within groups too", () => {
+  const { base, rack } = words.each({ base: box(1, 1, 1), rack: { left: box(1, 1, 1), right: box(1, 1, 1) } }, (s, name) => (name === "left" ? s : s.up(2)));
+  assert.deepEqual([base, rack.left, rack.right].map((s) => s.bounds.low[1]), [1.5, -0.5, 1.5]);
 });
 
 test("every normal in a file is one long, even on a face with no area", () => {

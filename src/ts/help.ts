@@ -106,7 +106,7 @@ export function explain(error: Error): string {
   const real = all();
   if (real.includes(word) && word in words) return `${word} is there, but this script doesn't import it. Add it to: import { ${word} } from "flesh"`;
   // What a shape does, asked for as if it stood alone.
-  if (real.includes(word)) return /export named|is not defined/.test(text) ? `There is no ${word} on its own. It is something a shape does: ${["union", "cut", "keep"].includes(word) ? `a.${word}(b)` : `shape.${word}(…)`}.` : text;
+  if (real.includes(word)) return /export named|is not defined/.test(text) ? `There is no ${word} on its own. It is something a shape does: ${["union", "cut", "keep"].includes(word) ? `a.${word}(b)` : `shape.${word}(…)`}.` : /not a function/.test(text) ? `Only one shape has .${word}, and this is a list or a group of shapes. Write join(...list), or each(group, (shape) => shape.${word}(…)).` : text;
   if (HERE[word]) return `There is no ${word}. Write ${HERE[word]}.`;
   const near = real.map((w) => [steps(word.toLowerCase(), w.toLowerCase()), w] as const).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1))[0]!;
   return near[0] <= Math.max(1, word.length / 3) ? `There is no ${word}. Did you mean ${near[1]}?` : /not a function/.test(text) ? `There is no ${word}. The guide lists every word.` : text;
