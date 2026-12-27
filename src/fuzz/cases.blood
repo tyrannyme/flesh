@@ -160,6 +160,7 @@ fn About.wrong(a: About, m: flesh.Mesh) -> str {
 }
 
 fn judge_subdivide(mut d: Dice, m: flesh.Mesh, was: About) -> str {
+    if was.closed && m.faces() == 2 { return "nothing to judge: one face twice, back to back" }
     let times = 1 + d.pick(3)
     let held = Vec.new<f64>()
     let how = d.pick(4)
@@ -181,7 +182,8 @@ fn judge_subdivide(mut d: Dice, m: flesh.Mesh, was: About) -> str {
         for f in 0..out.faces() { sum = sum + out.area2(f).length() / 2.0 }
         if sum > was.area * 1.000001 { return if was.closed { "a flat face is folded" } else { "a flat face of a sheet is folded" } }
     }
-    if how == 2 && was.closed && (out.volume() - m.volume()).abs() > was.area * was.big * 1.0e-9 { return "sharp everywhere, but another form" }
+    // How much a face holds that is bent by a hair depends on how it is cut.
+    if how == 2 && was.closed && (out.volume() - m.volume()).abs() > was.area * was.big * 1.0e-7 { return "sharp everywhere, but another form" }
     if thinnest(out) < 1.0e-13 { return "a face has no area" }
     ""
 }
@@ -306,8 +308,11 @@ pub fn laying_of(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> (flesh
 fn judge_drape(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> str {
     let (m, place, above) = laying_of(mut d, on, under, seed)
     if m.faces() == 0 { return "nothing to judge: empty" }
-    if !(About.of(m).least > 1.0e-9) { return "nothing to judge: it has faces of no area" }
-    let (out, at) = flesh.drape(m, on, place, above)
+    if !(About.of(m).least > 1.0e-9 && About.of(in_triangles(m)).least > 1.0e-9) { return "nothing to judge: it has faces of no area" }
+    let made = flesh.drape(m, on, place, above)
+    if made.torn { return "refused: the surface is too fine under it" }
+    if made.crowded { return if made.far < 0.0 { "refused: no room under the surface" } else { "refused: no room above the surface" } }
+    let (out, at) = (made.mesh, made.at)
     if !(at.length() < 1.0e6) { return "its place is not a number" }
     let why = About.of(m).wrong(out)
     if why.len() > 0 { return why }

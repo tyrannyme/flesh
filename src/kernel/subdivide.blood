@@ -188,6 +188,20 @@ priv fn seen_from_middles(move m: Mesh) -> Mesh {
 /// Puts the triangles of a face together again as long as what they make is convex (Hertel and Mehlhorn, 1983).
 priv fn convex_pieces(m: Mesh, up: V3, tri: [u64], mut loops: Vec<Vec<u64>>) {
     for t in 0..(tri.len() / 3) { loops.push([tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2]]) }
+    // First those with their corners in a line, each to the one along its longest side: alone they would have no area.
+    for a in 0..loops.len() {
+        if loops[a].len() != 3 { continue }
+        let (p, q, r) = (m.corner(loops[a][0]), m.corner(loops[a][1]), m.corner(loops[a][2]))
+        if q.sub(p).cross(r.sub(p)).dot(up) > up.dot(up) * 1.0e-9 { continue }
+        for b in 0..loops.len() {
+            if b == a || loops[b].len() == 0 { continue }
+            if joined_at(m, up, loops[b], loops[a]) is .Some(l) {
+                loops[b] = l
+                loops[a] = []
+                break
+            }
+        }
+    }
     let a = 0u64
     while a < loops.len() {
         let b = a + 1
@@ -214,7 +228,7 @@ priv fn joined_at(m: Mesh, up: V3, p: [u64], q: [u64]) -> Option<Vec<u64>> {
             for x in [0u64, n - 1] {
                 let here = m.corner(out[x])
                 let turn = here.sub(m.corner(out[(x + out.len() - 1) % out.len()])).cross(m.corner(out[(x + 1) % out.len()]).sub(here))
-                if turn.dot(up) < 0.0 { return .None }
+                if turn.dot(up) < up.dot(up) * -1.0e-12 { return .None }
             }
             return .Some(out)
         }

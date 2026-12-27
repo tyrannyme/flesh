@@ -15,4 +15,14 @@ test "simplify stops only where it must, keeps the outside out, and stays near t
     for seed in [2905u64, 11795, 11881, 8581, 3149, 7571] { assert !faulty(judge_case("simplify", seed)) }
 }
 
+test "no piece of a cut face is a line" { for seed in [120603u64, 190643] { assert judge_case("subdivide", seed) == "" } }
+
 test "two faces that share two sides aren't cut along the same line" { assert !faulty(judge_case("subdivide", 29763)) }
+
+test "a shape laid on another stays on it, and is refused where a part has no room" {
+    for seed in 0..12u64 { assert !faulty(judge_case("drape", seed)) }
+    for seed in [47u64, 205, 873] { assert judge_case("drape", seed) == "" }
+    assert judge_case("drape", 511).starts_with("refused")
+    // On a part much finer than itself.
+    assert judge_case("drape", 359) == "refused: the surface is too fine under it"
+}

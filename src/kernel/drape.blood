@@ -6,9 +6,9 @@ namespace flesh
 /// A surface to find places on.
 struct Ground { co: Vec<[V3; 3]>, normals: Vec<V3>, tri: Vec<u64>, tree: Boxes, wide: f64 }
 
-/// A place on a surface, and the way it faces there.
+/// A place on a surface, the way it faces there, and the way its triangle does.
 @derive(Copy)
-struct Foot { at: V3, up: V3 }
+struct Foot { at: V3, up: V3, flat: V3 }
 
 /// The place of the surface that is seen from the front at `x`, `y`.
 @overflow(wrap) priv fn Ground.front(g: Ground, x: f64, y: f64) -> Option<V3> {
@@ -56,26 +56,31 @@ priv fn Ground.new(m: Mesh) -> Ground {
 /// like `like`.
 @overflow(wrap) priv fn Ground.under(g: Ground, p: V3, guess: f64, like: V3, mut list: Vec<u64>) -> Foot {
     let r = std.f64.max(guess, 1.0e-9)
+    for _round in 0..200u64 {
+        if g.within(p, r, like, mut list) is .Some(foot) { return foot }
+        r = r * 2.0
+    }
+    Foot { at: p, up: v3(0.0, 1.0, 0.0), flat: v3(0.0, 1.0, 0.0) }
+}
+
+/// The same, or nothing when there is no surface as near as `r`.
+@overflow(wrap) priv fn Ground.within(g: Ground, p: V3, r: f64, like: V3, mut list: Vec<u64>) -> Option<Foot> {
     let best = NONE
     let at = p
     let least = 1.0e300
-    for _round in 0..200u64 {
-        let d = v3(r, r, r)
-        g.tree.touching(p.sub(d), p.add(d), mut list)
-        for t in list {
-            let q = nearest(g.co[t], p)
-            let far = q.sub(p).length()
-            // The first of those as near, so that the order in which they are found doesn't matter.
-            if far < least || (far == least && t < best) {
-                least = far
-                best = t
-                at = q
-            }
+    let d = v3(r, r, r)
+    g.tree.touching(p.sub(d), p.add(d), mut list)
+    for t in list {
+        let q = nearest(g.co[t], p)
+        let far = q.sub(p).length()
+        // The first of those as near, so that the order in which they are found doesn't matter.
+        if far < least || (far == least && t < best) {
+            least = far
+            best = t
+            at = q
         }
-        if best != NONE && least <= r { break }
-        r = r * 2.0
     }
-    if best == NONE { return Foot { at: p, up: v3(0.0, 1.0, 0.0) } }
+    if best == NONE || least > r { return .None }
     let up = g.facing(best, at)
     if like.dot(like) > 0.0 {
         for t in list {
@@ -88,7 +93,8 @@ priv fn Ground.new(m: Mesh) -> Ground {
             }
         }
     }
-    Foot { at: at, up: up }
+    let t = g.co[best]
+    .Some(Foot { at: at, up: up, flat: t[1].sub(t[0]).cross(t[2].sub(t[0])).unit() })
 }
 
 /// The way triangle `t` faces at a place on it.
@@ -129,8 +135,9 @@ const NO_WAY: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
         // Across the edge, which is as much of the way as turns. The rest runs along it.
         let across = astray(ahead.sub(near.at), out)
         let much = on.dot(across.unit())
-        if much < 0.01 { return (near, on, false) }
+        if much < 1.0e-6 { return (near, on, false) }
         left = std.f64.min(across.length() / much, left)
+        if left <= long * 1.0e-9 { return (near, on, false) }
         across = across.unit()
         let edge = g.under(ahead.sub(on.mul(left)), left * 0.5, out, mut list).at
         let rest = on.sub(across.mul(much))
@@ -140,9 +147,10 @@ const NO_WAY: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
         for _try in 0..10u64 {
             for (c, s) in TURNS {
                 let probe = edge.add(rest.add(across.mul(much * c)).add(out.mul(much * s)).mul(reach))
-                let foot = g.under(probe, reach * 0.4, out.mul(c).sub(across.mul(s)), mut list)
-                let like = foot.up.dot(out.mul(c).sub(across.mul(s)))
-                if like <= best || foot.at.sub(probe).length() > reach * much * 0.4 { continue }
+                let face = out.mul(c).sub(across.mul(s))
+                let foot = if g.within(probe, reach * much * 0.4, face, mut list) is .Some(x) { x } else { continue }
+                let like = foot.up.dot(face)
+                if like <= best { continue }
                 best = like
                 to = foot
             }
@@ -150,24 +158,34 @@ const NO_WAY: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
             reach = reach * 0.25
         }
         if best == 0.5 {
-            // At a corner there is no one edge to turn about. What lies straight ahead then, however steep: the finer turn that comes
-            // nearest to the surface, on the side that `out` turns to.
-            let closest = 0.3f64
+            // At a corner there is no one edge to turn about. What lies straight ahead then, however steep.
             reach = left
+            let closest = 1.0f64
             for _try in 0..6u64 {
-                for k in 0..15u64 {
-                    // From 157.5 degrees down to as much up.
-                    let (c, s) = BY_EIGHTHS[k]
-                    let foot = g.under(edge.add(on.mul(c * reach)).add(out.mul(s * reach)), reach * 0.3, out.mul(c).sub(on.mul(s)), mut list)
-                    let off = foot.at.sub(edge.add(on.mul(c * reach)).add(out.mul(s * reach))).length() / reach
-                    if off >= closest || foot.up.dot(out.mul(c).sub(on.mul(s))) < 0.2 { continue }
-                    closest = off
-                    to = foot
+                let (at, wide) = (0.0f64, TURN / 16.0)
+                // Every 22.5 degrees from down to up, then twice as fine around the best, five times.
+                for fine in 0..6u64 {
+                    let mid = at
+                    for k in (if fine == 0 { 0u64 } else { 6u64 })..(if fine == 0 { 15u64 } else { 9u64 }) {
+                        let turn = mid + (k.to_f64() - 7.0) * wide
+                        let (c, s) = (std.f64.cos(turn), std.f64.sin(turn))
+                        let probe = edge.add(on.mul(c * reach)).add(out.mul(s * reach))
+                        let face = out.mul(c).sub(on.mul(s))
+                        let foot = if g.within(probe, reach * closest, face, mut list) is .Some(x) { x } else { continue }
+                        let off = foot.at.sub(probe).length() / reach
+                        if off >= closest || foot.up.dot(face) < 0.2 { continue }
+                        closest = off
+                        at = turn
+                        to = foot
+                    }
+                    if closest == 1.0 { break }
+                    wide = wide * 0.5
                 }
-                if closest < 0.3 { break }
+                if closest < 0.05 * much { break }
+                closest = 1.0
                 reach = reach * 0.25
             }
-            if closest == 0.3 { return (Foot { at: ahead, up: out }, on, true) }
+            if closest == 1.0 { return (Foot { at: ahead, up: out, flat: out }, on, true) }
         }
         let gone = astray(to.at.sub(edge), to.up)
         if gone.length() > 0.0 { on = gone.unit() }
@@ -177,7 +195,7 @@ const NO_WAY: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
         // Straight on from there, as far as that goes.
         ahead = to.at.add(on.mul(left))
         near = g.under(ahead, left * 0.5, out, mut list)
-        if astray(ahead.sub(near.at), near.up).length() < left * 0.05 { return (near, on, false) }
+        if !near.stopped(ahead, left) { return (near, on, false) }
     }
     (near, on, false)
 }
@@ -185,11 +203,15 @@ const NO_WAY: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
 /// What is left of `miss` along the surface that faces `up`.
 @inline priv fn astray(miss: V3, up: V3) -> V3 { miss.sub(up.mul(miss.dot(up))) }
 
+/// Whether `ahead`, which this is the nearest place to, is past a sharp edge or in a wall, and not only above a gentle bend.
+@inline priv fn Foot.stopped(f: Foot, ahead: V3, step: f64) -> bool {
+    let miss = ahead.sub(f.at)
+    let aside = astray(miss, f.flat).length()
+    astray(miss, f.up).length() > step * 0.05 || (aside > step * 1.0e-9 && aside > miss.length() * 0.3)
+}
+
 /// Cosines and sines of the turns to try at an edge: 0, 45, 90 and 135 degrees down, and up.
 const TURNS: [(f64, f64); 7] = [(1.0, 0.0), (0.7071067811865476, -0.7071067811865476), (0.7071067811865476, 0.7071067811865476), (0.0, -1.0), (0.0, 1.0), (-0.7071067811865476, -0.7071067811865476), (-0.7071067811865476, 0.7071067811865476)]
-
-/// The same from 157.5 degrees down to as much up, by 22.5.
-const BY_EIGHTHS: [(f64, f64); 15] = [(-0.9238795325112867, -0.3826834323650899), (-0.7071067811865475, -0.7071067811865476), (-0.3826834323650897, -0.9238795325112867), (0.0, -1.0), (0.3826834323650898, -0.9238795325112867), (0.7071067811865476, -0.7071067811865475), (0.9238795325112867, -0.3826834323650898), (1.0, 0.0), (0.9238795325112867, 0.3826834323650898), (0.7071067811865476, 0.7071067811865475), (0.3826834323650898, 0.9238795325112867), (0.0, 1.0), (-0.3826834323650897, 0.9238795325112867), (-0.7071067811865475, 0.7071067811865476), (-0.9238795325112867, 0.3826834323650899)]
 
 /// Where `p` of the shape goes: x to the right and y up along the surface from `from`, then z out of it.
 @overflow(wrap) priv fn Ground.carry(g: Ground, from: Foot, right: V3, up: V3, p: V3, mut list: Vec<u64>) -> V3 {
@@ -201,7 +223,7 @@ const BY_EIGHTHS: [(f64, f64); 15] = [(-0.9238795325112867, -0.3826834323650899)
     for k in 0..STEPS {
         let ahead = here.at.add(way.mul(step))
         let next = g.under(ahead, step * 0.5, here.up, mut list)
-        if astray(ahead.sub(next.at), next.up).length() > step * 0.05 {
+        if next.stopped(ahead, step) {
             // The surface bends too sharply for this: it stopped at an edge.
             let (foot, on, ended) = g.over(next, here.up, way, ahead, step, mut list)
             here = foot
@@ -219,10 +241,21 @@ const BY_EIGHTHS: [(f64, f64); 15] = [(-0.9238795325112867, -0.3826834323650899)
     here.at.add(here.up.mul(p.z))
 }
 
+pub struct Draped {
+    mesh: Mesh
+    /// Where its origin went.
+    at: V3
+    /// Whether a part of it has no room: under an edge, over a hollow or across a corner, what is side by side in the shape comes together in
+    /// one line. There is no mesh then. `far` is how far from the surface that part lies, below 0 for under it.
+    crowded: bool, far: f64
+    /// Whether more than half of its edges lead over a gap, because the surface is much smaller or finer than the shape. There is no mesh
+    /// then either.
+    torn: bool
+}
+
 /// Lays `m`, made around the origin with its front to +Z, on `on` at the place nearest to `place`, `above` it. Up stays up, and on
-/// a surface that looks up or down, up points to the back. Edges are split where the surface bends under them. Gives the mesh, then
-/// where its origin went.
-@overflow(wrap) pub fn drape(m: Mesh, on: Mesh, place: V3, above: f64) -> (Mesh, V3) {
+/// a surface that looks up or down, up points to the back. Edges are split where the surface bends under them.
+@overflow(wrap) pub fn drape(m: Mesh, on: Mesh, place: V3, above: f64) -> Draped {
     let g = Ground.new(on)
     let list = Vec.new<u64>()
     let from = g.under(place, g.wide, NO_WAY, mut list)
@@ -241,7 +274,7 @@ const BY_EIGHTHS: [(f64, f64); 15] = [(-0.9238795325112867, -0.3826834323650899)
         if sum.length() > 0.1 { from.up = sum.unit() }
     }
     from.at = from.at.add(from.up.mul(above))
-    let base = Foot { at: from.at.sub(from.up.mul(above)), up: from.up }
+    let base = Foot { at: from.at.sub(from.up.mul(above)), up: from.up, flat: from.flat }
     let sky = v3(0.0, 1.0, 0.0)
     let up = sky.sub(base.up.mul(sky.dot(base.up)))
     if up.length() < 0.05 {
@@ -262,8 +295,11 @@ const BY_EIGHTHS: [(f64, f64); 15] = [(-0.9238795325112867, -0.3826834323650899)
     }
     let slack = std.f64.max(high.x - low.x, high.y - low.y) * 0.006
     let cut = true
+    // The two points that each new one was put between.
+    let between = Vec.new<(u64, u64)>()
     for round in 0..5u64 {
         let split = false
+        let gaps = 0u64
         let (ends, of) = shape.edges()
         let mark = Vec.with_capacity<bool>(ends.len())
         let mids = Vec.with_capacity<V3>(ends.len())
@@ -273,9 +309,13 @@ const BY_EIGHTHS: [(f64, f64); 15] = [(-0.9238795325112867, -0.3826834323650899)
             let q = g.carry(base, right, up, v3(p.x, p.y, p.z + above), mut list)
             let bent = q.sub(laid[a].add(laid[b]).mul(0.5)).length() > slack
             split = split || bent
+            // On a bend each half gets a part of the length. Where the ways part, one half gets it all, however often it is split.
+            let long = laid[a].sub(laid[b]).length()
+            if long > shape.at(a).sub(shape.at(b)).length() * 3.0 && std.f64.max(q.sub(laid[a]).length(), q.sub(laid[b]).length()) > long * 0.8 { gaps += 1 }
             mark.push(bent)
             mids.push(q)
         }
+        if round > 0 && gaps * 2 > ends.len() { return Draped { mesh: Mesh.empty(), at: from.at, crowded: false, far: 0.0, torn: true } }
         if !split {
             // Nothing bends, so its faces stay as they were.
             if round == 0 {
@@ -284,16 +324,64 @@ const BY_EIGHTHS: [(f64, f64); 15] = [(-0.9238795325112867, -0.3826834323650899)
             }
             break
         }
-        for e in 0..ends.len() { if mark[e] { laid.push(mids[e]) } }
+        for e in 0..ends.len() {
+            if !mark[e] { continue }
+            laid.push(mids[e])
+            between.push(ends[e])
+        }
         shape = shape.halved(ends, of, mark)
     }
+    let flat = [shape.at(v) for v in 0..shape.verts()]
     for v in 0..shape.verts() {
         shape.co[v * 3] = laid[v].x
         shape.co[v * 3 + 1] = laid[v].y
         shape.co[v * 3 + 2] = laid[v].z
     }
     if cut { shape.unfold_lines() }
-    (move shape, from.at)
+    // Beside an edge, points on both sides of it can come to lie in the same place, when they are as far from it as they are deep. A
+    // new one of them then goes a little along the side that it is on: the shape stays the same.
+    let (crowded, far) = (false, 0.0f64)
+    for round in 0..9u64 {
+        crowded = false
+        let moved = Vec.filled<bool>(between.len(), false)
+        for f in 0..shape.faces() {
+            if !shape.in_line(f) { continue }
+            // The later one of the two nearest to each other.
+            let (last, short) = (0u64, 1.0e300f64)
+            for k in 0..3u64 {
+                let (a, b) = (shape.starts[f] + k, shape.starts[f] + (k + 1) % 3)
+                let long = shape.corner(a).sub(shape.corner(b)).length()
+                if long >= short { continue }
+                short = long
+                last = std.num.max(shape.corners[a], shape.corners[b])
+            }
+            if !crowded || flat[last].z + above < far { far = flat[last].z + above }
+            crowded = true
+            if last < m.verts() || moved[last - m.verts()] || round == 8 { continue }
+            moved[last - m.verts()] = true
+            flat[last] = flat[last].add(flat[between[last - m.verts()].0].sub(flat[last]).mul(0.07))
+            let p = g.carry(base, right, up, v3(flat[last].x, flat[last].y, flat[last].z + above), mut list)
+            shape.co[last * 3] = p.x
+            shape.co[last * 3 + 1] = p.y
+            shape.co[last * 3 + 2] = p.z
+        }
+        if !crowded { break }
+    }
+    if crowded {
+        let whole = m.in_triangles()
+        for f in 0..whole.faces() { if whole.in_line(f) { crowded = false } }
+    }
+    Draped { mesh: if crowded { Mesh.empty() } else { move shape }, at: from.at, crowded: crowded, far: far, torn: false }
+}
+
+/// Whether the corners of a face lie in one line.
+@overflow(wrap) priv fn Mesh.in_line(m: Mesh, f: u64) -> bool {
+    let long = 0.0f64
+    for c in m.starts[f]..m.starts[f + 1] {
+        let side = m.corner(c).sub(m.corner(if c == m.starts[f] { m.starts[f + 1] - 1 } else { c - 1 }))
+        long = std.f64.max(long, side.dot(side))
+    }
+    m.area2(f).length() <= long * 1.0e-12
 }
 
 /// Gives every triangle that has come to lie on a line an area again: the edge along its longest side is turned, into the triangle on

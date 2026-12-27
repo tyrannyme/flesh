@@ -313,7 +313,17 @@ export class Shape {
     const [x, y] = this.middle;
     if (Math.max(Math.abs(x), Math.abs(y)) > Math.max(w, h)) throw new Error(`onto: this shape lies at ${x.toFixed(3)}, ${y.toFixed(3)}, away from the origin. Make it around [0, 0, 0] with its front to +Z, and onto() takes it to its place.`);
     const r = call(op.drape, [...other.#found("onto", [place], 0)[0]!, need("onto", "out", out)], [], [this.mesh, other.mesh]);
-    return new Shape(r.mesh(), [r.num(), r.num(), r.num()]);
+    const refused = r.int();
+    const mesh = r.mesh();
+    const at: Point = [r.num(), r.num(), r.num()];
+    if (refused === 2) throw new Error("onto: the surface there is much smaller or finer than this shape, so most of the shape would hang over gaps. Make it smaller, or lay it on a larger, smoother part of the surface.");
+    if (refused === 1) {
+      const far = r.num();
+      const some = `${+Math.abs(far).toPrecision(2)} m`;
+      if (far < 0) throw new Error(`onto: this shape reaches ${some} under the surface, and there is no room for that beside an edge or a corner. Lift it by out, which is ${out} now, make it thinner or smaller, or lay it further from there.`);
+      throw new Error(`onto: a part of this shape, ${some} above the surface, has no room there: the surface turns up beside it, or it lies across a corner. Make it smaller or thinner, or lay it further from there.`);
+    }
+    return new Shape(mesh, at);
   }
   /** The point of its surface that you see at `[x, y]` from the front, or the one nearest to `[x, y, z]`, `out` above it. A list
    * gives a list: a path for a strap around a belly, places for rivets on a dome. */

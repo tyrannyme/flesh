@@ -171,9 +171,10 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let place = r.point()
             let above = r.num()
             let m = r.mesh()
-            let (made, at) = drape(m, r.mesh(), place, above)
-            out.mesh(made)
-            for x in [at.x, at.y, at.z] { out.f.push(x) }
+            let made = drape(m, r.mesh(), place, above)
+            out.i.push(if made.torn { 2 } else if made.crowded { 1 } else { 0 })
+            out.mesh(made.mesh)
+            for x in [made.at.x, made.at.y, made.at.z, made.far] { out.f.push(x) }
         }
         FEET => {
             let n = r.count()
