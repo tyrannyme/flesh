@@ -184,8 +184,8 @@ the ground, and dull spots on metal. Glass and what glows stay clean. `{ size: 5
 and `{ seed: 3 }` moves the blotches. It comes after all colour and paint, and only `moving` goes around it. Leave it out only where the brief wants flat colour,
 such as a sign.
 
-All parts share that one picture, so what `.paint(f, 1024)` drew on one part is drawn again with the pixels that part gets. Where small
-drawing goes soft, use `{ size: 2048 }`, or make it from shapes.
+All parts share that one picture, so what `.paint(f, 1024)` drew on one part is drawn again with the pixels that part gets. The
+picture is 1024 pixels wide, or 2048 where such drawing would go soft. Small, sharp drawing is better made from shapes.
 
 ### Painted pictures
 

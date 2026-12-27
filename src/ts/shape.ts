@@ -194,7 +194,7 @@ function layerOf(kind: "bone" | "morph", name: string): number {
 }
 
 /** How much wear, in a picture of which size, and how large the model is and where it stands. */
-interface Use { amount: number; size: number; seed: number; big: number; low: number; tall: number }
+interface Use { amount: number; size?: number; seed: number; big: number; low: number; tall: number }
 /** What `finish` does to all parts at once. Scripts say `finish`. */
 export let aged: (shape: Shape, use: Use) => Shape;
 
@@ -952,7 +952,37 @@ export class Shape {
   static {
     aged = (shape, use) => shape.#aged(use);
   }
-  #aged({ amount, size, seed, big, low, tall }: Use): Shape {
+  /** How large one picture for all of it must be, so that what was drawn on more than a little of it stays as sharp as it was: 1024 or 2048. */
+  #sharp(): number {
+    const { co, starts, corners, layers } = this.mesh;
+    const of = layers.find((l) => l.id === MATERIAL)?.data;
+    const areas = new Map<number, number>();
+    let all = 0;
+    for (let f = 0; f + 1 < starts.length; f++) {
+      // Half the length of the sum of the cross products around it.
+      const sum = [0, 0, 0];
+      for (let c = starts[f]! + 1; c + 1 < starts[f + 1]!; c++) {
+        const [o, p, q] = [corners[starts[f]!]! * 3, corners[c]! * 3, corners[c + 1]! * 3];
+        for (let a = 0; a < 3; a++) {
+          const [u, v] = [(a + 1) % 3, (a + 2) % 3];
+          sum[a]! += (co[p + u]! - co[o + u]!) * (co[q + v]! - co[o + v]!) - (co[p + v]! - co[o + v]!) * (co[q + u]! - co[o + u]!);
+        }
+      }
+      const area = Math.sqrt(sum[0]! ** 2 + sum[1]! ** 2 + sum[2]! ** 2) / 2;
+      const k = of?.[f] ?? 0;
+      areas.set(k, (areas.get(k) ?? 0) + area);
+      all += area;
+    }
+    // How much of the surface has a drawing finer than 1024 pixels can hold.
+    let fine = 0;
+    for (const [k, area] of areas) {
+      const { image } = materials[k]!;
+      const wide = image ? (painted.get(image)?.size ?? 0) : 0;
+      if (wide * Math.sqrt(all / area) > 1024 * 1.25) fine += area;
+    }
+    return fine > all * 0.05 ? 2048 : 1024;
+  }
+  #aged({ amount, size = this.#sharp(), seed, big, low, tall }: Use): Shape {
     sized(size);
     const old = this.#before();
     const floats: ArrayLike<number>[] = [[big * 0.012, amount, big, low, tall]];
@@ -1402,8 +1432,8 @@ export function loft(rings: readonly (readonly Point[])[], options: { closed?: b
   return bands("loft", roundish(made(op.loft, rings.flat(2), [n, rings.length, options.closed ? 1 : 0, cap, cap]), n), rings.map((r) => r.every((p) => distance(p, r[0]!) <= 1e-12)), n, options.colors);
 }
 
-/** A ball of even triangles, for rocks and gems: 20 of them, with every edge cut in `split`. */
-export const rock = (radius: number, split = 4) => made(op.ico, [need("rock", "radius", radius, 0)], [Math.min(Math.round(need("rock", "split", split, 1)), 60)]);
+/** A ball of even triangles, for rocks and gems: 20 of them, with every edge cut in `split`. 0 and 1 both leave the 20 whole. */
+export const rock = (radius: number, split = 4) => made(op.ico, [need("rock", "radius", radius, 0)], [Math.min(Math.max(Math.round(need("rock", "split", split, 0)), 1), 60)]);
 
 export const distance = (a: Point, b: Point) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
 

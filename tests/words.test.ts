@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as words from "../src/ts/index.ts";
-import { ball, box, curve, drum, finish, loft, mesh, tube } from "../src/ts/index.ts";
+import { ball, box, curve, drum, finish, loft, mesh, rock, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { MATERIAL } from "../src/ts/kernel.ts";
 import { unpng } from "../src/ts/png.ts";
@@ -157,4 +157,20 @@ test("bark and leaves are never metal, have no shine, and look unlike a plain sh
     assert.deepEqual([m.metal, m.rough], [0, 0.92]);
     assert.notEqual(bytes(made), plain);
   }
+});
+
+test("a finished model gets a picture large enough for what was drawn on it", () => {
+  const wide = (model: Parts) => {
+    const all = finish(model, 0);
+    return Object.values(all).map((s) => kinds[(s as Shape).mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!.image!.png).map((png) => unpng(png).width);
+  };
+  const drawn = box(1, 1, 1).paint(([x]) => (x > 0 ? "#ffffff" : "#222222"), 512);
+  assert.deepEqual(wide({ drawn }), [1024]);
+  assert.deepEqual(wide({ drawn, table: box(4, 1, 4).right(4) }), [2048, 2048]);
+  assert.deepEqual(wide({ drawn, table: box(9, 1, 9).right(9) }), [1024, 1024]);
+});
+
+test("a rock that is not split is the plainest ball", () => {
+  assert.equal(rock(1, 0).mesh.starts.length - 1, 20);
+  assert.throws(() => rock(1, -1), /0 or more/);
 });
