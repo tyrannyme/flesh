@@ -19,6 +19,8 @@ const UP = STILL;
 const OUT: Turn = [-0.5, -0.5, -0.5, 0.5];
 const DOWN: Turn = [1, 0, 0, 0];
 const AHEAD: Turn = [0, Math.SQRT1_2, Math.SQRT1_2, 0];
+/** Palms face down, so thumbs are in front. */
+const PALM: Point = [0, -1, 0];
 const BONES: [name: Joint, on: string, to: Joint, rest: Turn][] = [
   ["Hips", "Root", "Spine", UP], ["Spine", "Hips", "Chest", UP], ["Chest", "Spine", "Neck", UP], ["Neck", "Chest", "Head", UP], ["Head", "Neck", "HeadTop", UP],
   ["LeftShoulder", "Chest", "LeftUpperArm", OUT], ["LeftUpperArm", "LeftShoulder", "LeftLowerArm", OUT], ["LeftLowerArm", "LeftUpperArm", "LeftHand", OUT], ["LeftHand", "LeftLowerArm", "LeftHandTip", OUT],
@@ -42,21 +44,22 @@ export function person(tall = 1.7, places: { [joint in Joint]?: Point } = {}): B
   const at = (joint: Joint): Point => places[joint] ?? (JOINTS[joint].map((x) => x * tall) as unknown as Point);
   const other = ([x, y, z]: Point): Point => [-x, y, z];
   const out: Record<string, Bone> = { Root: { from: [0, 0, 0], to: [0, 0, tall * 0.1], bends: false, rest: AHEAD } };
-  for (const [name, on, to, rest] of BONES) out[name] = { from: at(name), to: at(to), on, rest };
+  for (const [name, on, to, rest] of BONES) out[name] = { from: at(name), to: at(to), on, rest, ...(name === "LeftHand" && { palm: PALM }) };
   for (const [name, on, to, rest] of BONES)
     if (name.startsWith("Left"))
       // Mirrored, an arm rests the other way about.
-      out[name.replace("Left", "Right")] = { from: other(at(name)), to: other(at(to)), on: on.replace("Left", "Right"), rest: rest === OUT ? [-0.5, 0.5, 0.5, 0.5] : rest };
+      out[name.replace("Left", "Right")] = { from: other(at(name)), to: other(at(to)), on: on.replace("Left", "Right"), rest: rest === OUT ? [-0.5, 0.5, 0.5, 0.5] : rest, ...(name === "LeftHand" && { palm: PALM }) };
   return out as unknown as Body;
 }
 
 /**
  * The poses that bring a foot or a hand to a place, bending the knee or the elbow: `reach(bones, "LeftFoot", [0.1, 0.08, 0.3])` gives
- * them for the three bones that end there. `poses` are those of the bones above, such as the hips, at that moment. `turn` is how the foot
- * itself is turned, in degrees: left out, it stays as it was made. `bend` is the way the knee or elbow points: forward for a leg and
- * back for an arm if left out.
+ * them for the three bones that end there. `poses` are those of the bones above, such as the hips, at that moment. A foot stays turned as
+ * it was made, and a hand goes on in line with its forearm. `palm` is the way the palm faces instead, and `fingers` the way they point:
+ * `reach(bones, "RightHand", cup, { palm: [1, 0, 0] })`. `turn` turns foot or hand by degrees from how it was made. `bend` is the way
+ * the knee or elbow points: forward for a leg if left out, and down, back and out for an arm.
  */
-export function reach(bones: { [name: string]: Bone }, tip: string, place: Point, { poses = {}, turn = [0, 0, 0], bend }: { poses?: { [bone: string]: Pose }; turn?: Point; bend?: Point } = {}): { [bone: string]: Pose } {
+export function reach(bones: { [name: string]: Bone }, tip: string, place: Point, { poses = {}, turn, palm, fingers, bend }: { poses?: { [bone: string]: Pose }; turn?: Point; palm?: Point; fingers?: Point; bend?: Point } = {}): { [bone: string]: Pose } {
   const say = (name: string | undefined, what: string): [string, Bone & { from: Point }] => {
     const bone = name === undefined ? undefined : bones[name];
     if (!bone) throw new Error(`reach: ${what}. Name the last of three bones that hang on each other, such as "LeftFoot".`);
@@ -93,7 +96,8 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
   const to = unit(way);
   const rest = unit(plus(end.from, top.from, -1));
   const leg = rest[1] < -0.7;
-  const pole = bend ?? (leg ? [0, 0, 1] : [0, 0, -1]);
+  // A relaxed elbow is lower than the hand, a little behind and a little out.
+  const pole = bend ?? (leg ? [0, 0, 1] : [top.from[0] < 0 ? -0.4 : 0.4, -0.7, -0.6]);
   // The hinge it bends around, as made and now.
   const made = unit(cross(rest, leg ? [0, 0, 1] : [0, 0, -1]));
   const flat = plus(made, to, -dot(made, to));
@@ -113,7 +117,34 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
   const upper = brought(a, knee);
   const lower = brought(b, plus(plus([0, 0, 0], to, long), knee, -1));
   const pose = (t: Turn): Pose => ({ turn: [t] });
-  return { [topName]: pose(after(undo(looks), upper)), [lowName]: pose(after(undo(upper), lower)), [tip]: pose(after(undo(lower), turned(turn))) };
+  const held = (): Turn => {
+    if (turn) return turned(turn);
+    if (!palm && !fingers) return leg ? STILL : lower;
+    if (!end.palm || !end.to) throw new Error(`reach: which way does the palm of ${tip} face as it was made? Say so on its bone, as in ${tip}: { …, to: [x, y, z], palm: [0, -1, 0] }, or use the bones of person().`);
+    const along = unit(plus(end.to, end.from, -1));
+    const square = (way: Point, face: Point): Turn => {
+      const x = unit(way);
+      const side = plus(face, x, -dot(face, x));
+      if (length(side) < 0.1 * length(face)) throw new Error(`reach: the palm of ${tip} can't face along its own fingers, which point to [${x.map((v) => +v.toFixed(2)).join(", ")}]. Turn palm, or say fingers: [x, y, z].`);
+      const y = unit(side);
+      return frame(x, y, cross(x, y));
+    };
+    return after(square(fingers ?? spun(lower, along), palm ?? spun(lower, end.palm)), undo(square(along, end.palm)));
+  };
+  const hand = held();
+  const forearm = leg ? lower : after(shared(after(hand, undo(lower)), unit(plus(plus([0, 0, 0], to, long), knee, -1))), lower);
+  return { [topName]: pose(after(undo(looks), upper)), [lowName]: pose(after(undo(upper), forearm)), [tip]: pose(after(undo(forearm), hand)) };
+}
+
+/** Half of what a turn turns around this axis. A forearm twists along with its hand, and so spreads the twist over its length. */
+function shared(turn: Turn, axis: Point): Turn {
+  const much = dot([turn[0], turn[1], turn[2]], axis);
+  const w = Math.abs(turn[3]);
+  const far = Math.sqrt(much * much + w * w);
+  if (far < 1e-9) return STILL;
+  const [s, c] = [(much * (turn[3] < 0 ? -1 : 1)) / far, w / far + 1];
+  const size = Math.sqrt(s * s + c * c);
+  return [(axis[0] * s) / size, (axis[1] * s) / size, (axis[2] * s) / size, c / size];
 }
 
 /** Turns one after the other, as a pose may have them, as one. */

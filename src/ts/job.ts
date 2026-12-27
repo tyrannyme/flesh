@@ -225,7 +225,7 @@ export async function job(what: Job): Promise<Done> {
     const parts: Part[] = partsOf(made, what.name);
     const { bytes } = made instanceof Moving ? glb(what.name, made.parts, made) : glb(what.name, parts);
     const report = check(parts);
-    if (made instanceof Moving) report.notes.push(...made.notes, ...strays(made));
+    if (made instanceof Moving) report.notes.push(...made.meant.map((m) => `Unnatural on purpose: ${m}`), ...made.notes, ...strays(made));
     return { ...answer, glb: bytes, report };
   } catch (thrown) {
     const error = thrown instanceof Error ? thrown : new Error(`The script threw ${format(thrown)}.`);

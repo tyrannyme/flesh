@@ -61,7 +61,7 @@ if (args.includes("--facts")) {
 }
 const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
-const { moments, picture, pieces } = await import("./picture.ts");
+const { moments, picture, pieces, within } = await import("./picture.ts");
 const { png } = await import("./png.ts");
 const { check, flat, kitOf, metres, sockets, strays } = await import("./check.ts");
 const { open, read } = await import("./read.ts");
@@ -153,6 +153,18 @@ try {
     fs.writeFileSync(extra, png({ width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
     drawn.push(rows.length > 1 ? `${extra}  rows from the top: ${closes.join("; ")}` : extra);
   }
+  if (motion?.body) {
+    // Hands and faces are where a body goes wrong unseen.
+    const [clip, second] = values["--at"]?.split(",") ?? [];
+    const seen = motion.looks(clip, Number(second ?? 0));
+    const rows = seen.map((l) => picture(within(l.clip === undefined ? still : motion.at(l.clip, l.at), l.low, l.high), { size: 320, from: l.from, frame: l, bare: true }));
+    if (rows.length) {
+      const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
+      rows.reduce((at, r) => (rgb.set(r.rgb, at), at + r.rgb.length), 0);
+      fs.writeFileSync(`${to}-hands.png`, png({ width: rows[0]!.width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
+      drawn.push(`${to}-hands.png  rows from the top: ${seen.map((l) => `${l.bone}${l.clip === undefined ? "" : ` at ${+l.at.toFixed(2)} s of ${l.clip}`} (${l.what === "hand" ? "palm, back, thumb side, front" : "front and sides"})`).join("; ")}`);
+    }
+  }
   if (values["--beside"] !== undefined) {
     const { both, differs } = await import("./beside.ts");
     const other = values["--beside"];
@@ -162,6 +174,7 @@ try {
     drawn.push(`${to}-beside.png  yours above, ${path.basename(other)} below`);
     for (const line of differs(still, theirs, path.basename(other))) console.log(line);
   }
+  for (const line of motion?.meant ?? []) console.log(`~ unnatural on purpose: ${line}`);
   for (const note of [...notes, ...(motion ? [...motion.notes, ...strays(motion)] : [])]) console.log(`! ${note}`);
   if (!done) for (const idea of ideas) console.log(`? ${idea}`);
   console.log(`${done ? "" : `${to}.glb\n`}${drawn.join("\n")}`);

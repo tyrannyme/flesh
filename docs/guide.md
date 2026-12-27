@@ -271,6 +271,16 @@ its arms straight out to the sides, palms down, legs straight, looking to +Z. Pu
 build the body around them: `person(1, { Neck: [0, 0.6, 0], Head: [0, 0.63, 0], … })`. The names are Hips, Spine, Chest, Neck, Head and HeadTop,
 and with Left before them Shoulder, UpperArm, LowerArm, Hand, HandTip, UpperLeg, LowerLeg, Foot, Toes and ToesTip. A bone Root carries them all.
 
+**Nobody forgives a hand on backwards.** Thumbs are in front of a hanging arm and on top of one held out. Say which way a palm faces and let `reach` do the
+turning: `reach(bones, "RightHand", cup, { palm: [1, 0, 0], fingers: [0, 0, 1] })`. Left out, the hand goes on in line with its forearm, which is always
+right. The build refuses hands, elbows, knees and feet that are bent as no body can be, at every moment of every clip, and a head turned too far. Bones of your own need the
+palm said once, `handR: { …, palm: [0, -1, 0] }` as you made it. Every build of a figure also draws `robot-hands.png`: each hand from its palm, its
+back, its thumb side and the front, and the face. Look at it every time: is the thumb nearest in the third picture, and do all fingers bend toward the palm?
+
+Only when the brief asks for a body that no one has, as a horror game may, declare it, with the reason: `clips: { turn: { …, unnatural: { Head: { from: 0.4, to: 1.2,
+why: "the neck snaps round" } } } }`, or `unnatural: { LeftHand: "sewn on backwards" }` beside `bones` for all the time, or `unnatural: "a thing with no bones"` for the
+whole figure. The rest is still checked, and the build lists what was declared. Never use it to get past the error: mend the pose.
+
 `reach(bones, "LeftFoot", place, { poses })` bends the limb so that the foot or hand is at `place`, whatever its length. `poses` says what the
 bones above do then. So clips written once, from the figure's own bones, fit every figure and keep its feet on the ground. Put them in a file
 that all figures import:

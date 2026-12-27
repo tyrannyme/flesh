@@ -1,5 +1,5 @@
 import { call, MATERIAL, op } from "./kernel.ts";
-import { join, linear, materials, type Point, type Shape, type Texture } from "./shape.ts";
+import { join, linear, materials, Shape, type Point, type Texture } from "./shape.ts";
 import type { Part } from "./glb.ts";
 import { pixelsOf } from "./png.ts";
 
@@ -104,4 +104,23 @@ export function pieces(parts: Part[]): { width: number; height: number; rgb: Uin
       for (let y = 0; y < size; y++) rgb.set(both.rgb.subarray((y * 2 + side) * size * 3, (y * 2 + side + 1) * size * 3), (((first + Math.floor(k / across)) * size + y) * width + (k % across) * size) * 3);
   });
   return { width, height: size * down * 2, rgb };
+}
+
+/** What of the parts is in this box: the faces that reach into it, so that nothing stands before them. */
+export function within(parts: Part[], low: Point, high: Point): Part[] {
+  return everything(parts).flatMap((shape, i): Part[] => {
+    const { co, starts, corners, layers } = shape.mesh;
+    const kept: number[] = [];
+    for (let f = 0; f + 1 < starts.length; f++) {
+      let inside = false;
+      for (let c = starts[f]!; c < starts[f + 1]! && !inside; c++) inside = [0, 1, 2].every((a) => co[corners[c]! * 3 + a]! >= low[a]! && co[corners[c]! * 3 + a]! <= high[a]!);
+      if (inside) kept.push(f);
+    }
+    if (!kept.length) return [];
+    const ends = [0];
+    for (const f of kept) ends.push(ends[ends.length - 1]! + starts[f + 1]! - starts[f]!);
+    const turns = kept.flatMap((f) => Array.from({ length: starts[f + 1]! - starts[f]! }, (_, k) => starts[f]! + k));
+    const taken = (on: number, width: number, data: ArrayLike<number>) => Float64Array.from((on === 1 ? kept : turns).flatMap((k) => Array.from({ length: width }, (_, w) => data[k * width + w]!)));
+    return [{ name: `${i}`, parts: [], shape: new Shape({ co, starts: Int32Array.from(ends), corners: Int32Array.from(turns, (c) => corners[c]!), layers: layers.map((l) => (l.on === 0 ? l : { ...l, data: taken(l.on, l.width, l.data) })) }) }];
+  });
 }

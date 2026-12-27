@@ -1,3 +1,4 @@
+import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong } from "./anatomy.ts";
 import { along, slopes } from "./ease.ts";
 import type { Part, Place } from "./glb.ts";
 import { call, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
@@ -6,7 +7,7 @@ import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton, ty
 import { carried, join, Shape, type Point } from "./shape.ts";
 import type { Parts } from "./finish.ts";
 import { Socket } from "./socket.ts";
-import { after, degrees, spun, STILL, turned, undo, type Turn } from "./spin.ts";
+import { after, cross, degrees, length, plus, spun, STILL, turned, undo, type Turn } from "./spin.ts";
 
 /** A bone goes from one place to another and turns around the first. `on` is the bone it hangs on. */
 export interface Bone {
@@ -17,6 +18,8 @@ export interface Bone {
   on?: string;
   /** False for one that only carries the bones on it, such as a root on the ground: no point follows it. */
   bends?: boolean;
+  /** For a hand: which way its palm faces as it was made, such as [0, -1, 0]. The build then checks in every clip that it is on the right way. */
+  palm?: Point;
   /** How its own axes lie in the file, in quarter turns, for engines that want them a certain way. Poses are the same whatever it is. */
   rest?: Turn;
 }
@@ -29,17 +32,26 @@ export interface Pose {
   scale?: number | Point;
   [morph: string]: number | Point | readonly (Point | Turn)[] | undefined;
 }
+/**
+ * What a body does on purpose that no body can, because the brief asks for it: a broken neck, a hand on backwards. For the whole figure one
+ * reason, `"a doll sewn together wrong"`, or one for each bone, `{ Head: "snaps round" }`. In a clip also from one second to another:
+ * `{ Head: { from: 0.4, to: 1.2, why: "snaps round" } }`. The build lists it, and still checks everything else.
+ */
+export type Unnatural = string | { [bone: string]: string | { from?: number; to?: number; why: string } };
 /** Seconds, and the pose at each. */
 export type Keys = { [seconds: number]: Pose };
 /** A list is spread evenly over the `seconds` of the clip. In one that loops, the first pose follows the last. */
-export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | boolean | number | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames };
+export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatural | boolean | number | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames; unnatural?: Unnatural };
 /** All poses of a moment, from 0 at the start of the clip to 1 at its end. */
 export type Frames = (t: number) => { [thing: string]: Pose };
+
+/** What the tracks of a clip say at one moment, by the path of the part. */
+type Now = Map<string, Partial<Record<Track["what"], number[]>>>;
 
 /** Moments in a second at which a curve is written down. */
 const RATE = 30;
 /** Words with a meaning of their own, so nothing that moves can have them as its name. */
-const TAKEN = ["loop", "ease", "seconds", "pose"];
+const TAKEN = ["loop", "ease", "seconds", "pose", "unnatural"];
 const REST = { move: [0, 0, 0], turn: [0, 0, 0], scale: [1, 1, 1] } as const;
 
 /** A model that moves. */
@@ -52,6 +64,8 @@ export class Moving {
   readonly clips: Clip[];
   /** What is probably not meant. */
   readonly notes: string[];
+  /** What no body can do and is meant, as the script says. */
+  readonly meant: string[] = [];
   constructor(still: Part[], parts: Part[], skeletons: Skeleton[], clips: Clip[], notes: string[]) {
     this.still = still;
     this.parts = parts;
@@ -70,29 +84,60 @@ export class Moving {
     return found;
   }
 
-  /** The model as it stands at a moment of a clip. */
-  at(clip: string, seconds: number): Part[] {
-    const now = new Map<string, Partial<Record<Track["what"], number[]>>>();
+  #now(clip: string, seconds: number): Now {
+    const now: Now = new Map();
     for (const t of this.#clip(clip).tracks) now.set(t.part, { ...now.get(t.part), [t.what]: moment(t, seconds) });
+    return now;
+  }
+  /** Where each part of the file stands, by its path. */
+  #stands(now: Now): Map<string, Matrix> {
     const stands = new Map<string, Matrix>();
-    const seen = new Map<string, Shape>();
-    const bent: { part: Part; path: string }[] = [];
     const walk = (part: Part, path: string, above: Matrix): void => {
       const { at, turn, scale } = now.get(path) ?? {};
       const here = times(above, placed({ ...part.place, ...(at && { at: at as unknown as Point }), ...(turn && { turn: turn as unknown as NonNullable<Place["turn"]> }), ...(scale && { scale: scale as unknown as Point }) }));
       stands.set(path, here);
-      if (part.skeleton) bent.push({ part, path });
-      else if (part.shape) seen.set(path, grown(part, now.get(path)?.morphs).matrix(here));
       for (const p of part.parts) walk(p, `${path}.${p.name}`, here);
     };
     for (const p of this.parts) walk(p, p.name, NOWHERE);
-    const rest = new Map<string, Matrix>();
-    const lie = (part: Part, path: string, above: Matrix): void => {
-      const here = times(above, placed(part.place ?? {}));
-      rest.set(path, here);
-      for (const p of part.parts) lie(p, `${path}.${p.name}`, here);
+    return stands;
+  }
+  /** How each of these bones is turned and moved at a moment, away from how it was made. */
+  bones(names: readonly string[], clip: string, seconds: number): Matrix[] {
+    const [stands, rest] = [this.#stands(this.#now(clip, seconds)), this.#stands(new Map())];
+    return names.map((n) => this.went.get(`\0${n}`)!).map((path) => times(stands.get(path)!, back(rest.get(path)!)!));
+  }
+
+  /** Its arms and legs, if it has any. */
+  body: Anatomy | undefined;
+  /** Each hand and the head, close by, at a moment of a clip. Left out, each hand is seen when it is turned furthest from how it was made. */
+  looks(clip?: string, seconds = 0): (Look & { clip: string | undefined; at: number })[] {
+    const { body } = this;
+    if (!body) return [];
+    const names = body.bones.map((b) => b.name);
+    const still = names.map(() => NOWHERE);
+    if (clip !== undefined) return looks(body, this.bones(names, clip, seconds)).map((l) => ({ ...l, clip, at: seconds }));
+    const moments = this.clips.flatMap((c) => Array.from({ length: 12 }, (_, k) => ({ clip: c.name, at: (this.long(c.name) * k) / 12 }))).map((m) => ({ ...m, moves: this.bones(names, m.clip, m.at) }));
+    return looks(body, still).map((one, i) => {
+      const bone = names.indexOf(one.bone);
+      const far = (m: Matrix) => 3 - m[0]! - m[5]! - m[10]!;
+      const most = moments.reduce<(typeof moments)[number] | undefined>((a, b) => (far(b.moves[bone]!) > (a ? far(a.moves[bone]!) + 1e-6 : 1e-3) ? b : a), undefined);
+      return { ...(most ? looks(body, most.moves)[i]! : one), clip: most?.clip, at: most?.at ?? 0 };
+    });
+  }
+  /** The model as it stands at a moment of a clip. */
+  at(clip: string, seconds: number): Part[] {
+    const now = this.#now(clip, seconds);
+    const stands = this.#stands(now);
+    const seen = new Map<string, Shape>();
+    const bent: { part: Part; path: string }[] = [];
+    const walk = (part: Part, path: string): void => {
+      const here = stands.get(path)!;
+      if (part.skeleton) bent.push({ part, path });
+      else if (part.shape) seen.set(path, grown(part, now.get(path)?.morphs).matrix(here));
+      for (const p of part.parts) walk(p, `${path}.${p.name}`);
     };
-    for (const p of this.parts) lie(p, p.name, NOWHERE);
+    for (const p of this.parts) walk(p, p.name);
+    const rest = this.#stands(new Map());
     for (const { part, path } of bent) {
       const moves = this.skeletons.find((s) => s.name === part.skeleton)!.bones.map((b) => times(stands.get(b)!, back(rest.get(b)!)!));
       const shape = grown(part, now.get(path)?.morphs);
@@ -153,7 +198,7 @@ const list = (names: Iterable<string>): string => {
   return all.length > 12 ? `${all.slice(0, 12).join(", ")} and ${all.length - 12} more` : all.join(", ");
 };
 
-interface Joint { name: string; from: Point; to: Point; on: number; bends: boolean; rest: Turn }
+interface Joint { name: string; from: Point; to: Point; on: number; bends: boolean; rest: Turn; palm?: Point }
 
 /** The bones in an order where each comes after the one it hangs on. */
 function skeleton(bones: { [name: string]: Bone }): Joint[] {
@@ -167,7 +212,7 @@ function skeleton(bones: { [name: string]: Bone }): Joint[] {
     if (name.includes(".")) throw new Error(`moving: the bone "${name}" has a dot in its name. Write it without.`);
     const bone = bones[name]!;
     if (!bone || typeof bone !== "object") throw new Error(`moving: the bone ${name} is ${JSON.stringify(bone)}. Write ${name}: { from: [x, y, z], to: [x, y, z], on: "the bone it hangs on" }.`);
-    const odd = Object.keys(bone).find((k) => !["from", "to", "on", "bends", "rest"].includes(k));
+    const odd = Object.keys(bone).find((k) => !["from", "to", "on", "bends", "rest", "palm"].includes(k));
     if (odd) throw new Error(`moving: the bone ${name} has "${odd}". A bone has from, to and on.`);
     if (bone.on !== undefined && !(bone.on in bones)) throw new Error(`moving: the bone ${name} hangs on "${bone.on}", which is no bone. The bones are ${list(Object.keys(bones))}.`);
     const on = bone.on === undefined ? -1 : add(bone.on, [...trail, name]);
@@ -175,10 +220,18 @@ function skeleton(bones: { [name: string]: Bone }): Joint[] {
     if (!from) throw new Error(`moving: the bone ${name} hangs on nothing, so it needs a place to start: from: [x, y, z].`);
     const to = bone.to ?? entries.find(([, b]) => b?.on === name && b.from)?.[1].from;
     if (!to) throw new Error(`moving: where does the bone ${name} end? Give it to: [x, y, z].`);
-    return out.push({ name, from: three(`moving: from of the bone ${name}`, from), to: three(`moving: to of the bone ${name}`, to), on, bends: bone.bends !== false, rest: quarters(name, bone.rest) }) - 1;
+    return out.push({ name, from: three(`moving: from of the bone ${name}`, from), to: three(`moving: to of the bone ${name}`, to), on, bends: bone.bends !== false, rest: quarters(name, bone.rest), ...(bone.palm && { palm: palmOf(name, bone.palm, from, to) }) }) - 1;
   };
   for (const [name] of entries) add(name, []);
   return out;
+}
+
+/** Which way a palm faces, checked: it can't face along its own fingers. */
+function palmOf(name: string, palm: Point, from: Point, to: Point): Point {
+  const way = three(`moving: palm of the bone ${name}`, palm);
+  const fingers = plus(to, from, -1);
+  if (!(length(cross(way, fingers)) > length(way) * length(fingers) * 0.5)) throw new Error(`moving: the palm of ${name} faces [${way.join(", ")}], which is along its fingers. A palm faces square to them: down, [0, -1, 0], for an arm held out to the side.`);
+  return way;
 }
 
 /** A bone's rest, checked: with other than quarter turns, a scale along x would be along none of its axes. */
@@ -203,7 +256,7 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
  * A clip says for a part or a bone what it does at each second. With `bones`, parts bend: every point follows the bones near it,
  * unless its shape says otherwise with `follow`.
  */
-export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones?: { [name: string]: Bone }; clips?: { [name: string]: Moves } } = {}): Moving {
+export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural }: { bones?: { [name: string]: Bone }; clips?: { [name: string]: Moves }; unnatural?: Unnatural } = {}): Moving {
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
   const parts: Parts = model instanceof Shape ? { model } : model;
   const joints = skeleton(bones);
@@ -335,7 +388,70 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
     notes,
   );
   out.went = went;
+  sound(out, joints, [{ says: unnatural }, ...Object.entries(clips).map(([clip, c]) => ({ clip, says: c.unnatural }))]);
   return out;
+}
+
+/** Something declared as meant: for which bone, or all of them, and when. */
+interface Meant { bone?: string; clip?: string; from: number; to: number; why: string; worst?: Wrong }
+
+/** What a script declares as unnatural on purpose, checked. */
+function meant(out: Moving, all: { clip?: string; says?: Unnatural }[]): Meant[] {
+  const can = out.body ? measured(out.body) : [];
+  return all.flatMap(({ clip, says }): Meant[] => {
+    if (says === undefined) return [];
+    const where = `moving: unnatural${clip === undefined ? "" : ` in the clip ${clip}`}`;
+    const reason = (why: unknown): string => {
+      if (typeof why === "string" && why.trim().length > 2) return why.trim();
+      throw new Error(`${where} needs a reason in words, what the brief asks for: unnatural: { ${can[0] ?? "Head"}: "a broken neck" }.`);
+    };
+    const always = { ...(clip !== undefined && { clip }), from: 0, to: Infinity };
+    if (!out.body) throw new Error(`${where}: this model has no arms with hands, so nothing in it is measured. Leave it out.`);
+    if (typeof says === "string" || !says || typeof says !== "object") return [{ ...always, why: reason(says) }];
+    return Object.entries(says).map(([bone, x]) => {
+      if (!can.includes(bone)) throw new Error(`${where} names "${bone}", which is not measured. What is: ${list(can)}.`);
+      if (typeof x === "string" || !x || typeof x !== "object") return { ...always, bone, why: reason(x) };
+      const { from = 0, to = Infinity, why } = x;
+      if (clip === undefined && (x.from !== undefined || x.to !== undefined)) throw new Error(`${where}: ${bone} has a from or a to, which are seconds of a clip. Write it in that clip.`);
+      if (!(from >= 0 && to > from)) throw new Error(`${where}: ${bone} goes from ${from} to ${to}. Give it seconds, the first one before the second.`);
+      return { ...always, bone, from, to, why: reason(why) };
+    });
+  });
+}
+
+/** Refuses a body that is bent as no body can be, as it was made or at a moment of a clip, unless the script declares it, and asks for
+ * what it can't see. */
+function sound(out: Moving, joints: Joint[], says: { clip?: string; says?: Unnatural }[]): void {
+  const body = (out.body = anatomy(joints));
+  const declared = meant(out, says);
+  if (!body) return;
+  const names = joints.map((j) => j.name);
+  const blind = body.arms.filter((a) => !joints[a.end]!.palm).map((a) => a.name);
+  if (blind.length) out.notes.push(`Nobody can check that ${blind.join(" and ")} ${blind.length > 1 ? "are" : "is"} on the right way round. Say on the bone which way the palm faces as you made it, as in ${blind[0]}: { …, palm: [0, -1, 0] }, or use person().`);
+  const worst = new Map<string, Wrong & { clip?: string; at?: number }>();
+  const judge = (all: Wrong[], clip?: string, at = 0) => {
+    for (const w of all) {
+      const by = declared.filter((d) => (d.bone === undefined || d.bone === w.bone) && (d.clip === undefined || (d.clip === clip && at >= d.from - 1e-6 && at <= d.to + 1e-6)));
+      for (const d of by) if (w.by > (d.worst?.by ?? 0)) d.worst = w;
+      if (!by.length && w.by > (worst.get(w.bone)?.by ?? 0)) worst.set(w.bone, { ...w, ...(clip !== undefined && { clip, at }) });
+    }
+  };
+  judge(broken(body, joints.map(() => NOWHERE)));
+  if (!worst.size)
+    for (const { name } of out.clips) {
+      const long = out.long(name);
+      const looks = Math.min(Math.max(Math.ceil(long * RATE), 12), 240);
+      for (let k = 0; k <= looks; k++) judge(broken(body, out.bones(names, name, (long * k) / looks)), name, (long * k) / looks);
+    }
+  if (worst.size) {
+    const all = [...worst.values()].sort((a, b) => b.by - a.by);
+    throw new Error(`moving: this body is bent as no body can be.\n${all.slice(0, 6).map((w) => `  ${w.bone} ${w.clip !== undefined ? `at ${+w.at!.toFixed(2)} s of ${w.clip}` : "as it was made"} ${w.says}.`).join("\n")}\nMend the pose. Only where the brief itself asks for a body like this, as a horror game may, say so with unnatural, as the guide shows. It is no way past this error: the build lists it for everyone to read.`);
+  }
+  for (const { bone, clip, from, to, why, worst: w } of declared) {
+    const when = clip === undefined ? "always" : from === 0 && to === Infinity ? `in ${clip}` : `in ${clip} from ${from} s${to === Infinity ? " on" : ` to ${to} s`}`;
+    if (w) out.meant.push(`${bone ?? "the whole figure"}, ${when}: “${why}”. ${bone ? "It" : `Most of all ${w.bone}, which`} ${w.says.split(/[.:] /)[0]}.`);
+    else out.notes.push(`${bone ?? "The whole figure"} is declared unnatural ${when}, “${why}”, but nothing there is. Take the declaration out, or go further.`);
+  }
 }
 
 /** How bones hold each part: stiffly to one of them, or with weights. Nothing for all of them where there are no bones. */
