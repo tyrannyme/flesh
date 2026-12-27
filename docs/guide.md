@@ -204,7 +204,7 @@ paint: say `.wood()` too, and paint only the rest, or leave the word out and pai
 
 Without a size, `here` knows only `color`, `rough` and `metal`. With one, `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
 (1 out in the open, 0 deep inside), `rough` and `metal`. `mix(a, b, amount)` blends two
-colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. `here.material.name` says what is being painted, and
+colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1: mix two near colours with it, for strong clouds look like dirt. `here.material.name` says what is being painted, and
 `paint(model, f, 1024)` paints all the parts of a model in one picture. Keep it quiet: broad, soft changes read better in a game than speckles.
 Paint a marking with a hard switch, `y > 0.3 ? "#e8762c" : "#fff4e0"`: its edge is smoothed for you, and a blend of your own only blurs
 it. What stands out or cuts in is a shape, laid on with `.onto()`: the cuts in a loaf, a badge.

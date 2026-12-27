@@ -213,11 +213,12 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         let q = at.add(far).mul(1.0 / long)
         let grit = clouds[4].at(q)
         let broad = clouds[5].at(q.mul(0.14))
-        let pit = step(clouds[6].at(q.mul(0.5)), 0.72, 0.95)
-        color = color.mul((1.04 + 0.14 * own.tone) * (1.0 + 0.2 * (grit - 0.5)))
-        color = deeper(color, lesser(0.3 * broad + 0.35 * pit, 0.8))
+        let pit = step(clouds[6].at(q.mul(0.5)), 0.8, 1.0)
+        // What tells one block from the next is its tone. Clouds and pits all over it would look like dirt.
+        color = color.mul((1.02 + 0.16 * own.tone) * (1.0 + 0.12 * (grit - 0.5)))
+        color = deeper(color, 0.12 * broad + 0.2 * pit)
         ink.rough = ink.rough + (grit - 0.5) * 0.12
-        ink.high = ink.high + long * (0.1 * grit + 0.35 * broad - 0.22 * pit)
+        ink.high = ink.high + long * (0.1 * grit + 0.25 * broad - 0.14 * pit)
     } else if kind == GLAZE {
         // It pools in hollows, where it is deeper, and runs thin over edges.
         let broad = clouds[4].at(at.add(far).mul(1.0 / (w.big * 0.07)))
@@ -273,7 +274,7 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         color = darker(darker(color, v3(0.4, 0.34, 0.3), shade * 0.45), v3(0.16, 0.14, 0.12), grime * 0.82)
     } else {
         // Paint and plastic are wiped clean. What is raw takes stains.
-        color = deeper(color, step(wide, 0.35, 0.9) * (if m.kind == 0 { 0.08 } else { 0.22 }) * w.strong * holds)
+        color = deeper(color, step(wide, 0.35, 0.9) * (if m.kind == 0 { 0.08 } else if m.kind == STONE { 0.1 } else { 0.22 }) * w.strong * holds)
         // Lighter, and still its own colour. Leather gets a shine there.
         let lift = 1.0 + 0.55 * rubbed
         color = v3(color.x * lift + 0.012 * rubbed, color.y * lift + 0.01 * rubbed, color.z * lift + 0.008 * rubbed)
