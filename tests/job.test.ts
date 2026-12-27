@@ -61,7 +61,7 @@ test("a mistake names its line, in the script and in the module, and says what t
 
 test("a script reaches no file, no network, no clock and no other program", () => {
   for (const [script, says] of [
-    [`import fs from "node:fs";\nexport default 1;`, /can't import "node:fs"\. It can import "flesh" and "pack"/],
+    [`import fs from "node:fs";\nexport default 1;`, /^Line 1: A script can't import "node:fs"\. It can import "flesh" and "pack"/],
     [`export default await import("/etc/hostname");`, /can't import "\/etc\/hostname"/],
     [`export default await new Function("return import('node:fs')")();`, /can't import "node:fs"|dynamic import/],
     [`import { text } from "flesh";\nexport default text("A", 1, 1, { font: "/etc/hostname" });`, /^Line 2: text: this script is not in a folder/],

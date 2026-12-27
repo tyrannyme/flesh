@@ -98,11 +98,22 @@ function leads(name: string): string {
   throw new Error(`A script can't import ${JSON.stringify(name)}. It can import ${list(["flesh", "pack", ...modules].map((m) => JSON.stringify(m)))}${modules.length ? "" : ", as there are no modules yet"}. Files, the network and Node are out of reach.`);
 }
 
+/** The line of a script or a module that imports this. */
+function asks(name: string, from: string): string {
+  const text = (from === `${own}script.ts` ? now!.script : now!.modules?.[/module\/(\w+)\.ts$/.exec(from)?.[1] ?? ""]) ?? "";
+  const line = text.split("\n").findIndex((l) => l.includes(`"${name}"`) || l.includes(`'${name}'`)) + 1;
+  return line ? `${from}:${line}` : "";
+}
+
 registerHooks({
   resolve(name, context, next) {
     if (!now || context.parentURL?.startsWith(engine)) return name.startsWith(own) ? { url: name, shortCircuit: true } : next(name, context);
     if (context.parentURL === `${own}pack` || context.parentURL === `${own}model`) return { url: here, shortCircuit: true };
-    return { url: leads(name), shortCircuit: true };
+    try {
+      return { url: leads(name), shortCircuit: true };
+    } catch (error) {
+      throw Object.assign(error as Error, { where: asks(name, context.parentURL ?? "") });
+    }
   },
   load(url, context, next) {
     if (!url.startsWith(own)) return next(url, context);
@@ -172,7 +183,7 @@ const printed = () => {
 
 /** What went wrong and where: the line of the script, and that of the module it called when it went wrong there. */
 function wrong(error: Error, job: Job): string {
-  const places = [...`${(error as { where?: string }).where ?? twice(error, job)}\n${error.stack ?? ""}`.matchAll(/flesh-job:(script|module\/(\w+))\.ts:(\d+)/g)].map(([, , module, line]) => ({ module, line: Number(line) }));
+  const places = [...`${(error as { where?: string }).where || twice(error, job)}\n${error.stack ?? ""}`.matchAll(/flesh-job:(script|module\/(\w+))\.ts:(\d+)/g)].map(([, , module, line]) => ({ module, line: Number(line) }));
   const [first] = places;
   const what = explain(error).replaceAll(/flesh-job:(?:module\/)?(\w+)\.ts/g, "$1");
   if (!first) return what;
