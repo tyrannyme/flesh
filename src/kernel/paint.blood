@@ -291,10 +291,12 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
     let shade = step(1.0 - u.open, 0.15, 0.9) * (0.5 + 0.5 * w.strong)
     if metal > 0.5 {
         // What sells metal is a long clean reflection, broken where hands and weather got to it: tarnish is dull more than dark.
-        let tarnish = step(clouds[2].at(u.p), 0.66 - 0.4 * w.amount, 1.05 - 0.4 * w.amount) * (1.0 - rubbed) * w.strong
+        // It comes and goes without an edge, and until a thing is old it takes the shine and leaves the colour: patches read as dirt.
+        let tarnish = step(clouds[2].at(u.p), 0.4 - 0.3 * w.amount, 1.2 - 0.3 * w.amount) * (1.0 - rubbed) * w.strong
+        let old = step(w.amount, 0.45, 0.95)
         let grey = color.x * 0.3 + color.y * 0.59 + color.z * 0.11
-        color = color.add(v3(grey, grey, grey).sub(color).mul(0.3 * tarnish))
-        color = darker(color, v3(0.42, 0.4, 0.37), tarnish * 0.3)
+        color = color.add(v3(grey, grey, grey).sub(color).mul(0.3 * tarnish * old))
+        color = darker(color, v3(0.42, 0.4, 0.37), tarnish * (0.06 + 0.3 * old))
         color = color.mul(1.0 + 0.22 * rubbed)
         rough = (rough + tarnish * 0.1) * (1.0 - 0.38 * rubbed)
         // Dents and pits: how light plays on something handled, more than what anyone sees of them.
