@@ -657,7 +657,8 @@ priv fn Rings.of(m: Mesh, over: f64) -> Rings {
                     sum = sum.add(pa.cross(pb))
                 }
                 let beside = f == g.owner[c] || f == g.owner[t]
-                if fine && !beside && lifts(there.sub(here), g.flat[f], width) && !splits(m, g, k, there) { fine = false }
+                if fine && !beside && lifts(there.sub(here), g.flat[f], width) { if !splits(m, g, k, there) { fine = false } }
+                else if fine && count > 3 && tangles(m, g, k, there, beside) { fine = false }
                 if beside && has == 1 && count == 3 { continue }
                 if has != (if beside { 1u64 } else { 0u64 }) || sum.length() <= 0.0 || sum.unit().dot(g.flat[f]) < 0.985 { fine = false }
             }
@@ -712,6 +713,27 @@ priv fn Rings.of(m: Mesh, over: f64) -> Rings {
         out.face([now[m.corners[p]], now[into[m.corners[apart]]], now[m.corners[q]]], [p, apart, q], f, false)
     }
     out.done()
+}
+
+/// Whether the two sides at corner `c` cross another side of its face once the corner is `there`. With `gone` that is the next corner on
+/// one side, and `c` drops out between them.
+priv fn tangles(m: Mesh, g: Rings, c: u64, there: V3, gone: bool) -> bool {
+    let f = g.owner[c]
+    let up = g.flat[f]
+    let (p, q) = (before(m, g.owner, c), after(m, g.owner, c))
+    for (i, j) in [(p, if gone { q } else { c }), (if gone { p } else { c }, q)] {
+        let a = if i == c { there } else { m.corner(i) }
+        let b = if j == c { there } else { m.corner(j) }
+        for k in m.starts[f]..m.starts[f + 1] {
+            let n = after(m, g.owner, k)
+            if k == c || n == c || k == i || k == j || n == i || n == j { continue }
+            let (x, y) = (m.corner(k), m.corner(n))
+            let (one, two) = (b.sub(a).cross(x.sub(a)).dot(up), b.sub(a).cross(y.sub(a)).dot(up))
+            let (three, four) = (y.sub(x).cross(a.sub(x)).dot(up), y.sub(x).cross(b.sub(x)).dot(up))
+            if (one >= 0.0) != (two >= 0.0) && (three >= 0.0) != (four >= 0.0) { return true }
+        }
+    }
+    false
 }
 
 /// Whether a corner that moves like this leaves the plane of its face.
@@ -1036,6 +1058,18 @@ priv fn corner_frame(m: Mesh, g: Rings, list: [u64], cuts: [u64], made: Mesh, fa
     }
     let (a, b, c) = (made.at(fans[0]), made.at(fans[1]), made.at(fans[2]))
     let o = a.add(b).add(c).sub(here).mul(0.5)
+    // A slanted box's curves lean on places beside its edges, not on them. In a tip much longer than wide those are
+    // beside the edge or past its end, and the curves leave the shape.
+    let short = std.f64.min(a.sub(here).length(), std.f64.min(b.sub(here).length(), c.sub(here).length()))
+    let fan = [c, a, b]
+    let after_ = [a, b, c]
+    for k in 0..3u64 {
+        let next = list[(cuts[k] + 1) % list.len()]
+        let foot = fan[k].add(after_[k]).sub(o).sub(here)
+        let edge = m.corner(after(m, g.owner, next)).sub(here)
+        let along = foot.dot(edge.unit())
+        if along < 0.0 || along > edge.length() || foot.cross(edge.unit()).length() > short * 0.2 { return NO_FRAME }
+    }
     let f = Frame { on: true, o: o, a: a.sub(o), b: b.sub(o), c: c.sub(o) }
     if f.a.dot(f.b.cross(f.c)).abs() < 1.0e-6 * f.a.length() * f.b.length() * f.c.length() { return NO_FRAME }
     f
