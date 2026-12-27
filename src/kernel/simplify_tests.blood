@@ -21,3 +21,36 @@ test "asked for less than there can be, it stops and stays whole" {
     assert made.faces() >= 4 && made.faces() < 20
     assert whole(made)
 }
+
+test "two pieces that touch along a rim still do with fewer triangles" {
+    // A tube with its lid beside it: no point is shared.
+    let m = Mesh.empty()
+    let n = 48u64
+    for z in 0..9u64 { for k in 0..n {
+        let turn = TURN * k.to_f64() / n.to_f64()
+        m.vert(v3(std.f64.cos(turn), std.f64.sin(turn) * 0.7, z.to_f64() * 0.2))
+    } }
+    for z in 0..8u64 { for k in 0..n {
+        let j = (k + 1) % n
+        m.face([z * n + k, z * n + j, z * n + n + j, z * n + n + k])
+    } }
+    let lid = [m.vert(m.at(8 * n + k)) for k in 0..n]
+    m.face(lid)
+    let made = simplify(m, 100)
+    assert made.faces() <= 100
+    let rims = [Vec.new<V3>(), Vec.new<V3>()]
+    let twin = made.twins()
+    let piece = made.pieces()
+    for c in 0..twin.len() {
+        let p = made.corner(c)
+        if twin[c] == NONE && p.z > 0.8 { rims[if piece[c / 3] == piece[0] { 0u64 } else { 1u64 }].push(p) }
+    }
+    assert rims[0].len() == rims[1].len() && rims[0].len() > 8 && rims[0].len() < 48
+    for p in rims[0] {
+        let there = false
+        for q in rims[1] { if p.sub(q).length() < 1.0e-9 { there = true } }
+        assert there
+    }
+    // Asked for what the rim leaves no room for, it comes apart at last.
+    assert simplify(m, 40).faces() <= 40
+}

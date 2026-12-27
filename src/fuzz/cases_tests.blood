@@ -23,10 +23,16 @@ test "a shape laid on another stays on it, and is refused where a part has no ro
     for seed in 0..12u64 { assert !faulty(judge_case("drape", seed)) }
     for seed in [47u64, 205, 873] { assert judge_case("drape", seed) == "" }
     assert judge_case("drape", 511).starts_with("refused")
-    // At a corner of a closed surface it took the surface for ended, and went on into the air.
-    for seed in [135u64, 1161, 30294, 30531, 30857, 31155] { assert judge_case("drape", seed) == "" }
-    // Two triangles back to back on the same corners.
-    assert judge_case("drape", 512871) == ""
     // On a part much finer than itself.
     assert judge_case("drape", 359) == "refused: the surface is too fine under it"
 }
+
+test "a shape laid over a corner of a closed surface goes on, not into the air" {
+    for seed in [135u64, 1161, 30294] { assert judge_case("drape", seed) == "" }
+}
+
+test "a shape laid over a corner goes on, whatever way it comes" {
+    for seed in [30531u64, 30857, 31155] { assert judge_case("drape", seed) == "" }
+}
+
+test "two triangles back to back on the same corners can be laid on another shape" { assert judge_case("drape", 512871) == "" }

@@ -10,6 +10,10 @@ const HEM: f64 = 10.0
 const LENGTH: f64 = 1.0e-7
 /// A new point is outside the box around the shape by no more than this much of its size.
 const STANDS_OUT: f64 = 0.05
+/// Points on the hem nearer to each other than this much of the shape's size are in the same place.
+const TOUCHES: f64 = 1.0e-6
+/// The twin of a point that shares its place with two others or more, so that it stays there.
+const CROWD: u64 = NONE - 1
 
 /// The sum of squared distances to some planes, as a function of place: `x A x + 2 b x + c`.
 @derive(Copy)
@@ -80,6 +84,8 @@ priv struct Work {
     /// How often each point has changed.
     age: Vec<u64>
     rim: Vec<bool>
+    /// For a point on the hem, the one of another hem in the same place. They go together, so that no slit opens between the two.
+    twin: Vec<u64>
     mark: Vec<u64>
     marks: u64
     /// Which piece each point is in, and six times how much each closed piece holds. 0 for one that is open.
@@ -91,17 +97,19 @@ priv struct Work {
 
 /// As triangles, no more than `want` of them, or as few as can be without a fold.
 pub fn simplify(m: Mesh, want: u64) -> Mesh {
-    let out = shrunk(m, want, false)
-    // What couldn't go then may go now that others have.
-    while out.faces() > want {
-        let next = shrunk(out, want, true)
-        if next.faces() == out.faces() { break }
-        out = move next
+    let out = shrunk(m, want, false, true)
+    // What couldn't go then may go now that others have. Where that isn't enough, hems that touch come apart.
+    for held in [true, false] {
+        while out.faces() > want {
+            let next = shrunk(out, want, true, held)
+            if next.faces() == out.faces() { break }
+            out = move next
+        }
     }
     out
 }
 
-@overflow(wrap) priv fn shrunk(m: Mesh, want: u64, stuck: bool) -> Mesh {
+@overflow(wrap) priv fn shrunk(m: Mesh, want: u64, stuck: bool, held: bool) -> Mesh {
     let from = m.triangles()
     let n = from.len() / 3
     let nv = m.verts()
@@ -131,7 +139,7 @@ pub fn simplify(m: Mesh, want: u64) -> Mesh {
 
     let w = Work {
         at: [m.at(v).sub(mid).mul(1.0 / size) for v in 0..nv], tri: bare.corners.clone(), head: Vec.filled<u64>(nv, NONE), tail: Vec.filled<u64>(nv, NONE),
-        next: Vec.filled<u64>(n * 3, NONE), planes: Vec.filled<Planes>(nv, NO_PLANES), age: Vec.filled<u64>(nv, 0u64), rim: Vec.filled<bool>(nv, false),
+        next: Vec.filled<u64>(n * 3, NONE), planes: Vec.filled<Planes>(nv, NO_PLANES), age: Vec.filled<u64>(nv, 0u64), rim: Vec.filled<bool>(nv, false), twin: Vec.filled<u64>(nv, NONE),
         mark: Vec.filled<u64>(nv, 0u64), marks: 0, piece: Vec.filled<u64>(nv, NONE), holds: Vec.filled<f64>(nv, 0.0), half: most.sub(least).mul(0.5 / size),
     }
     for c in 0..(n * 3) {
@@ -176,6 +184,7 @@ pub fn simplify(m: Mesh, want: u64) -> Mesh {
             }
         }
     }
+    if held { w.pair() }
     for c in 0..(n * 3) {
         if twin[c] != NONE && twin[c] < c { continue }
         let (a, b) = (w.tri[c], w.tri[c - c % 3 + (c % 3 + 1) % 3])
@@ -189,7 +198,7 @@ pub fn simplify(m: Mesh, want: u64) -> Mesh {
         if w.head[a] == NONE || w.head[b] == NONE || w.age[a] + w.age[b] != s.seen { continue }
         let to = w.best(a, b)
         let may = w.may(a, b, to)
-        if stuck && !may {
+        if stuck && !may && (w.twin[a] == NONE) == (w.twin[b] == NONE) {
             // The best place folds something. Any other is better than none.
             for p in [w.at[a], w.at[b], w.at[a].add(w.at[b]).mul(0.5)] {
                 if may { break }
@@ -198,41 +207,21 @@ pub fn simplify(m: Mesh, want: u64) -> Mesh {
             }
         }
         if !may { continue }
-        let more = w.gains(a, b, to)
-        // Everything else about the new point is as far between the two as it is itself.
-        let along = w.at[b].sub(w.at[a])
-        let long = along.dot(along)
-        let t = if long > 0.0 { std.f64.clamp(to.sub(w.at[a]).dot(along) / long, 0.0, 1.0) } else { 0.5 }
-        for l in 0..point.len() {
-            let width = point[l].width
-            for k in 0..width {
-                let (x, y) = (point[l].data[a * width + k], point[l].data[b * width + k])
-                point[l].data[a * width + k] = if point[l].mixes { x + (y - x) * t } else if t > 0.5 { y } else { x }
-            }
+        // Hems that touch go in both pieces, or in neither.
+        let (c, d) = (w.twin[a], w.twin[b])
+        let both = c != NONE && d != NONE
+        if both && !w.may_too(a, b, c, d, to) { continue }
+        left -= w.join(a, b, to, mut point, wide, mut row)
+        if both {
+            // The first of the two has written the sum for both.
+            w.planes[d] = NO_PLANES
+            left -= w.join(c, d, to, mut point, wide, mut row)
         }
-        if wide > 0 { w.blend(a, b, t, wide, mut row) }
-        let c = w.head[b]
-        while c != NONE {
-            let f = c - c % 3
-            if w.tri[f] != NONE {
-                if w.tri[f] == a || w.tri[f + 1] == a || w.tri[f + 2] == a {
-                    w.tri[f] = NONE
-                    left -= 1
-                } else { w.tri[c] = a }
-            }
-            c = w.next[c]
+        for v in [a, c] {
+            if v == c && !both { break }
+            w.around_(v, mut near)
+            for u in near { w.offer(v, u, mut heap_) }
         }
-        w.holds[w.piece[a]] = w.holds[w.piece[a]] + more
-        w.next[w.tail[a]] = w.head[b]
-        w.tail[a] = w.tail[b]
-        w.head[b] = NONE
-        w.at[a] = to
-        w.planes[a] = w.planes[a].and(w.planes[b])
-        w.rim[a] = w.rim[a] || w.rim[b]
-        w.age[a] = w.age[a] + w.age[b] + 1
-        w.tidy(a)
-        w.around_(a, mut near)
-        for v in near { w.offer(a, v, mut heap_) }
     }
 
     let out = Mesh.empty()
@@ -281,6 +270,92 @@ pub fn simplify(m: Mesh, want: u64) -> Mesh {
     out
 }
 
+/// Makes `a` and `b` one point at `to`, which is `a` from then on. Gives how many triangles went with that.
+@overflow(wrap) priv fn Work.join(mut w: Work, a: u64, b: u64, to: V3, mut point: Vec<Layer>, wide: u64, mut row: Vec<f64>) -> u64 {
+    let gone = 0u64
+    let more = w.gains(a, b, to)
+    // Everything else about the new point is as far between the two as it is itself.
+    let along = w.at[b].sub(w.at[a])
+    let long = along.dot(along)
+    let t = if long > 0.0 { std.f64.clamp(to.sub(w.at[a]).dot(along) / long, 0.0, 1.0) } else { 0.5 }
+    for l in 0..point.len() {
+        let width = point[l].width
+        for k in 0..width {
+            let (x, y) = (point[l].data[a * width + k], point[l].data[b * width + k])
+            point[l].data[a * width + k] = if point[l].mixes { x + (y - x) * t } else if t > 0.5 { y } else { x }
+        }
+    }
+    if wide > 0 { w.blend(a, b, t, wide, mut row) }
+    let c = w.head[b]
+    while c != NONE {
+        let f = c - c % 3
+        if w.tri[f] != NONE {
+            if w.tri[f] == a || w.tri[f + 1] == a || w.tri[f + 2] == a {
+                w.tri[f] = NONE
+                gone += 1
+            } else { w.tri[c] = a }
+        }
+        c = w.next[c]
+    }
+    w.holds[w.piece[a]] = w.holds[w.piece[a]] + more
+    w.next[w.tail[a]] = w.head[b]
+    w.tail[a] = w.tail[b]
+    w.head[b] = NONE
+    w.at[a] = to
+    w.planes[a] = w.planes[a].and(w.planes[b])
+    w.rim[a] = w.rim[a] || w.rim[b]
+    w.age[a] = w.age[a] + w.age[b] + 1
+    if w.twin[a] == NONE { w.twin[a] = w.twin[b] }
+    let c = w.twin[a]
+    if c < CROWD {
+        w.twin[c] = a
+        w.planes[c] = w.planes[a]
+    }
+    w.tidy(a)
+    gone
+}
+
+/// Finds the points of other hems in the same place. What pulls at one of the two pulls at both.
+priv fn Work.pair(mut w: Work) {
+    let rim = [v for v in 0..w.at.len() if w.rim[v]]
+    if rim.len() == 0 { return }
+    let d = v3(TOUCHES, TOUCHES, TOUCHES)
+    let tree = Boxes.new([w.at[v].sub(d) for v in rim], [w.at[v].add(d) for v in rim], [0 for _v in rim])
+    let list = Vec.new<u64>()
+    for v in rim {
+        tree.touching(w.at[v], w.at[v], mut list)
+        if list.len() > 2 { w.twin[v] = CROWD } else { for k in list { if rim[k] != v { w.twin[v] = rim[k] } } }
+    }
+    // Of three in a row the one in the middle is near two.
+    for v in rim { if w.twin[v] < CROWD && w.twin[w.twin[v]] != v { w.twin[v] = CROWD } }
+    for v in rim {
+        let u = w.twin[v]
+        if u >= CROWD || u < v { continue }
+        w.planes[v] = w.planes[v].and(w.planes[u])
+        w.planes[u] = w.planes[v]
+    }
+}
+
+/// Whether the hem from `c` to `d` can go together with the one from `a` to `b`, which lies in the same place and may go by itself.
+priv fn Work.may_too(mut w: Work, a: u64, b: u64, c: u64, d: u64, to: V3) -> bool {
+    if c >= CROWD || d >= CROWD || c == b { return false }
+    let near = Vec.new<u64>()
+    let beside = Vec.new<u64>()
+    for v in [a, b] {
+        w.around_(v, mut near)
+        for u in near {
+            if u == c || u == d { return false }
+            beside.push(u)
+        }
+    }
+    // Nor may the two share a corner next to them: each would count on the other's triangles.
+    for v in [c, d] {
+        w.around_(v, mut near)
+        for u in near { if u != c && u != d && beside.contains(u) { return false } }
+    }
+    w.may(c, d, to)
+}
+
 /// Puts the edge from `a` to `b` among those that may go.
 priv fn Work.offer(mut w: Work, a: u64, b: u64, mut heap_: Vec<Shrink>) {
     let (low, high) = (std.num.min(a, b), std.num.max(a, b))
@@ -292,6 +367,9 @@ priv fn Work.offer(mut w: Work, a: u64, b: u64, mut heap_: Vec<Shrink>) {
 
 /// Where the one point for `a` and `b` is best.
 priv fn Work.best(w: Work, a: u64, b: u64) -> V3 {
+    // What another hem touches stays, unless its neighbour along that goes with it.
+    if w.twin[a] != NONE && w.twin[b] == NONE { return w.at[a] }
+    if w.twin[b] != NONE && w.twin[a] == NONE { return w.at[b] }
     let q = w.planes[a].and(w.planes[b])
     let (p, r) = (w.at[a], w.at[b])
     let mid = p.add(r).mul(0.5)
