@@ -739,13 +739,16 @@ priv fn tangles(m: Mesh, g: Rings, c: u64, there: V3, gone: bool) -> bool {
 /// Whether a corner that moves like this leaves the plane of its face.
 @inline(always) priv fn lifts(by: V3, up: V3, width: f64) -> bool { by.dot(up).abs() > width * 1.0e-5 }
 
-/// Whether corner `c` can be cut off its face as a triangle that hardly turns once its tip is `there`.
+/// Whether corner `c` can be cut off its face as a triangle that hardly turns once its tip is `there`. Not where another edge joins the
+/// two corners beside it: the cut would lie on that.
 priv fn splits(m: Mesh, g: Rings, c: u64, there: V3) -> bool {
     let f = g.owner[c]
     if m.starts[f + 1] - m.starts[f] == 3 { return true }
     let (p, q) = (before(m, g.owner, c), after(m, g.owner, c))
     let (a, o, b, up) = (m.corner(p), m.corner(c), m.corner(q), g.flat[f])
     if o.sub(a).cross(b.sub(o)).dot(up) <= 0.0 { return false }
+    let r = g.ring_of[p]
+    for k in g.ring[g.ring_start[r]..g.ring_start[r + 1]] { if m.corners[after(m, g.owner, k)] == m.corners[q] { return false } }
     for k in m.starts[f]..m.starts[f + 1] {
         if k == p || k == c || k == q { continue }
         let x = m.corner(k)

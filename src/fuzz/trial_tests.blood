@@ -63,6 +63,8 @@ test "rounding leaves these solids whole" {
     for seed in [5000007034u64, 5000007281, 7000002518] { assert judge_round(seed) == "" }
     // A short edge closed up made two sides of a face cross.
     for seed in [3000003722u64, 3000008883] { assert judge_round(seed) == "" }
+    // A bent face was cut along an edge that was there already.
+    assert judge_round(3000090204) == ""
     // A tip much longer than wide was taken for a slanted box corner.
     for seed in [3000012408u64, 3000034739] { assert judge_round(seed) == "" }
 }
