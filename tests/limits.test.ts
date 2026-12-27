@@ -27,6 +27,7 @@ test("no file holds a place or a finish that is no number", () => {
   assert.throws(() => file(box(1e40, 1, 1)), /"x" has a point at .*within 1,000,000 m/);
   assert.throws(() => mesh([[NaN, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]]), /mesh: x of point 0 is NaN/);
   assert.throws(() => tube([[0, 0, 0], [0, NaN, 0]], 1), /tube: y of point 2 is NaN/);
+  assert.throws(() => tube([[0, 0, 0], [0, 1, 0], [0, 1, 0], [0, 2, 0]], [0.1, 0.09, 0.05, 0.04], 8, { smooth: true }), /points 2 and 3 are in nearly the same place with different radii/);
   assert.throws(() => unit.metal(NaN), /metal: rough is NaN/);
   assert.throws(() => unit.rough(2), /rough: amount is 2. It must be from 0 to 1/);
   assert.throws(() => unit.glass(-1), /glass: clear is -1/);

@@ -1470,6 +1470,10 @@ export function tube(path: readonly Point[], radius: Size | readonly Size[], sid
   if (options.smooth) {
     const { smooth, ...rest } = options;
     const steps = smooth === true ? 6 : smooth;
+    // Where two points are one place, the curve would throw a thickness that differs between them far out.
+    const long = path.reduce((sum, p, k) => sum + (k ? Math.hypot(...p.map((x, a) => x - path[k - 1]![a]!)) : 0), 0);
+    const twice = path.findIndex((p, k) => k > 0 && Math.hypot(...p.map((x, a) => x - path[k - 1]![a]!)) < long * 2e-3 && sizes[k]!.some((x, a) => x !== sizes[k - 1]![a]!));
+    if (twice > 0) throw new Error(`tube: points ${twice} and ${twice + 1} are in nearly the same place with different radii, which a smooth tube can't pass through. Leave one of them out, or move them apart.`);
     // The thickness goes along with the points.
     const both = curve(path.map((p, k) => [...p, ...sizes[k]!.slice(0, hangs ? 3 : 2)]), steps, { closed: rest.closed, by: 3 });
     return tube(both.map((p) => [p[0]!, p[1]!, p[2]!]), both.map((p) => p.slice(3).map((x) => Math.max(x, 0)) as unknown as Size), sides, rest);
