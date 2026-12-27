@@ -67,3 +67,11 @@ test("clear pixels cut a face out, and what is behind it shows", () => {
   const [r, g] = seen(join(card, box(2, 2, 0.1).at(0, 0, -1).of(material("red", "#ff0000"))), front, 40) as [number, number];
   assert.ok(r > 100 && g < 60, `${r}, ${g} is red`);
 });
+
+test("without a floor, the front, the back and the sides of a thing are about as bright, and what faces down is dark", () => {
+  const cube = box(1, 1, 1).of(material("grey", "#808080", { rough: 1 }));
+  const from = (x: number, y: number, z: number) => seen(cube, { at: [x, y, z], to: [0, 0, 0], wide: 0.4 })[1]!;
+  const sides = [from(0, 0, 10), from(0, 0, -10), from(10, 0, 0), from(-10, 0, 0)];
+  assert.ok(Math.max(...sides) - Math.min(...sides) < 20, `${sides}`);
+  assert.ok(from(0, 10, 0) > Math.max(...sides) && from(0, -10, 0) < Math.min(...sides) - 30);
+});

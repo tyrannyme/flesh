@@ -277,10 +277,14 @@ pub struct Sky {
 }
 
 /// `busy` marks the squares of the sun's map, 16 to a side, where anything stands: the rest is in full light.
-struct Light { sky: Sky, sun: Shade, busy: Vec<bool>, reach: f64 }
+/// The sky's light is `sky_share` of what the maps let through, and `ground` and `lean` say what comes from below.
+struct Light { sky: Sky, sun: Shade, busy: Vec<bool>, reach: f64, sun_share: f64, sky_share: f64, ground: f64, lean: f64, studio: bool }
 
 const SUN_SHARE: f64 = 0.95
 const SKY_SHARE: f64 = 0.82
+// The studio of pictures without a floor: a lamp to the front right, one to the left, and one behind, each with a third of the light.
+const KEY: (V3, f64) = (V3 { x: 0.371, y: 0.743, z: 0.557 }, 0.64)
+const LAMPS: [(V3, f64); 2] = [(V3 { x: -0.802, y: 0.535, z: 0.267 }, 0.66), (V3 { x: 0.229, y: 0.688, z: -0.688 }, 0.78)]
 const CELL: u64 = 16
 
 priv fn Sky.new(n: u64) -> Sky {
@@ -559,18 +563,25 @@ pub fn Asks.clear(mut a: Asks) {
     l.sun.soft(p, n, slack)
 }
 
-priv fn Light.dim(_l: Light, n: V3, sky: f64) -> f64 { sky * SKY_SHARE + (0.5 - 0.5 * n.y) * 0.26 }
+priv fn Light.dim(l: Light, n: V3, sky: f64) -> f64 { sky * l.sky_share + (0.5 - 0.5 * n.y) * (l.ground + l.lean * n.y) }
 
 /// Light arriving at a point that faces `n`: the sky's share, what the ground sends back up, and the sun.
 priv fn Light.on(l: Light, p: V3, n: V3, sky: f64) -> f64 {
     let light = l.dim(n, sky)
     let s = n.dot(l.sun.z)
-    if s > 0.0 { light = light + s * SUN_SHARE * l.sunny(p.add(n.mul(l.reach * 0.004)), n, l.reach * 0.003) }
+    if s > 0.0 { light = light + s * l.sun_share * l.sunny(p.add(n.mul(l.reach * 0.004)), n, l.reach * 0.003) }
     light
 }
 
+/// How bright the studio's walls are, from dark below to light above.
+priv fn studio_sky(y: f64) -> f64 { 0.12 + 0.48 * std.f64.smoothstep(-0.3, 0.5, y) }
+
 /// The sky a mirror would see.
-priv fn sky_at(d: V3) -> f64 {
+priv fn sky_at(d: V3, studio: bool) -> f64 {
+    if studio {
+        let spot = std.f64.smoothstep(0.86, 0.99, d.dot(KEY.0)) + std.f64.smoothstep(0.86, 0.99, d.dot(LAMPS[0].0)) + std.f64.smoothstep(0.86, 0.99, d.dot(LAMPS[1].0))
+        return studio_sky(d.y) + 4.0 * spot
+    }
     let up = std.f64.smoothstep(-0.25, 0.55, d.y)
     0.18 + 0.95 * up + 1.6 * std.f64.smoothstep(0.86, 0.99, d.dot(v3(-0.42, 0.72, 0.55).unit()))
 }
@@ -646,12 +657,12 @@ struct Lattice { wide: u64, id: Vec<u32>, at: Vec<Hit>, sky: Vec<f64>, shade: Ve
 }
 
 /// The colour of a point that gets this much light, seen along `dir`.
-priv fn shade(h: Hit, look: Look, got: f64, dir: V3) -> V3 {
+priv fn shade(h: Hit, look: Look, got: f64, dir: V3, studio: bool) -> V3 {
     let bounce = dir.sub(h.n.mul(2.0 * h.n.dot(dir)))
     let away = 1.0 - std.f64.clamp(-h.n.dot(dir), 0.0, 1.0)
     let rim = away * away * away * away * away
     let gloss = 1.0 - look.rough
-    let mirror = sky_at(bounce) * lesser(got * 1.4, 1.0)
+    let mirror = sky_at(bounce, studio) * lesser(got * 1.4, 1.0)
     let shine = (0.04 + (0.96 * rim) * gloss * gloss) * mirror * gloss
     let soft = got * (1.0 - look.metal)
     let hard = (mirror * (0.35 + 0.65 * gloss) + got * 0.35 * look.rough) * look.metal
@@ -775,8 +786,20 @@ priv fn tones() -> Vec<f64> {
         dirs.push(Shade.new(v3(flat * c, y, flat * s), mid, reach * 1.03, MAP, 0))
     }
     let sky = Sky.new(SKY)
-    for d in dirs { sky.push(d, (0.55 + 0.45 * d.z.y) / all) }
-    let sun = Shade.new(v3(-0.42, 0.72, 0.55).unit(), mid, reach * 1.03, SUN, SUN * SUN)
+    if bare {
+        // A lamp is as large as the sky around it that shines instead, so its shadows are soft.
+        let shines = [studio_sky(d.z.y) * 2.0 / SKY.to_f64() for d in dirs]
+        for (to, much) in LAMPS {
+            let near = [std.f64.pow(greater(d.z.dot(to), 0.0), 20.0) for d in dirs]
+            let sum = 0.0f64
+            for k in 0..dirs.len() { sum = sum + near[k] * dirs[k].z.dot(to) }
+            for k in 0..dirs.len() { shines[k] = shines[k] + much * near[k] / sum }
+        }
+        for k in 0..dirs.len() { sky.push(dirs[k], shines[k]) }
+    } else {
+        for d in dirs { sky.push(d, (0.55 + 0.45 * d.z.y) / all) }
+    }
+    let sun = Shade.new((if bare { KEY.0 } else { v3(-0.42, 0.72, 0.55) }).unit(), mid, reach * 1.03, SUN, SUN * SUN)
     // The far side of something closed can't shade what its near side doesn't.
     let solid = true
     for t in m.twins() { if t == NONE { solid = false } }
@@ -810,7 +833,7 @@ priv fn tones() -> Vec<f64> {
     let at = Vec.filled<Landed>(m.verts(), Landed { p: v3(0.0, 0.0, 0.0), x: 0i32, y: 0i32 })
     let casts = Vec.filled<bool>(tris.len(), false)
     for k in 0..SKY { shade_from(m, corners, tris, looks, dirs[k], solid, mut at, mut casts, mut sky.depth, k * MAP * MAP) }
-    let light = Light { sky: move sky, sun: move sun, busy: move busy, reach: reach }
+    let light = if bare { Light { sky: move sky, sun: move sun, busy: move busy, reach: reach, sun_share: KEY.1, sky_share: 1.0, ground: 0.24, lean: 0.11, studio: true } } else { Light { sky: move sky, sun: move sun, busy: move busy, reach: reach, sun_share: SUN_SHARE, sky_share: SKY_SHARE, ground: 0.26, lean: 0.0, studio: false } }
 
     // Light on the floor, once for all views.
     let wide = 160u64
@@ -939,8 +962,8 @@ priv fn tones() -> Vec<f64> {
             lattice.sky[k] = open[nth].to_f64()
             let look = looks[tris[(lattice.id[k] - 1).to_u64()].look]
             let dim = light.dim(h.n, lattice.sky[k])
-            let dark = shade(h, look, dim, ways[nth])
-            let lit = shade(h, look, dim + greater(h.n.dot(light.sun.z), 0.0) * SUN_SHARE, ways[nth])
+            let dark = shade(h, look, dim, ways[nth], bare)
+            let lit = shade(h, look, dim + greater(h.n.dot(light.sun.z), 0.0) * light.sun_share, ways[nth], bare)
             put(mut lattice.shade, k, dark)
             put(mut lattice.sun, k, lit.sub(dark))
             nth += 1
@@ -971,7 +994,7 @@ priv fn tones() -> Vec<f64> {
             let look = looks[t.look]
             let dir = x.mul(((k % size).to_f64() + 0.5 - c0) / zoom + mx).add(y.mul((c0 - (k / size).to_f64() - 0.5) / zoom + my)).add(z).unit()
             let h = meet(t, eye, dir)
-            let got = toned(table, shade(h, look, light.on(h.p, h.n, light.sky.on(h.p.add(h.n.mul(reach * 0.012)), h.n, reach * 0.012)), dir))
+            let got = toned(table, shade(h, look, light.on(h.p, h.n, light.sky.on(h.p.add(h.n.mul(reach * 0.012)), h.n, reach * 0.012)), dir, bare))
             // Glass mirrors more and shows less of what is behind it the flatter it is seen.
             let away = 1.0 - std.f64.clamp(-h.n.dot(dir), 0.0, 1.0)
             let cover = much * lesser(1.0 - look.clear + away * away * away * 0.6, 1.0)
@@ -1144,7 +1167,7 @@ struct Shot { size: u64, view: View, lattice: Lattice, tiles: Vec<Tile>, full: V
                 look.metal = look.metal * how.z
             }
             if look.bumps > 0 { h.n = t.bent(h.n, pictures[look.bumps - 1].at(h.u, h.v, across)) }
-            let c = shade(h, look, light.on(h.p, h.n, f.lattice.read(i, j, h, light)), dir)
+            let c = shade(h, look, light.on(h.p, h.n, f.lattice.read(i, j, h, light)), dir, light.studio)
             if look.shine > 0 { c = c.add(pictures[look.shine - 1].at(h.u, h.v, across).times(look.lit)) }
             toned(table, c)
         }
