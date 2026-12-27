@@ -56,6 +56,8 @@ test "rounding edges marked by hand leaves these solids whole" {
     for seed in [4000032666u64, 6000004965, 6000005201, 6000005626, 6000007122, 6000001796, 8000003612, 8000004155] { assert judge_marked(seed) == "" }
     // The corner of a needle was taken for a whole turn.
     assert judge_marked(4000090001) == ""
+    // A corner was set down on a face as it is far off: on a needle's plane here, and on a bowed face's below.
+    assert judge_marked(4000351178) == ""
 }
 
 test "rounding leaves these solids whole" {
@@ -65,6 +67,7 @@ test "rounding leaves these solids whole" {
     for seed in [5000007034u64, 5000007281, 7000002518] { assert judge_round(seed) == "" }
     // A short edge closed up made two sides of a face cross.
     for seed in [3000003722u64, 3000008883] { assert judge_round(seed) == "" }
+    assert judge_round(3001175710) == ""
     // A bent face was cut along an edge that was there already.
     assert judge_round(3000090204) == ""
     // A tip much longer than wide was taken for a slanted box corner.

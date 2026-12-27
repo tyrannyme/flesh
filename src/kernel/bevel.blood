@@ -878,8 +878,11 @@ priv fn landing(m: Mesh, g: Rings, list: [u64], from: u64, to: u64, w: f64) -> V
         let c = list[i % list.len()]
         let on = ahead(m, g, c, move_.length())
         if on.face == NONE { continue }
-        let lift = q.sub(m.corner(m.starts[on.face])).dot(g.flat[on.face])
-        if lift.abs() > move_.length() * 1.0e-9 { q = q.sub(g.flat[on.face].mul(lift)) }
+        // In the corner's own face that is level with its two sides: far off, one that is bowed or as thin as a needle may not be.
+        let own = on.face == g.owner[c]
+        let up = if own { corner_up(m, g.owner, c) } else { g.flat[on.face] }
+        let lift = q.sub(m.corner(if own { c } else { m.starts[on.face] })).dot(up)
+        if lift.abs() > move_.length() * 1.0e-9 { q = q.sub(up.mul(lift)) }
         break
     }
     q
