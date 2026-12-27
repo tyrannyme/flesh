@@ -12,7 +12,7 @@ export const refuse = (what: string, instead: string) => () => {
 export function same(): Partial<Math> {
   const atan2 = maths("atan2");
   return {
-    ...Object.fromEntries(["sin", "cos", "tan", "asin", "acos", "exp", "pow"].map((name) => [name, maths(name)])),
+    ...Object.fromEntries((["sin", "cos", "tan", "asin", "acos", "exp", "pow"] as const).map((name) => [name, maths(name)])),
     atan2,
     atan: (x) => atan2(x, 1),
     log: maths("ln"),

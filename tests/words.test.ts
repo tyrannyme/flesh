@@ -5,7 +5,7 @@ import { ball, box, curve, drum, finish, join, loft, mesh, random, rock, tube } 
 import { glb } from "../src/ts/glb.ts";
 import { MATERIAL } from "../src/ts/kernel.ts";
 import { unpng } from "../src/ts/png.ts";
-import { linear, materials as kinds, type Shape } from "../src/ts/shape.ts";
+import { askedOf, linear, materials as kinds, type Shape } from "../src/ts/shape.ts";
 import { check, kitOf } from "../src/ts/check.ts";
 import { pieces } from "../src/ts/picture.ts";
 import { explain } from "../src/ts/help.ts";
@@ -47,6 +47,26 @@ test("a function that takes only the place paints what one that also takes here 
   assert.equal(drawn((...all) => [all[1].edge, all[1].open, all[1].normal[1]]), open);
   assert.equal(drawn(function () { return [arguments[1].edge, arguments[1].open, arguments[1].normal[1]]; }), open);
   assert.equal(drawn((_p, here = undefined as never) => [here.edge, here.open, here.normal[1]]), open);
+  // A finish that only a helper mentions still gets how open each place is.
+  const dull = (x: number) => ({ color: "#808080", rough: 0.4 + x * 0.2 });
+  assert.equal(drawn(([x]) => dull(x)), drawn(([x]) => ({ color: "#808080", rough: 0.4 + x * 0.2 })));
+});
+
+test("what a paint function can ask for is read from its text, and in doubt it is all", () => {
+  const asked = (f: (...x: never[]) => unknown) => [...askedOf(f)].sort().join(" ");
+  const all = asked((...x: any[]) => x);
+  type Any = any;
+  assert.equal(asked((p: Any) => p[0]), "");
+  assert.equal(asked(([x]: Any, _here: Any) => x), "");
+  assert.equal(asked((_p: Any, here: Any) => here.edge > 0.5 ? here.color : here?.hollow), "color edge hollow");
+  assert.equal(asked((_p: Any, { open, edge: rim }: Any) => open * rim), "edge open");
+  assert.equal(asked(function (_p: Any, h: Any) { return h.open; }), "open");
+  assert.equal(asked((_p: Any, here: Any) => JSON.stringify(here)), all);
+  assert.equal(asked((_p: Any, here: Any) => here["edge"]), all);
+  assert.equal(asked((_p: Any, { edge = 1 }: Any) => edge), all);
+  assert.equal(asked((_p: Any, { ...rest }: Any) => rest), all);
+  assert.equal(asked(function () { return arguments[1]; }), all);
+  assert.equal(asked(Math.max as never), all);
 });
 
 test("a kit is known by its pieces, whatever parts they hold, and each piece fills a picture of its own", () => {

@@ -141,6 +141,7 @@ const WHITE = [1, 1, 1, 1] as const;
 const light = new Map<string, readonly [number, number, number, number]>();
 export function linear(color: Color): readonly [number, number, number, number] {
   if (typeof color !== "string") {
+    if (Array.isArray(color) && color.length === 3 && Number.isFinite(color[0]) && Number.isFinite(color[1]) && Number.isFinite(color[2])) return [color[0], color[1], color[2], 1];
     if (!Array.isArray(color) || color.length < 3 || !color.every(Number.isFinite)) throw new Error(`${JSON.stringify(color)} is not a colour. Write it as "#rrggbb", or use mix(a, b, 0.5).`);
     return [color[0], color[1], color[2], 1];
   }
@@ -872,165 +873,107 @@ export class Shape {
     const old = this.#before();
     const ready = this.#paint((_, c) => c);
     const clear = [...new Set(ready.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [])].filter((k) => materials[k]!.glass > 0);
-    // A function that can only see the place gets no more than that, and what it can't ask for isn't worked out.
-    const alone = onlyPlace(f);
+    // What a function can't ask for isn't worked out.
+    const asked = askedOf(f);
+    const alone = !asked.size;
     const kept = [...old.values()];
-    let [rougher, glowing, bumpy] = [kept.some((o) => o.finish), kept.some((o) => o.shine), kept.some((o) => o.bumps)];
+    const [rougher, glowing, bumpy] = [kept.some((o) => o.finish), kept.some((o) => o.shine), kept.some((o) => o.bumps)];
     // How open each place is goes into the picture of the finish. Without one, only `here` could ask for it.
-    const soon = !alone || rougher || /rough|metal/.test(String(f));
-    const laid = (less: 0 | 1 | 2) => call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, (hard ? 1 : 0) + less * 2, clear.length, ...clear], [ready.mesh]);
-    const r = laid(!alone ? 0 : soon ? 1 : 2);
+    const soon = asked.has("open") || rougher || /rough|metal/.test(String(f));
+    const tints = ready.mesh.layers.find((l) => l.id === COLOR)!.data;
+    const even = tints.every((x, k) => x === tints[k % 4]);
+    const [bends, was] = [asked.has("edge") || asked.has("hollow"), kept.some((o) => o.image || o.finish || o.shine || o.bumps)];
+    const wants = (asked.has("normal") ? 1 : 0) + (even ? 0 : 2) + (bends ? 4 : 0) + (was ? 8 : 0) + (soon ? 16 : 0);
+    const laid = (wants: number) => call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, hard ? 1 : 0, wants, clear.length, ...clear], [ready.mesh]);
+    const r = laid(wants);
     const pieces = r.int();
     if (pieces) throw crowded("paint", pieces, size);
     const mesh = r.mesh();
     const { f: under, i: places } = r.rest();
-    // The numbers of each pixel: where it is, the way it faces, its colour, its edge and hollow, its place in the old picture, how open.
-    const [EACH, COLORS, OLD, OPEN] = alone ? [9, 3, 6, 8] : [14, 6, 11, 13];
     const n = places.length / 2;
-    const inks = new Float32Array(size * size * 3);
+    // The numbers of each pixel: where it is, and then what was asked for: the way it faces, its colour, its edge and hollow, its place
+    // in the old picture, how open.
+    const EACH = 3 + (wants & 1 ? 3 : 0) + (wants & 2 ? 3 : 0) + (wants & 4 ? 2 : 0) + (wants & 8 ? 2 : 0) + (wants & 16 ? 1 : 0);
+    const NORMAL = 3;
+    const COLORS = NORMAL + (wants & 1 ? 3 : 0);
+    const EDGE = COLORS + (wants & 2 ? 3 : 0);
+    const OLD = EDGE + (wants & 4 ? 2 : 0);
+    const OPEN = OLD + (wants & 8 ? 2 : 0);
     // The brightest each named material gets. Its picture is a share of that, so a game that changes the material's colour still
     // changes the whole surface, with all that is painted on it.
     const base = new Map<number, [number, number, number]>();
     for (const k of new Set(before?.data ?? [0])) base.set(k, materials[k]!.name ? ([...materials[k]!.base] as [number, number, number]) : [1, 1, 1]);
-    const finishes = new Uint8Array(size * size * 3).fill(255);
-    const glows = new Uint8Array(size * size * 3);
-    const high = new Float32Array(size * size);
     const bright = Math.max(1, ...new Set(before?.data ?? [0]).values().flatMap((m) => materials[m]!.glow));
-    const amount = (x: number) => Math.round(Math.min(Math.max(x, 0), 1) * 255);
-    const wrap = (x: number, n: number) => Math.min(Math.floor((x - Math.floor(x)) * n), n - 1);
-    const height = ({ size, high }: { size: number; high: Float32Array }, u: number, v: number) => {
-      const [x, y] = [u * size - 0.5, (1 - v) * size - 0.5];
-      const [i, j] = [Math.floor(x), Math.floor(y)];
-      const there = (i: number, j: number) => high[Math.min(Math.max(j, 0), size - 1) * size + Math.min(Math.max(i, 0), size - 1)]!;
-      const above = there(i, j) + (there(i + 1, j) - there(i, j)) * (x - i);
-      return above + (there(i, j + 1) + (there(i + 1, j + 1) - there(i, j + 1)) * (x - i) - above) * (y - j);
-    };
-    // What the script makes of one place, whose numbers start at `at`: colour, glow, rough, metal and raised, in `made`.
-    const made = new Float64Array(9);
-    const ink = (under: Float64Array, at: number, of: number): void => {
-      const m = materials[of]!;
-      const { image, finish, shine, bumps } = old.get(of)!;
-      const [u, v] = [under[at + OLD]!, under[at + OLD + 1]!];
-      const from = (p: Pixels) => (wrap(1 - v, p.height) * p.width + wrap(u, p.width)) * 4;
-      for (let q = 0; q < 3; q++) {
-        made[q] = under[at + COLORS + q]!;
-        made[3 + q] = m.glow[q]!;
-      }
-      let { rough, metal } = m;
-      if (image) for (let q = 0, o = from(image); q < 3; q++) made[q] = made[q]! * LIGHT[image.rgba[o + q]!]!;
-      if (finish) [rough, metal] = [(rough * finish.rgba[from(finish) + 1]!) / 255, (metal * finish.rgba[from(finish) + 2]!) / 255];
-      if (shine) for (let q = 0, o = from(shine); q < 3; q++) made[3 + q] = made[3 + q]! * LIGHT[shine.rgba[o + q]!]!;
-      let raised = bumps ? height(bumps, u, v) : 0;
-      const p: Point = [under[at]!, under[at + 1]!, under[at + 2]!];
-      const picked = alone
-        ? (f as (p: Point) => Ink)(p)
-        : f(p, { color: [made[0]!, made[1]!, made[2]!], normal: [under[at + 3]!, under[at + 4]!, under[at + 5]!], edge: under[at + 9]!, hollow: under[at + 10]!, open: under[at + 13]!, rough, metal, material: m });
-      let color: Color | undefined | void;
-      if (typeof picked === "object" && !Array.isArray(picked)) {
-        const ink = picked as Exclude<Ink, Color | undefined | void>;
-        color = ink.color;
-        if (ink.rough !== undefined || ink.metal !== undefined) rougher = true;
-        rough = ink.rough ?? rough;
-        metal = ink.metal ?? metal;
-        if (ink.bump) {
-          raised += ink.bump;
-          bumpy = true;
-        }
-        if (ink.glow) {
-          const glow = linear(ink.glow);
-          for (let q = 0; q < 3; q++) made[3 + q] = glow[q]! * bright;
-          glowing = true;
-        }
-      } else color = picked as Color | undefined | void;
-      if (color) {
-        const now = linear(color);
-        for (let q = 0; q < 3; q++) made[q] = now[q]!;
-      }
-      made[6] = rough;
-      made[7] = metal;
-      made[8] = raised;
-    };
-    const keep = (to: number, of: number, made: Float64Array) => {
-      const full = base.get(of)!;
-      for (let q = 0; q < 3; q++) {
-        const c = Math.min(Math.max(made[q]!, 0), 1);
-        inks[to * 3 + q] = c;
-        tones[to * 3 + q] = stored(inks[to * 3 + q]!);
-        if (c > full[q]!) full[q] = c;
-        const glow = made[3 + q]!;
-        glows[to * 3 + q] = glow ? stored(glow / bright) : 0;
-      }
-      // In steps of a fiftieth, which nobody sees and which pack to half the size.
-      finishes[to * 3 + 1] = amount(Math.round(made[6]! * 50) / 50);
-      finishes[to * 3 + 2] = amount(Math.round(made[7]! * 50) / 50);
-    };
     const kind = (face: number) => (before ? before.data[face]! : 0);
-    // Where each pixel's numbers start: which of them it is, or -1.
-    const spot = new Int32Array(size * size).fill(-1);
-    const tones = new Uint8Array(size * size * 3);
-    for (let k = 0; k < n; k++) {
-      const to = places[k * 2]!;
-      const of = kind(places[k * 2 + 1]!);
-      ink(under, k * EACH, of);
-      high[to] = made[8]!;
-      spot[to] = k;
-      keep(to, of, made);
-    }
-    // Where a pixel is far from the one beside it, an edge runs through it: four places inside it are asked, so that the edge is
-    // smooth and not made of steps.
+    const p = new Painted(n, { rougher, glowing, bumpy }, bright, old, base, { NORMAL: asked.has("normal") ? NORMAL : -1, COLORS: even ? -1 : COLORS, EDGE: bends ? EDGE : -1, OLD: was ? OLD : -1, OPEN: soon ? OPEN : -1 }, even ? [tints[0]!, tints[1]!, tints[2]!] : [1, 1, 1], f, alone);
+    for (let k = 0; k < n; k++) p.first(k, under, k * EACH, kind(places[k * 2 + 1]!));
     let opened = false;
     const open = () => {
-      if (opened || (alone && !rougher)) return;
+      if (opened || !p.rougher) return;
       opened = true;
       let from = under;
+      let [each, at] = [EACH, OPEN];
       if (!soon) {
-        const again = laid(1);
+        const again = laid(16);
+        again.int();
         again.mesh();
-        from = again.rest().f;
+        [from, each, at] = [again.rest().f, 4, 3];
       }
-      for (let k = 0; k < n; k++) finishes[places[k * 2]! * 3] = amount(Math.round(from[k * EACH + OPEN]! * 50) / 50);
+      for (let k = 0; k < n; k++) p.finishes[k * 3] = fiftieth(from[k * each + at]!);
     };
     open();
+    // Where a pixel is far from the one beside it, an edge runs through it: four places inside it are asked, so that the edge is
+    // smooth and not made of steps.
     if (!hard) smoothed();
     open();
-    const marks = new Int32Array(3 + n * 4);
-    marks.set([size, (rougher ? 1 : 0) + (glowing ? 2 : 0) + (bumpy ? 4 : 0), n]);
-    const spots = new Float64Array(bumpy ? n * 4 : 0);
-    for (let k = 0; k < n; k++) {
-      const to = places[k * 2]!;
-      const full = base.get(kind(places[k * 2 + 1]!))!;
-      const o = to * 3;
-      const i = 3 + k * 4;
-      if (full[0] !== 1 || full[1] !== 1 || full[2] !== 1) for (let q = 0; q < 3; q++) tones[o + q] = stored(full[q] ? inks[o + q]! / full[q]! : 1);
-      marks[i] = to;
-      marks[i + 1] = (tones[o]! << 16) | (tones[o + 1]! << 8) | tones[o + 2]!;
-      marks[i + 2] = (finishes[o]! << 16) | (finishes[o + 1]! << 8) | finishes[o + 2]!;
-      marks[i + 3] = (glows[o]! << 16) | (glows[o + 1]! << 8) | glows[o + 2]!;
-      if (!bumpy) continue;
-      spots[k * 4] = high[to]!;
+    // Which pixel, its colour, and then its finish and its glow if there are any.
+    const many = 2 + (p.rougher ? 1 : 0) + (p.glowing ? 1 : 0);
+    const marks = new Int32Array(3 + n * many);
+    marks.set([size, (p.rougher ? 1 : 0) + (p.glowing ? 2 : 0) + (p.bumpy ? 4 : 0), n]);
+    const spots = new Float64Array(p.bumpy ? n * 4 : 0);
+    const { inks, tones, finishes, glows, high } = p;
+    let [last, full, share] = [-1, base.values().next().value!, false];
+    for (let k = 0, i = 3; k < n; k++) {
+      const of = kind(places[k * 2 + 1]!);
+      if (of !== last) {
+        last = of;
+        full = base.get(of)!;
+        share = full[0] !== 1 || full[1] !== 1 || full[2] !== 1;
+      }
+      const o = k * 3;
+      if (share) for (let q = 0; q < 3; q++) tones[o + q] = stored(full[q] ? inks[o + q]! / full[q]! : 1);
+      marks[i++] = places[k * 2]!;
+      marks[i++] = (tones[o]! << 16) | (tones[o + 1]! << 8) | tones[o + 2]!;
+      if (p.rougher) marks[i++] = (finishes[o]! << 16) | (finishes[o + 1]! << 8) | finishes[o + 2]!;
+      if (p.glowing) marks[i++] = (glows[o]! << 16) | (glows[o + 1]! << 8) | glows[o + 2]!;
+      if (!p.bumpy) continue;
+      spots[k * 4] = high[k]!;
       for (let a = 0; a < 3; a++) spots[k * 4 + 1 + a] = under[k * EACH + a]!;
     }
     return this.#hung(mesh, call(op.finish, spots, marks), size, base, bright, { hard });
     function smoothed(): void {
-      const edges = edgesOf(size, places, spot, tones, finishes, glows);
+      // Which of them each pixel is, counted from 1, or 0.
+      const spot = new Int32Array(size * size);
+      for (let k = 0; k < n; k++) spot[places[k * 2]!] = k + 1;
+      const edges = p.edges(size, places, spot);
       const inside = new Float64Array(EACH);
       // A quarter of the way to the pixel beside it, or away from the one before it at the end of a patch.
       const quarter = (k: number, of: number, step: number, room: number, to: Float64Array) => {
         to.fill(0);
         for (let side = 1; side > -2; side -= 2) {
-          const next = room + side < 0 || room + side >= size ? -1 : spot[places[k * 2]! + step * side]!;
+          const next = room + side < 0 || room + side >= size ? -1 : spot[places[k * 2]! + step * side]! - 1;
           if (next < 0 || kind(places[next * 2 + 1]!) !== of) continue;
           for (let q = 0; q < EACH; q++) to[q] = (under[next * EACH + q]! - under[k * EACH + q]!) * 0.25 * side;
           // Its place in the picture it had jumps from patch to patch.
-          if (Math.abs(to[OLD]!) + Math.abs(to[OLD + 1]!) > 0.008) to[OLD] = to[OLD + 1] = 0;
+          if (was && Math.abs(to[OLD]!) + Math.abs(to[OLD + 1]!) > 0.008) to[OLD] = to[OLD + 1] = 0;
           return;
         }
       };
       const [across, down] = [new Float64Array(EACH), new Float64Array(EACH)];
       const sum = new Float64Array(9);
       for (let k = 0; k < n; k++) {
+        if (!edges[k]) continue;
         const to = places[k * 2]!;
-        if (!edges[to]) continue;
         const of = kind(places[k * 2 + 1]!);
         quarter(k, of, 1, to % size, across);
         quarter(k, of, size, (to / size) | 0, down);
@@ -1039,10 +982,10 @@ export class Shape {
           const x = s & 1 ? 1 : -1;
           const y = s & 2 ? 1 : -1;
           for (let q = 0; q < EACH; q++) inside[q] = under[k * EACH + q]! + across[q]! * x + down[q]! * y;
-          ink(inside, 0, of);
-          for (let q = 0; q < 8; q++) sum[q]! += (q < 3 ? Math.min(Math.max(made[q]!, 0), 1) : made[q]!) / 4;
+          p.ink(inside, 0, of);
+          for (let q = 0; q < 8; q++) sum[q]! += (q < 3 ? Math.min(Math.max(p.made[q]!, 0), 1) : p.made[q]!) / 4;
         }
-        keep(to, of, sum);
+        p.keep(k, of, sum);
       }
     }
   }
@@ -1721,44 +1664,228 @@ export function random(seed: number): (from?: number, to?: number) => number {
 
 /** The light of every stored value of a pixel. */
 const LIGHT = Array.from({ length: 256 }, (_, k) => (k / 255 <= 0.04045 ? k / 255 / 12.92 : pow((k / 255 + 0.055) / 1.055, 2.4)));
+/** The darkest colours change fastest: the first fiftieth of the light, in as many steps. */
+const DARK = Uint8Array.from({ length: 4097 }, (_, k) => Math.round(255 * (k / 204800 <= 0.0031308 ? (k / 204800) * 12.92 : 1.055 * pow(k / 204800, 1 / 2.4) - 0.055)));
 const STORED = Uint8Array.from({ length: 4097 }, (_, k) => Math.round(255 * (k / 4096 <= 0.0031308 ? (k / 4096) * 12.92 : 1.055 * pow(k / 4096, 1 / 2.4) - 0.055)));
-/** Whether a function can see nothing but its first argument, by its own text. In doubt it can. */
-function onlyPlace(f: (...x: never[]) => unknown): boolean {
+const HERE = new Set(["color", "normal", "edge", "hollow", "open", "rough", "metal", "material"]);
+/** What of `here`, its second argument, a function can ask for, by its own text. In doubt it is all of it. */
+export function askedOf(f: (...x: never[]) => unknown): ReadonlySet<string> {
   const text = Function.prototype.toString.call(f);
-  if (f.length > 1 || /\barguments\b|\beval\b|\.\.\.|\[native code\]/.test(text)) return false;
+  if (f.length > 2 || /\barguments\b|\beval\b|\.\.\.|\[native code\]|\\u/.test(text)) return HERE;
   const [open, arrow] = [text.indexOf("("), text.indexOf("=>")];
   // `p => …`
-  if (arrow >= 0 && (open < 0 || arrow < open)) return true;
-  // A second argument that has a value of its own isn't counted in `length`. It comes after a comma.
+  if (arrow >= 0 && (open < 0 || arrow < open)) return new Set();
+  const commas: number[] = [];
   for (let k = open + 1, deep = 0; k < text.length; k++) {
     const c = text[k]!;
-    if (`"'\`/`.includes(c)) return false;
+    if (`"'\`/=`.includes(c)) return HERE;
     if ("([{".includes(c)) deep++;
-    else if (")]}".includes(c) && --deep < 0) return true;
-    else if (c === "," && !deep) return false;
+    else if (c === "," && !deep) commas.push(k);
+    else if (")]}".includes(c) && --deep < 0) {
+      if (!commas.length) return new Set();
+      const second = text.slice(commas[0]! + 1, commas[1] ?? k).trim();
+      // `(p, { edge, open: o }) => …`
+      const picked = /^\{([\w$\s:,]*)\}$/.exec(second)?.[1]!.split(",").map((part) => part.split(":")[0]!.trim()).filter(Boolean);
+      if (picked) return new Set(picked);
+      if (!/^[A-Za-z_$][\w$]*$/.test(second)) return HERE;
+      // Every time it is named after that, one thing must be taken from it.
+      const found = new Set<string>();
+      for (const part of text.slice(k + 1).split(new RegExp(`(?<![\\w$])${second.replaceAll("$", "\\$")}(?![\\w$])`)).slice(1)) {
+        const name = /^\s*\??\.\s*([A-Za-z]+)(?![\w$])/.exec(part)?.[1];
+        if (!name || !HERE.has(name)) return HERE;
+        found.add(name);
+      }
+      return found;
+    }
   }
-  return false;
+  return HERE;
 }
 
-/** Marks the pixels that are far from the one beside them, in colour, finish or glow. */
-function edgesOf(size: number, places: Int32Array, spot: Int32Array, tones: Uint8Array, finishes: Uint8Array, glows: Uint8Array): Uint8Array {
-  const edges = new Uint8Array(size * size);
-  const far = (x: number, most: number) => x > most || x < -most;
-  const apart = (a: number, b: number) =>
-    far(tones[a]! - tones[b]!, 20) || far(tones[a + 1]! - tones[b + 1]!, 20) || far(tones[a + 2]! - tones[b + 2]!, 20) ||
-    far(finishes[a]! - finishes[b]!, 40) || far(finishes[a + 1]! - finishes[b + 1]!, 40) || far(finishes[a + 2]! - finishes[b + 2]!, 40) ||
-    glows[a] !== glows[b] || glows[a + 1] !== glows[b + 1] || glows[a + 2] !== glows[b + 2];
-  for (let k = 0; k < places.length; k += 2) {
-    const to = places[k]!;
-    if (to % size < size - 1 && spot[to + 1]! >= 0 && apart(to * 3, to * 3 + 3)) edges[to] = edges[to + 1] = 1;
-    if (to + size < spot.length && spot[to + size]! >= 0 && apart(to * 3, (to + size) * 3)) edges[to] = edges[to + size] = 1;
-  }
-  return edges;
+/** From 0 to 1 as a byte, in steps of a fiftieth, which nobody sees and which pack to half the size. */
+const fiftieth = (x: number): number => Math.round(Math.min(Math.max(Math.round(x * 50) / 50, 0), 1) * 255);
+const wrapped = (x: number, n: number): number => Math.min(Math.floor((x - Math.floor(x)) * n), n - 1);
+const pixelAt = (p: Pixels, u: number, v: number): number => (wrapped(1 - v, p.height) * p.width + wrapped(u, p.width)) * 4;
+/** How high a picture of bumps stands at a place, between its pixels. */
+function heightAt({ size, high }: { size: number; high: Float32Array }, u: number, v: number): number {
+  const [x, y] = [u * size - 0.5, (1 - v) * size - 0.5];
+  const [i, j] = [Math.floor(x), Math.floor(y)];
+  const there = (i: number, j: number) => high[Math.min(Math.max(j, 0), size - 1) * size + Math.min(Math.max(i, 0), size - 1)]!;
+  const above = there(i, j) + (there(i + 1, j) - there(i, j)) * (x - i);
+  return above + (there(i, j + 1) + (there(i + 1, j + 1) - there(i, j + 1)) * (x - i) - above) * (y - j);
 }
 
-/** Light as a stored value. The darkest colours change fastest, so they are worked out. */
-const stored = (x: number): number =>
-  x >= 1 ? 255 : x <= 0 ? 0 : x < 0.02 ? Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055)) : STORED[Math.round(x * 4096)]!;
+type Pictures = { image?: Pixels | undefined; finish?: Pixels | undefined; shine?: Pixels | undefined; bumps?: { size: number; high: Float32Array } | undefined };
+/** Where the numbers of a place have what was asked for, or -1. */
+interface Spots { NORMAL: number; COLORS: number; EDGE: number; OLD: number; OPEN: number }
+const NOWHERE: Point = [0, 0, 0];
+/** The pixels that a script paints, and what it made of each. A class of its own, so that what the computer learns about its functions
+ * from one paint holds for the next. */
+class Painted {
+  /** What the script makes of one place: colour, glow, rough, metal and raised. */
+  readonly made = new Float64Array(9);
+  readonly inks: Float32Array;
+  readonly tones: Uint8Array;
+  readonly finishes: Uint8Array;
+  readonly glows: Uint8Array;
+  readonly high: Float32Array;
+  rougher: boolean;
+  glowing: boolean;
+  bumpy: boolean;
+  /** The material and its pictures that the last place had, and the last colour that was a word. */
+  #of = -1;
+  #m: Material = materials[0]!;
+  #had: Pictures = {};
+  #full: [number, number, number] = [1, 1, 1];
+  #word = "";
+  #ink: readonly number[] = NOWHERE;
+  readonly #bright: number;
+  readonly #old: Map<number, Pictures>;
+  readonly #base: Map<number, [number, number, number]>;
+  readonly #at: Spots;
+  readonly #tint: readonly number[];
+  readonly #f: (p: Point, here: Here) => Ink;
+  readonly #alone: boolean;
+  constructor(n: number, has: { rougher: boolean; glowing: boolean; bumpy: boolean }, bright: number, old: Map<number, Pictures>, base: Map<number, [number, number, number]>, at: Spots, tint: readonly number[], f: (p: Point, here: Here) => Ink, alone: boolean) {
+    this.inks = new Float32Array(n * 3);
+    this.tones = new Uint8Array(n * 3);
+    this.finishes = new Uint8Array(n * 3).fill(255);
+    this.glows = new Uint8Array(n * 3);
+    this.high = new Float32Array(n);
+    ({ rougher: this.rougher, glowing: this.glowing, bumpy: this.bumpy } = has);
+    this.#bright = bright;
+    this.#old = old;
+    this.#base = base;
+    this.#at = at;
+    this.#tint = tint;
+    this.#f = f;
+    this.#alone = alone;
+  }
+  #on(of: number): void {
+    this.#of = of;
+    this.#m = materials[of]!;
+    this.#had = this.#old.get(of)!;
+    this.#full = this.#base.get(of)!;
+  }
+  /** Asks the script about a place, whose numbers start at `at`. */
+  ink(under: Float64Array, at: number, of: number): void {
+    if (of !== this.#of) this.#on(of);
+    const m = this.#m;
+    const { image, finish, shine, bumps } = this.#had;
+    const { NORMAL, COLORS, EDGE, OLD, OPEN } = this.#at;
+    const made = this.made;
+    let [red, green, blue] = COLORS < 0 ? [this.#tint[0]!, this.#tint[1]!, this.#tint[2]!] : [under[at + COLORS]!, under[at + COLORS + 1]!, under[at + COLORS + 2]!];
+    let [gr, gg, gb] = m.glow;
+    let { rough, metal } = m;
+    let raised = 0;
+    if (OLD >= 0) {
+      const [u, v] = [under[at + OLD]!, under[at + OLD + 1]!];
+      if (image) {
+        const o = pixelAt(image, u, v);
+        red *= LIGHT[image.rgba[o]!]!;
+        green *= LIGHT[image.rgba[o + 1]!]!;
+        blue *= LIGHT[image.rgba[o + 2]!]!;
+      }
+      if (finish) {
+        const o = pixelAt(finish, u, v);
+        rough = (rough * finish.rgba[o + 1]!) / 255;
+        metal = (metal * finish.rgba[o + 2]!) / 255;
+      }
+      if (shine) {
+        const o = pixelAt(shine, u, v);
+        gr *= LIGHT[shine.rgba[o]!]!;
+        gg *= LIGHT[shine.rgba[o + 1]!]!;
+        gb *= LIGHT[shine.rgba[o + 2]!]!;
+      }
+      if (bumps) raised = heightAt(bumps, u, v);
+    }
+    const p: Point = [under[at]!, under[at + 1]!, under[at + 2]!];
+    const picked = this.#alone
+      ? (this.#f as (p: Point) => Ink)(p)
+      : this.#f(p, {
+          color: [red, green, blue], normal: NORMAL < 0 ? NOWHERE : [under[at + NORMAL]!, under[at + NORMAL + 1]!, under[at + NORMAL + 2]!],
+          edge: EDGE < 0 ? 0 : under[at + EDGE]!, hollow: EDGE < 0 ? 0 : under[at + EDGE + 1]!, open: OPEN < 0 ? 1 : under[at + OPEN]!, rough, metal, material: m,
+        });
+    let color: Color | undefined | void;
+    if (typeof picked === "object" && !Array.isArray(picked)) {
+      const ink = picked as Exclude<Ink, Color | undefined | void>;
+      color = ink.color;
+      if (ink.rough !== undefined || ink.metal !== undefined) this.rougher = true;
+      rough = ink.rough ?? rough;
+      metal = ink.metal ?? metal;
+      if (ink.bump) {
+        raised += ink.bump;
+        this.bumpy = true;
+      }
+      if (ink.glow) {
+        const glow = linear(ink.glow);
+        gr = glow[0] * this.#bright;
+        gg = glow[1] * this.#bright;
+        gb = glow[2] * this.#bright;
+        this.glowing = true;
+      }
+    } else color = picked as Color | undefined | void;
+    if (color) {
+      if (color !== this.#word) {
+        this.#ink = linear(color);
+        // A list can be filled anew by the script, and a word never.
+        this.#word = typeof color === "string" ? color : "";
+      }
+      red = this.#ink[0]!;
+      green = this.#ink[1]!;
+      blue = this.#ink[2]!;
+    }
+    made[0] = red;
+    made[1] = green;
+    made[2] = blue;
+    made[3] = gr;
+    made[4] = gg;
+    made[5] = gb;
+    made[6] = rough;
+    made[7] = metal;
+    made[8] = raised;
+  }
+  first(k: number, under: Float64Array, at: number, of: number): void {
+    this.ink(under, at, of);
+    this.high[k] = this.made[8]!;
+    this.keep(k, of, this.made);
+  }
+  keep(k: number, of: number, made: Float64Array): void {
+    if (of !== this.#of) this.#on(of);
+    const full = this.#full;
+    const o = k * 3;
+    for (let q = 0; q < 3; q++) {
+      const c = Math.min(Math.max(made[q]!, 0), 1);
+      this.inks[o + q] = c;
+      this.tones[o + q] = stored(this.inks[o + q]!);
+      if (c > full[q]!) full[q] = c;
+      const glow = made[3 + q]!;
+      if (glow) this.glows[o + q] = stored(glow / this.#bright);
+      else this.glows[o + q] = 0;
+    }
+    this.finishes[o + 1] = fiftieth(made[6]!);
+    this.finishes[o + 2] = fiftieth(made[7]!);
+  }
+  /** Marks those that are far from the one beside them, in colour, finish or glow. */
+  edges(size: number, places: Int32Array, spot: Int32Array): Uint8Array {
+    const { tones, finishes, glows } = this;
+    const edges = new Uint8Array(places.length / 2);
+    const far = (x: number, most: number) => x > most || x < -most;
+    const apart = (a: number, b: number) =>
+      far(tones[a]! - tones[b]!, 20) || far(tones[a + 1]! - tones[b + 1]!, 20) || far(tones[a + 2]! - tones[b + 2]!, 20) ||
+      far(finishes[a]! - finishes[b]!, 40) || far(finishes[a + 1]! - finishes[b + 1]!, 40) || far(finishes[a + 2]! - finishes[b + 2]!, 40) ||
+      glows[a] !== glows[b] || glows[a + 1] !== glows[b + 1] || glows[a + 2] !== glows[b + 2];
+    for (let k = 0; k < edges.length; k++) {
+      const to = places[k * 2]!;
+      if (to % size < size - 1 && places[k * 2 + 2] === to + 1 && apart(k * 3, k * 3 + 3)) edges[k] = edges[k + 1] = 1;
+      const below = to + size < spot.length ? spot[to + size]! - 1 : -1;
+      if (below >= 0 && apart(k * 3, below * 3)) edges[k] = edges[below] = 1;
+    }
+    return edges;
+  }
+}
+
+/** Light as a stored value. */
+const stored = (x: number): number => (x >= 1 ? 255 : x <= 0 ? 0 : x < 0.02 ? DARK[Math.round(x * 204800)]! : STORED[Math.round(x * 4096)]!);
 
 /** Between two colours: 0 is all `a`, 1 is all `b`. */
 export function mix(a: Color, b: Color, amount: number): Mixed {
@@ -1776,9 +1903,35 @@ function grain(x: number, y: number, z: number, seed: number): number {
 }
 const ease = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 
+/** The last cell of the grid that each kind of noise was in, for the next place is mostly in the same one: its size and seed, then for each of
+ * its three parts which cell, and four corners by y and z, each followed by how much more the one beside it along x has. */
+interface Cloud { size: number; seed: number; cells: Float64Array; corners: Float64Array }
+const clouds: Cloud[] = [];
+let oldest = 0;
+function cloudOf(size: number, seed: number): Cloud {
+  for (let k = 0; k < clouds.length; k++) if (clouds[k]!.size === size && clouds[k]!.seed === seed) return clouds[k]!;
+  const made = { size: need("noise", "size", size, 1e-9), seed, cells: new Float64Array(9).fill(NaN), corners: new Float64Array(24) };
+  clouds[oldest] = made;
+  oldest = (oldest + 1) % 16;
+  return made;
+}
+function entered(c: Cloud, part: number, i: number, j: number, l: number): void {
+  c.cells[part * 3] = i;
+  c.cells[part * 3 + 1] = j;
+  c.cells[part * 3 + 2] = l;
+  for (let q = 0; q < 4; q++) {
+    const [y, z] = [j + (q & 1), l + (q >> 1)];
+    const here = grain(i, y, z, c.seed);
+    c.corners[part * 8 + q * 2] = here;
+    c.corners[part * 8 + q * 2 + 1] = grain(i + 1, y, z, c.seed) - here;
+  }
+}
+
 /** Cloudy chance, from 0 to 1, in blotches about `size` metres across. `[x, y * 0.1, z]` as the place stretches it into grain. */
 export function noise(p: Point, size = 0.1, seed = 0): number {
-  let scale = 1 / need("noise", "size", size, 1e-9);
+  const cloud = cloudOf(size, seed);
+  const { cells, corners } = cloud;
+  let scale = 1 / size;
   let sum = 0;
   let part = 1;
   for (let k = 0; k < 3; k++) {
@@ -1788,17 +1941,15 @@ export function noise(p: Point, size = 0.1, seed = 0): number {
     const i = Math.floor(x);
     const j = Math.floor(y);
     const l = Math.floor(z);
+    if (i !== cells[k * 3] || j !== cells[k * 3 + 1] || l !== cells[k * 3 + 2]) entered(cloud, k, i, j, l);
     const fx = ease(x - i);
     const fy = ease(y - j);
     const fz = ease(z - l);
-    const a = grain(i, j, l, seed);
-    const b = grain(i, j + 1, l, seed);
-    const c = grain(i, j, l + 1, seed);
-    const d = grain(i, j + 1, l + 1, seed);
-    const e = a + (grain(i + 1, j, l, seed) - a) * fx;
-    const f = b + (grain(i + 1, j + 1, l, seed) - b) * fx;
-    const g = c + (grain(i + 1, j, l + 1, seed) - c) * fx;
-    const h = d + (grain(i + 1, j + 1, l + 1, seed) - d) * fx;
+    const o = k * 8;
+    const e = corners[o]! + corners[o + 1]! * fx;
+    const f = corners[o + 2]! + corners[o + 3]! * fx;
+    const g = corners[o + 4]! + corners[o + 5]! * fx;
+    const h = corners[o + 6]! + corners[o + 7]! * fx;
     const near = e + (f - e) * fy;
     sum += (near + (g + (h - g) * fy - near) * fz) * part;
     part /= 2;

@@ -3,7 +3,7 @@ namespace flesh
 /// Lays it out and checks that every pixel belongs to one place: the faces' areas in the picture add up to what is covered.
 priv fn lies_flat(m: Mesh, size: u64) -> bool {
     let out = Block.new()
-    unwrap(m, size, 0.02, false, 0, [], mut out)
+    unwrap(m, size, 0.02, false, ALL_OF_IT, [], mut out)
     let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 1 }
     let made = r.mesh()
     let covered = ((out.i.len() - r.iat) / 2).to_f64()
@@ -48,7 +48,7 @@ test "a picture covers a box, a ball, a ring and a spiral, no place twice" {
 /// The pixels that show each of two parts: the faces below `split`, and the rest.
 priv fn room(m: Mesh, split: u64, even: bool) -> (u64, u64) {
     let out = Block.new()
-    unwrap(m, 256, 0.02, even, 0, [], mut out)
+    unwrap(m, 256, 0.02, even, ALL_OF_IT, [], mut out)
     let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 1 }
     let _made = r.mesh()
     let got = (0u64, 0u64)
@@ -74,12 +74,11 @@ test "a part buried in another gets next to no room" {
 }
 
 test "the lines between the facets of a round body are no edges, and its rims are" {
-    let sheet = Sheet.of(lathe([0.0, 0.0, 0.3, 0.0, 0.3, 1.0, 0.0, 1.0], 12, false), 256, 0.03, false, 0, [], Cards.none())
+    let sheet = Sheet.of(lathe([0.0, 0.0, 0.3, 0.0, 0.3, 1.0, 0.0, 1.0], 12, false), 256, 0.03, false, ALL_OF_IT, [], Cards.none())
     let most = 0.0f64
     let rim = 0.0f64
-    for k in 0..(256 * 256u64) {
-        if sheet.seen[k] == 0u32 { continue }
-        let u = sheet.at(k)
+    for i in 0..sheet.pixels.len() {
+        let u = sheet.at(i)
         if u.p.y > 0.1 && u.p.y < 0.9 { most = greater(most, u.edge + u.hollow) } else { rim = greater(rim, u.edge) }
     }
     assert most < 0.02
@@ -96,7 +95,7 @@ priv fn pieces_with(jump: f64) -> u64 {
     m.face([0u64, 2u64, 3u64, 1u64])
     m.face([2u64, 4u64, 5u64, 3u64])
     m.layers.push(Layer { id: COLOR, on: ON_FACE, width: 3, mixes: true, data: [0.5, 0.5, 0.5, 0.5 + jump, 0.5, 0.5] })
-    let sheet = Sheet.of(m, 64, 0.02, false, 0, [], Cards.none())
+    let sheet = Sheet.of(m, 64, 0.02, false, ALL_OF_IT, [], Cards.none())
     let most = 0u64
     for k in sheet.chart { most = std.num.max(most, k.to_u64()) }
     most
@@ -123,13 +122,34 @@ priv fn crumbs(count: u64) -> Mesh {
 
 test "a piece far smaller than a pixel still has one of its own" {
     let m = crumbs(200)
-    let sheet = Sheet.of(m, 256, 0.02, false, 0, [], Cards.none())
+    let sheet = Sheet.of(m, 256, 0.02, false, ALL_OF_IT, [], Cards.none())
     assert sheet.crowd == 0
     let has = Vec.filled<bool>(m.faces(), false)
-    for k in 0..(256 * 256u64) { if sheet.seen[k] != 0u32 { has[sheet.face(k)] = true } }
+    for i in 0..sheet.pixels.len() { has[sheet.face(i)] = true }
     for f in has { assert f }
 }
 
 test "a picture too small for all the pieces says how many there are" {
-    assert Sheet.of(crumbs(200), 64, 0.02, false, 0, [], Cards.none()).crowd == 206
+    assert Sheet.of(crumbs(200), 64, 0.02, false, ALL_OF_IT, [], Cards.none()).crowd == 206
+}
+
+test "blended pixels are as open as when each is asked" {
+    // A spool that stands on a slab: a soft shade around it, on a flat face.
+    let m = lathe([0.0, 0.0, 0.3, 0.0, 0.5, 0.5, 0.3, 1.0, 0.0, 1.0], 24, false)
+    let slab = box(3.0, 0.2, 3.0)
+    let from = m.verts()
+    for v in 0..slab.verts() { m.vert(slab.at(v).sub(v3(0.0, 0.1, 0.0))) }
+    for f in 0..slab.faces() { m.face([slab.corners[c] + from for c in slab.starts[f]..slab.starts[f + 1]]) }
+    let sheet = Sheet.of(m, 256, 0.03, false, ALL_OF_IT, [], Cards.none())
+    let off = 0.03
+    let sky = Sky.around(m, sheet.tri, Vec.filled<bool>(sheet.tri.len() / 3, false), Holes.none())
+    let asks = Asks.new(v3(0.0, 0.0, 0.0), off)
+    for i in 0..sheet.pixels.len() {
+        let u = sheet.at(i)
+        asks.push(u.p, u.n.unit())
+    }
+    let true_ones = sky.each(asks, off)
+    let sum = 0.0f64
+    for i in 0..sheet.pixels.len() { sum = sum + (lesser(true_ones[i].to_f64(), 1.0) - sheet.at(i).open).abs() }
+    assert sum / sheet.pixels.len().to_f64() < 0.03
 }

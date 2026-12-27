@@ -38,7 +38,15 @@ interface Exports {
   blood_alloc(size: number, align: number): number;
   blood_free(at: number, size: number): void;
   flesh_call(op: number, f: number, fn: number, i: number, inn: number): number;
-  [maths: `flesh_${string}`]: (...x: number[]) => number;
+  flesh_sin(x: number): number;
+  flesh_cos(x: number): number;
+  flesh_tan(x: number): number;
+  flesh_asin(x: number): number;
+  flesh_acos(x: number): number;
+  flesh_exp(x: number): number;
+  flesh_ln(x: number): number;
+  flesh_pow(x: number, y: number): number;
+  flesh_atan2(y: number, x: number): number;
 }
 
 let module: WebAssembly.Module | undefined;
@@ -160,5 +168,18 @@ export function call(what: number, floats: ArrayLike<number>, ints: ArrayLike<nu
   return answer;
 }
 
+type Maths = "sin" | "cos" | "tan" | "asin" | "acos" | "exp" | "ln" | "pow" | "atan2";
+/** A paint function calls these millions of times, so each is written out: a call through a name costs more than the maths. */
+const MATHS: { [name in Maths]: (x: number, y?: number) => number } = {
+  sin: (x) => (live ?? kernel()).flesh_sin(x),
+  cos: (x) => (live ?? kernel()).flesh_cos(x),
+  tan: (x) => (live ?? kernel()).flesh_tan(x),
+  asin: (x) => (live ?? kernel()).flesh_asin(x),
+  acos: (x) => (live ?? kernel()).flesh_acos(x),
+  exp: (x) => (live ?? kernel()).flesh_exp(x),
+  ln: (x) => (live ?? kernel()).flesh_ln(x),
+  pow: (x, y) => (live ?? kernel()).flesh_pow(x, y!),
+  atan2: (x, y) => (live ?? kernel()).flesh_atan2(x, y!),
+};
 /** The kernel's own maths, the same on every computer. */
-export const maths = (name: string) => (...x: number[]): number => kernel()[`flesh_${name}`]!(...x);
+export const maths = (name: Maths) => MATHS[name];

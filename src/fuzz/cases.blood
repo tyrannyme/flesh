@@ -522,8 +522,9 @@ fn judge_drape(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> str {
 
 fn judge_unwrap(mut d: Dice, m: flesh.Mesh) -> str {
     let size = [64u64, 128, 256][d.pick(3)]
-    let less = if d.pick(4) == 0 { d.pick(2) } else { 2 }
-    let sheet = flesh.Sheet.of(m, size, About.of(m).big * 0.02, d.pick(2) == 1, less, [], flesh.Cards.none())
+    let wants = if d.pick(4) == 0 { [31u64, 16][d.pick(2)] } else { 0 }
+    let sheet = flesh.Sheet.of(m, size, About.of(m).big * 0.02, d.pick(2) == 1, wants, [], flesh.Cards.none())
+    if sheet.crowd > 0 { return "refused: more patches than fit" }
     let out = sheet.mesh
     let why = unsound(out)
     if why.len() > 0 { return why }
@@ -532,6 +533,13 @@ fn judge_unwrap(mut d: Dice, m: flesh.Mesh) -> str {
     if out.find(flesh.UV) is .Some(l) { at = l } else { return "no places" }
     let uv = out.layers[at].data.clone()
     for x in uv { if x < 0.0 || x > 1.0 { return "a place outside the picture" } }
+    if wants != 0 {
+        for i in 0..sheet.pixels.len() {
+            let u = sheet.at(i)
+            if !(u.open >= 0.0 && u.open <= 1.0) { return "a place is more than open, or less than shut" }
+            if !(u.edge >= 0.0 && u.edge <= 1.0 && u.hollow >= 0.0 && u.hollow <= 1.0) { return "an edge or a hollow out of bounds" }
+        }
+    }
     // Every triangle over every pixel, by its places alone.
     let tri = m.triangles()
     let first = Vec.filled<u64>(size * size, flesh.NONE)
@@ -561,7 +569,6 @@ fn judge_unwrap(mut d: Dice, m: flesh.Mesh) -> str {
                     first[k] = t
                     continue
                 }
-                if sheet.fine == 0.0 { return "refused: more patches than fit" }
                 if owner[tri[first[k] * 3]] == owner[a] { return "a face lies on itself" }
                 // Neighbours may fold over by a hair: the same place, or as good as.
                 let p = m.corner(a).mul(1.0 - s - q).add(m.corner(b).mul(s)).add(m.corner(c).mul(q))
