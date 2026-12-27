@@ -39,7 +39,7 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
   part turns around the origin it was made on, which moved along with it: for a box, its middle. So a lid or a handle needs a `.pivot`,
   and a wheel doesn't. The printed line of each part says where it `turns at`. To pose a part in the script, use `.turn(axis, degrees, about)`: `join(sleeve, hand).turn("z", 25, shoulder)`.
 - The same script always gives the same file. `Math.random` is refused: `const chance = random(7)`, then `chance()` gives
-  numbers from 0 to 1.
+  numbers from 0 to 1, and `chance(-20, 20)` from -20 to 20.
 
 ## Shapes
 
@@ -176,6 +176,17 @@ const crown = join(hang(1, 2.1, 0.6).around(12), hang(0.8, 2.3, 1.2).around(9).s
 The card shows what the twig shows from the front, on both sides. A few big leaves with air between them read best. The fold keeps it from being
 a line from the side, and `faces`, across and along, are what it bends at. `.lit()` comes last, on all cards at once: it lights the crown as one soft form, or as the one
 you give, `.lit(ball(1.4).up(2))`. Put a plain dark ball inside where the sky shows through. All copies share one picture, after `finish` too.
+**Ivy lies on its wall.** Model a sprig that hangs down: five to nine broad leaves in two or three greens, turned to both sides of a thin stem. Lay its card
+on a plain shape as large as the wall, not on the stones themselves, or it sinks into every gap:
+
+```ts
+const wall = box(0.94, 2.44, 0.74).round(0.05).up(1.2);
+const ivy = Array.from({ length: 40 }, (_, k) => sprig.scale(chance(0.7, 1.1)).lean(chance(-30, 30)).onto(wall, [chance(-0.4, 0.4), chance(0.4, 2.2), 1], 0.004 + (k % 6) * 0.003));
+```
+
+**A fern is a crown of fronds.** One frond has 20 to 30 pairs of narrow leaflets close together, longest a third of the way up and short at the tip. Hang it with
+`along` in two or three rings from one brown heart: the outer ones long and bent to the ground, the inner ones short and upright.
+
 Where each leaf counts, as on a palm, a water lily or a flower, model it with `plate`. A calm tree far off, or one of plain
 rounded clumps, needs no leaves at all: a few balls grown together.
 

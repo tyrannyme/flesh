@@ -1701,14 +1701,21 @@ export function mesh(points: readonly Point[], faces: readonly (readonly number[
   return new Shape({ co: Float64Array.from(points.flat()), starts, corners: Int32Array.from(faces.flat()), layers: [] });
 }
 
-/** Repeatable chance: the same seed gives the same numbers. Call the result for the next one, 0 to 1. */
-export function random(seed: number): () => number {
+/** Repeatable chance: the same seed gives the same numbers. Call the result for the next one: `r()` is 0 to 1, `r(3)` is 0 to 3 and
+ * `r(-20, 20)` lies between the two. */
+export function random(seed: number): (from?: number, to?: number) => number {
   let s = seed | 0;
-  return () => {
+  return (...range: (number | undefined)[]) => {
     s = (s + 0x6d2b79f5) | 0;
     let t = Math.imul(s ^ (s >>> 15), 1 | s);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    const x = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    const [from, to] = range;
+    // map() hands over three things, and Array.from() nothing and a number: neither is a range.
+    if (range.length > 2 || from === undefined) return x;
+    const [low, high] = to === undefined ? [0, from] : [from, to];
+    if (!Number.isFinite(low) || !Number.isFinite(high)) throw new Error(`random: ${low} to ${high} is no range. Write r(-20, 20).`);
+    return low + (high - low) * x;
   };
 }
 

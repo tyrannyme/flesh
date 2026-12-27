@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as words from "../src/ts/index.ts";
-import { ball, box, curve, drum, finish, join, loft, mesh, rock, tube } from "../src/ts/index.ts";
+import { ball, box, curve, drum, finish, join, loft, mesh, random, rock, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { MATERIAL } from "../src/ts/kernel.ts";
 import { unpng } from "../src/ts/png.ts";
@@ -180,4 +180,13 @@ test("a picture too small for every piece is refused, or made larger when nobody
   const tiles = join(...Array.from({ length: 400 }, (_, k) => box(0.02, 0.02, 0.02).at((k % 20) * 0.05, 0, Math.floor(k / 20) * 0.05)));
   assert.throws(() => finish(tiles, 0.3, { size: 128 }), /finish: the surface falls into 2,400 flat pieces.*size: 512/);
   assert.throws(() => tiles.paint(() => "#ff0000", 128), /paint: the surface falls into 2,400 flat pieces/);
+});
+
+test("chance takes a range, and is the same with or without one", () => {
+  const [a, b, c] = [random(7), random(7), random(7)];
+  const plain = Array.from({ length: 50 }, a);
+  assert.deepEqual([...plain].map(b), plain);
+  for (const x of plain) assert.equal(c(-20, 20), -20 + 40 * x);
+  assert.ok(random(1)(3) <= 3);
+  assert.throws(() => random(1)(0, NaN), /no range/);
 });
