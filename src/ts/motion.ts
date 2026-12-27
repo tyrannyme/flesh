@@ -184,7 +184,7 @@ function grown(part: Part, amounts: readonly number[] | undefined): Shape {
 }
 
 /** What a track says at a moment. */
-function moment(t: Track, seconds: number): number[] {
+export function moment(t: Track, seconds: number): number[] {
   const wide = t.values.length / t.times.length;
   let k = 0;
   while (k + 1 < t.times.length && seconds >= t.times[k + 1]!) k++;
