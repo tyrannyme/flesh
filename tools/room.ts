@@ -1,12 +1,11 @@
 // Waits until a quarter of the computer's memory is free, then goes on. Heavy work takes turns, half a minute apart, so that two that
-// waited for the same room don't both take it. `node tools/room.ts COMMAND…` waits, then runs the command.
+// waited for the same room don't both take it. With room for two, a few seconds are enough. `node tools/room.ts COMMAND…` waits, then runs the command.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const TURN = path.join(os.tmpdir(), "flesh-room");
-const APART = 30_000;
 const nap = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** What can be used without pushing anything else out. On Linux that is more than what is free. */
@@ -16,9 +15,9 @@ function available(): number {
 }
 
 /** Takes the next turn, unless somebody took one just now. */
-function turn(): boolean {
+function turn(apart: number): boolean {
   try {
-    if (Date.now() - fs.statSync(TURN).mtimeMs < APART) return false;
+    if (Date.now() - fs.statSync(TURN).mtimeMs < apart) return false;
     fs.rmdirSync(TURN);
   } catch {}
   try {
@@ -35,12 +34,12 @@ export async function room(): Promise<void> {
   // Memory comes and goes from one second to the next, so the least of some readings counts.
   const steady = async () => {
     let least = available();
-    for (let k = 0; k < 5 && least >= need; k++) await nap(1_000), (least = Math.min(least, available()));
+    for (let k = 0; k < 5 && least >= need; k++) await nap(700), (least = Math.min(least, available()));
     return least;
   };
   for (let said = false; ; said = true) {
     const has = await steady();
-    if (has >= need && turn()) return;
+    if (has >= need && turn(has >= need * 2 ? 3_000 : 30_000)) return;
     if (!said) console.error(has < need ? `Waiting for memory: ${gb(has)} GB of the ${gb(need)} needed.` : "Waiting for its turn.");
     await nap(has < need ? 10_000 + Math.random() * 5_000 : 2_000 + Math.random() * 2_000);
   }
