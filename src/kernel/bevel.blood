@@ -122,17 +122,29 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
             }
         }
         for t in turned {
-            found = true
             // One narrow place at the rim of a large face is no reason to take the rounding off all of it, unless that place isn't
-            // where it turns.
+            // where it turns. A face that nothing is taken off was as twisted before.
+            let some = false
             if pass < LOCAL {
-                for k in 0u64..3u64 { less[made.from_ring[made.out.mesh.corners[tris[t * 3 + k]]]] = true }
-            } else {
-                let f = made.out.from_face[owner[tris[t * 3]]]
-                for c in m.starts[f]..m.starts[f + 1] { less[g.ring_of[c]] = true }
+                for k in 0u64..3u64 {
+                    let r = made.from_ring[made.out.mesh.corners[tris[t * 3 + k]]]
+                    if room[r] == 0.0 { continue }
+                    less[r] = true
+                    some = true
+                }
             }
+            if !some {
+                let f = made.out.from_face[owner[tris[t * 3]]]
+                for c in m.starts[f]..m.starts[f + 1] {
+                    if room[g.ring_of[c]] == 0.0 { continue }
+                    less[g.ring_of[c]] = true
+                    some = true
+                }
+            }
+            if some { found = true }
         }
         for v in folded {
+            if room[made.from_ring[v]] == 0.0 { continue }
             found = true
             less[made.from_ring[v]] = true
         }
