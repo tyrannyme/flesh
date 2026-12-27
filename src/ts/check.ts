@@ -54,8 +54,9 @@ export function kitOf(parts: Part[]): Part[] | undefined {
   return each.every((a, i) => each.every((b, j) => i === j || between(a, b) > big * 0.002)) ? full : undefined;
 }
 
-/** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
-function faults(all: { name: string; shape: Shape }[], n: (x: number) => string): string[] {
+/** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. `stands` says how far above the lowest point
+ * a piece of a kit begins, when that was said already. */
+function faults(all: { name: string; shape: Shape }[], n: (x: number) => string, stands: (part: string) => number | undefined): string[] {
   const { mesh } = join(...all.map((p) => p.shape));
   const ends: number[] = [];
   for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
@@ -78,6 +79,8 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
     const [gap, at] = [r.num(), spot()];
     const above = r.num();
     const [low, high] = [spot(), spot()];
+    const from = stands(of);
+    if (from !== undefined && Math.abs(above - from) < 1e-3 * Math.max(...high.map((x, a) => x - low[a]!), from)) continue;
     const middle = place(low.map((l, a) => (l + high[a]!) / 2));
     const rest = near < 0 ? "" : ` The nearest is ${part(near) === of ? "the rest of it" : part(near)}, ${n(gap)} away at ${place(at)}.`;
     air.push(`${pieces === 1 ? "A piece" : `${pieces} pieces`} of ${of} around ${middle} hang${pieces === 1 ? "s" : ""} in the air, ${n(above)} above the ground.${rest} Make them meet.`);
@@ -196,18 +199,26 @@ export function check(parts: Part[]): Report {
   const n = (x: number) => `${metres(x, big)} m`;
   // The clear rim of a card may go below the ground: nobody sees it.
   const rim = all.some(({ shape }) => shape.bounds.low[1] === low[1] && shape.mesh.layers.find((l) => l.id === MATERIAL)?.data.some((k) => cutOut(materials[k]!)));
-  if (Math.abs(low[1]!) > big * (rim ? 0.02 : 0.005)) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
+  const kit = kitOf(parts);
+  const begins = new Map((kit ?? []).map((p) => [p.name, Math.min(...flat([p]).map((q) => q.shape.bounds.low[1]))]));
+  // Pieces of a kit at different heights: the one that is off is named, not all the others.
+  const uneven = Math.max(...begins.values()) - Math.min(...begins.values()) > big * 0.002;
+  if (uneven) {
+    for (const [name, y] of begins)
+      if (Math.abs(y) > big * 0.002)
+        notes.push(`${name} begins ${n(Math.abs(y))} ${y < 0 ? "below" : "above"} the ground, and each piece of a kit stands on it. ${y < 0 ? `Lift it: .up(${metres(-y, big)}).pivot(x, ${metres(-y, big)}, z) stands there and still turns and snaps at the height it had.` : "Put it down."}`);
+  } else if (Math.abs(low[1]!) > big * (rim ? 0.02 : 0.005)) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
   for (const { shape } of all) {
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
   }
-  if (kitOf(parts)) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
+  if (kit) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
   else if (all.length > 1)
     for (const [i, { name, shape }] of all.entries()) {
       const gap = Math.min(...all.map(({ shape: other }, j) => (i === j ? Infinity : between(shape.bounds, other.bounds))));
       if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
     }
-  notes.push(...faults(all, n), ...cardNotes(all, Math.hypot(...size), n));
+  notes.push(...faults(all, n, (part) => (uneven ? begins.get(part.split(".")[0]!)! - low[1]! : undefined)), ...cardNotes(all, Math.hypot(...size), n));
   const ideas: string[] = [];
   const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
   const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));

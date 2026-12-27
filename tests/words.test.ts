@@ -69,6 +69,16 @@ test("what a paint function can ask for is read from its text, and in doubt it i
   assert.equal(asked(Math.max as never), all);
 });
 
+test("a kit whose floor lies too low hears about the floor, not about every wall", () => {
+  const kit = (floor: number, hat = 0) => check(partsOf({ floor: box(2, 0.2, 2).up(0.1 + floor).left(3), wall: join(box(2, 3, 0.3).up(1.5), box(0.2, 0.2, 0.2).up(3.1 + hat)), pillar: box(0.5, 3, 0.5).up(1.5).right(3) }, "kit")).notes;
+  assert.deepEqual(kit(0).filter((s) => /ground|air/.test(s)), []);
+  const low = kit(-0.2).filter((s) => /ground|air/.test(s));
+  assert.equal(low.length, 1);
+  assert.match(low[0]!, /^floor begins 0\.2 m below the ground.*\.up\(0\.2\)/);
+  // What really hangs in the air is still said.
+  assert.match(kit(-0.2, 0.5).join("\n"), /wall around .* hangs in the air/);
+});
+
 test("a kit is known by its pieces, whatever parts they hold, and each piece fills a picture of its own", () => {
   const post = box(0.1, 0.4, 0.1).up(0.2);
   const gate = { base: post, bar: box(0.4, 0.05, 0.05).at(0.2, 0.3, 0) };

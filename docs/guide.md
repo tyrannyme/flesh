@@ -16,7 +16,8 @@ export default finish({ seat, legs, back }, 0.4);
 the back and from above. It prints the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.**
 
-Parts that all stand apart are a kit: its picture shows each piece from the front and the back.
+Parts that all stand apart are a kit: its picture shows each piece from the front and the back. Every piece stands on the ground, at y = 0, a floor
+tile too: `.pivot` keeps the height it is walked on.
 
 A `!` is a fault that shows in a game: a piece that hangs in the air, two surfaces in one place, a shell that is inside out.
 Each says where. Mend it, unless it is meant. Without faults it is sound, not finished: look at it, as the last point of this guide says.
@@ -272,7 +273,8 @@ paint: say `.wood()` too, and paint only the rest, or leave the word out and pai
 Without a size, `here` knows only `color`, `rough` and `metal`. With one, `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
 (1 out in the open, 0 deep inside), `rough` and `metal`. `mix(a, b, amount)` blends two
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1: mix two near colours with it, for strong clouds look like dirt. `here.material.name` says what is being painted, and
-`paint(model, f, 1024)` paints all the parts of a model in one picture. Keep it quiet: broad, soft changes read better in a game than speckles.
+`paint(model, f, 1024)` paints all the parts of a model in one picture. Keep it quiet: broad, soft changes read better in a game than speckles. A liquid most of all: soup, tea or water is one
+colour, a little darker where it is deep, with a few large drops or bubbles.
 Paint a marking with a hard switch, `y > 0.3 ? "#e8762c" : "#fff4e0"`: its edge is smoothed for you, and a blend of your own only blurs
 it. What stands out or cuts in is a shape, laid on with `.onto()`: the cuts in a loaf, a badge.
 
