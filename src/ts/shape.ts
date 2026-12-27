@@ -66,6 +66,8 @@ export interface Material {
   /** The colours, times `base`. Clear pixels are cut out where `cut` is set. */
   image?: Texture;
   cut?: boolean;
+  /** Glass by the clear pixels of its picture, as some finished files have it. */
+  pane?: boolean;
   /** Where light comes off differently: a normal map, a map of roughness (green) and metal (blue), and one of the glow. */
   bumps?: Texture;
   /** In red it may say how open a place is, which `shaded` turns on. */

@@ -119,3 +119,13 @@ test("an elbow that pokes out of its sleeve is told, and the hand at the open en
   assert.match(strays(model(0.2)).join(), /arm comes .* out through sleeve/);
   assert.doesNotMatch(strays(model(0.47)).join(), /out through/);
 });
+
+test("a belly that is shared out to the legs by hand is told when it is drawn out into points, and one left to its bones is not", () => {
+  const bones = { Body: { from: [0, 1, -0.6], to: [0, 1, 0.6] }, Leg: { on: "Body", from: [0, 0.9, 0.4], to: [0, 0, 0.4] } } as const;
+  const barrel = tube(Array.from({ length: 13 }, (_, k): Point => [0, 1, -0.7 + (1.4 * k) / 12]), 0.3, 16);
+  const leg = tube(Array.from({ length: 10 }, (_, k): Point => [0, k / 10, 0.4]), 0.1, 12);
+  const animal = join(barrel, leg).remesh(0.06);
+  const told = (body: typeof animal) => strays(moving({ body }, { bones, clips: { walk: { Leg: { 0: {}, 1: { turn: [40, 0, 0] } } } } })).filter((s) => s.includes("drawn out"));
+  assert.match(told(animal.follow(([, y, z]) => (y < 0.8 && z > -0.5 ? { Leg: 1 } : { Body: 1 })))[0] ?? "", /^In the clip walk, the skin of body is drawn out by .* follow different bones/);
+  assert.deepEqual(told(animal), []);
+});

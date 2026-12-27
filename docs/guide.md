@@ -258,7 +258,8 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 - A pose has `move` (metres), `turn` and `scale`. A bone turns around its `from`, and takes what hangs on it along.
 - Every point follows the bones near it. A limb needs a few rings of points around each joint to bend. `sword.follow("handR")` holds
   a part stiffly to one bone. `sleeve.follow(["Chest", "LeftUpperArm", "LeftLowerArm"])` bends a shape softly with those bones and no others: write it for sleeves,
-  robes, beards and hair, or they stick to what is beside them. `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say.
+  robes, beards and hair, or they stick to what is beside them. `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say:
+  that is for what the bones near it can't know, not for a body and its legs, where one wrong share pulls the belly out into points.
 - `eyes.morph("blink", ([x, y, z]) => [x, 1.4 + (y - 1.4) * 0.1, z])` gives a shape another form, for a clip to turn on from 0 to 1.
 - `look: "LeftHand"` in a clip turns every `eye` to a bone or a part, wherever it goes, or to a place `[x, y, z]`. `look: { 0: "cup", 3: "ahead" }` says it for
   each second. They reach 40 degrees to each side: the head does the rest.

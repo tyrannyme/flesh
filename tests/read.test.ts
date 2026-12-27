@@ -32,3 +32,11 @@ test("a file whose picture uses the second set of UVs is read with that set", ()
   file.writeUInt32LE(file.length, 8);
   assert.deepEqual(uvs(new Uint8Array(file)), wanted);
 });
+
+test("glass whose clear places are in its picture stays glass when a file is read and written again", () => {
+  const image = { name: "pane", png: png({ width: 2, height: 1, rgb: Uint8Array.of(90, 200, 255, 0, 90, 200, 255, 128) }) };
+  const shape = box(1, 1, 1).of({ ...material("pane", "#ffffff", { image }), pane: true });
+  const once = glb("box", [{ name: "box", shape, parts: [] }], { skeletons: [], clips: [] }).bytes;
+  const again = glb("box", open(once).parts, { skeletons: [], clips: [] }).bytes;
+  for (const bytes of [once, again]) assert.match(Buffer.from(bytes.subarray(20, 20 + Buffer.from(bytes).readUInt32LE(12))).toString(), /"alphaMode":"BLEND"/);
+});

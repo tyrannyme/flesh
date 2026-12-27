@@ -225,7 +225,29 @@ export function check(parts: Part[]): Report {
 /** Moments of each clip that are looked at. */
 const LOOKS = 8;
 
-/** What only goes wrong while a model moves: what sinks into the ground, and what comes off the rest. */
+/** Skin that a clip draws out into points: for each shape the edge that grows most, once one is over three times as long as it was made
+ * and longer by more than 6% of the model. Good knees and capes stay well below one or the other. */
+function drawn(rest: { shape: Shape }[], moments: { shape: Shape }[][], size: number): { part: number; by: number; k: number; at: Point }[] {
+  return rest.flatMap(({ shape }, part) => {
+    const { co, corners, starts } = shape.mesh;
+    const then = moments.map((m) => m[part]!.shape.mesh.co);
+    let worst: { part: number; by: number; k: number; at: Point } | undefined;
+    const long = (x: ArrayLike<number>, a: number, b: number) => Math.hypot(x[a]! - x[b]!, x[a + 1]! - x[b + 1]!, x[a + 2]! - x[b + 2]!);
+    const seen = then.flatMap((x, k) => (x.length === co.length ? [{ x, k }] : []));
+    for (let f = 0; seen.length && f + 1 < starts.length; f++)
+      for (let c = starts[f]!; c < starts[f + 1]!; c++) {
+        const [a, b] = [corners[c]! * 3, corners[c + 1 === starts[f + 1] ? starts[f]! : c + 1]! * 3];
+        const made = long(co, a, b);
+        for (const { x, k } of seen) {
+          const now = long(x, a, b);
+          if (now > made * 3 && now - made > Math.max(size * 0.06, worst ? worst.by * (1 + 1e-9) : 0)) worst = { part, by: now - made, k, at: [x[a]!, x[a + 1]!, x[a + 2]!] };
+        }
+      }
+    return worst ? [worst] : [];
+  });
+}
+
+/** What only goes wrong while a model moves: what sinks into the ground, what comes off the rest, and skin drawn out into points. */
 export function strays(motion: Moving): string[] {
   const rest = flat(motion.still);
   const size = Math.hypot(...[0, 1, 2].map((a) => Math.max(...rest.map((p) => p.shape.bounds.high[a]!)) - Math.min(...rest.map((p) => p.shape.bounds.low[a]!))));
@@ -258,6 +280,8 @@ export function strays(motion: Moving): string[] {
       const { by, at, from } = worst(off);
       said.push(`In the clip ${name}, ${list([...off.keys()])} come${off.size > 1 ? "" : "s"} off ${from}, by ${n(by)} at ${+at.toFixed(2)} s.`);
     }
+    for (const { part, by, k, at } of drawn(rest, moments, size).slice(0, 3))
+      said.push(`In the clip ${name}, the skin of ${rest[part]!.name} is drawn out by ${n(by)} into a point at ${+((long * k) / LOOKS).toFixed(2)} s, around ${at.map((x) => metres(x, size)).join(", ")}: neighbours there follow different bones. If .follow(f) shares its points out, leave that away, and each point follows the bones near it, or let the shares change more slowly there.`);
     for (const { a, b, out, by, k, at } of through(moments).slice(0, 3)) {
       const [when, where] = [+((long * k) / LOOKS).toFixed(2), at.map((x) => metres(x, size)).join(", ")];
       said.push(out

@@ -21,9 +21,14 @@ function pixels(t: Texture, amounts: boolean, cuts: boolean): Int32Array[] {
 
 /** Whether a texture has clear pixels. */
 function clear(t: Texture): boolean {
+  return clearness(t) > 0;
+}
+/** How much light goes through a picture on the whole, 0 to 1. */
+function clearness(t: Texture): number {
   const { each, data } = pixelsOf(t.png);
-  if (each === 4) for (let at = 3; at < data.length; at += 4) if (data[at]! < 255) return true;
-  return false;
+  let sum = 0;
+  if (each === 4) for (let at = 3; at < data.length; at += 4) sum += 255 - data[at]!;
+  return each === 4 ? sum / (255 * (data.length / 4)) : 0;
 }
 
 /** A camera of its own: where it stands, what it looks at, and how wide it sees, as a share of the distance. A narrow one far away draws
@@ -50,7 +55,9 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
     // Only a picture with clear pixels cuts anything out.
     const cut = m.cut && m.image && shown.has(k) && clear(m.image);
     if (cut) cuts.add(m.image!);
-    return { m, cut, image: at(m.image), shine: at(m.shine), finish: at(m.finish), bumps: at(m.bumps) };
+    // A pane whose clear places are in its picture is drawn evenly clear.
+    const glass = m.pane && m.image && shown.has(k) ? 1 - (1 - m.glass) * (1 - clearness(m.image)) : m.glass;
+    return { m, cut, glass, image: at(m.image), shine: at(m.shine), finish: at(m.finish), bumps: at(m.bumps) };
   });
   const { low, high } = options.frame ?? {};
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
@@ -63,7 +70,7 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);
   const { bytes } = call(
     op.draw,
-    [...looks.flatMap(({ m, image, shine, finish, bumps }) => [m.rough, m.metal, ...m.glow, ...m.base, m.glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide])],
+    [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.rough, m.metal, ...m.glow, ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide])],
     ints,
     [whole.mesh],
   );

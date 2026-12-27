@@ -213,7 +213,7 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
       ...(m.bumps ? { normalTexture: texture(m.bumps) } : {}),
       ...(m.finish && m.shaded ? { occlusionTexture: texture(m.finish) } : {}),
       ...(m.shine ? { emissiveTexture: texture(m.shine) } : {}),
-      ...(m.glass ? { alphaMode: "BLEND" } : m.cut ? { alphaMode: "MASK", alphaCutoff: 0.5 } : {}),
+      ...(m.glass || m.pane ? { alphaMode: "BLEND" } : m.cut ? { alphaMode: "MASK", alphaCutoff: 0.5 } : {}),
       ...(m.double ? { doubleSided: true } : {}),
       ...(lit ? { emissiveFactor: m.glow.map((x) => round(x / strength)) } : {}),
       ...(strength > 1 ? { extensions: { KHR_materials_emissive_strength: { emissiveStrength: round(strength) } } } : {}),

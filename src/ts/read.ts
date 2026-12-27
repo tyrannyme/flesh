@@ -242,7 +242,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
       glow: (m.emissiveFactor ?? [0, 0, 0]).map((x: number) => x * strength) as [number, number, number],
       glass: m.alphaMode === "BLEND" ? 1 - base[3] : 0,
       double: m.doubleSided ?? false,
-      ...(m.alphaMode === "MASK" ? { cut: true } : {}),
+      ...(m.alphaMode === "MASK" ? { cut: true } : m.alphaMode === "BLEND" && pbr.baseColorTexture ? { pane: true } : {}),
       ...texture(pbr.baseColorTexture, "image"),
       ...texture(m.normalTexture, "bumps"),
       ...texture(pbr.metallicRoughnessTexture, "finish"),
