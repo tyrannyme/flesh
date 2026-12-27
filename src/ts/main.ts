@@ -5,7 +5,8 @@ import type { Part } from "./glb.ts";
 import type { Point } from "./shape.ts";
 
 const began = performance.now();
-const args = process.argv.slice(2);
+// `--close=seat` is `--close seat`.
+const args = process.argv.slice(2).flatMap((a) => /^(--[a-z]+)=(.*)$/s.exec(a)?.slice(1) ?? [a]);
 const values: Record<string, string> = {};
 const closes: string[] = [];
 for (let at = 0; (at = args.indexOf("--close")) >= 0; ) closes.push(args.splice(at, 2)[1] ?? "");
