@@ -272,6 +272,11 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 - **A character lives in its face and its pose.** Big eyes low on the head, with an iris and a bright glint, and lids that follow the
   eye. A mouth is a thin line on the surface. Cheeks, tufts and ears make an outline no ball has. Arms leave air between
   them and the body, one of them does something, and the head or a hat sits a little askew.
+- **Fire is round and it lights things.** A few soft tongues that lean, each a `lathe` bent with `.move`, pale at the heart and orange at
+  the tips. Flat jagged plates look like cut paper. A glow lights nothing around it, so paint that light: mix `#ffa050` into the
+  sides of the stones, logs or iron that face the fire.
+- **Dark things keep their form.** Metal below about `#4a4e57` turns into a black hole, as does cloth below `#2a2a30`. Say "black" with a dark
+  grey and its shine.
 - **Few colours, chosen:** three to five that belong together, one of them for the accent. Darker toward the ground.
   Not grey, unless it is meant to be.
 - **Spend triangles where they show.** 24 sides for what is round and near, 8 to 12 for what is small. Most props need
