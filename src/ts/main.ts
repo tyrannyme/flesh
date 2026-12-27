@@ -41,7 +41,8 @@ if (!file || args.includes("--help")) {
 }
 if (file === "guide") {
   const which = path.basename(args[args.indexOf(file) + 1] ?? "guide").replace(/\.(ts|md)$/, "");
-  const examples = fs.readdirSync(new URL("../../examples/", import.meta.url)).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3)).sort();
+  const folder = new URL("../../examples/", import.meta.url);
+  const examples = (fs.existsSync(folder) ? fs.readdirSync(folder) : []).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3)).sort();
   if (which !== "guide" && which !== "moving" && !examples.includes(which)) {
     console.error(`There is no guide "${which}". There are flesh guide, flesh guide moving, and scripts to learn from: ${examples.map((e) => `flesh guide ${e}`).join(", ")}.`);
     process.exit(1);
