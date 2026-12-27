@@ -167,20 +167,21 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         ink.rough = ink.rough + (lines - 0.5) * 0.03
         ink.high = ink.high - lines * long * 0.004
     } else if kind == WOOD {
-        // Drawn as a carver would, to be read from across a room: a few dark lines, pressed in, that run along the piece, wander and
-        // bend around knots. They are rings around a heart that lies outside the plank, so they arch and go around the edges.
-        let long = greater(std.f64.clamp(own.wide / 6.0, w.big * 0.0085, w.big * 0.035), w.fine * 7.0)
+        // Drawn as a carver would, to be read from across a room and still be calm: a few long lines, pressed in, that run along the
+        // piece and bend around a knot. They are rings around a heart that lies well to one side, so that none closes on a face:
+        // rings that do look like a map, not like wood.
+        let long = greater(std.f64.clamp(own.wide / 5.0, w.big * 0.0085, w.big * 0.035), w.fine * 7.0)
         let q = at.add(far).mul(1.0 / long)
         let wander = clouds[5].at(v3(q.x * 0.22, q.y * 0.22, q.z * 0.075))
         let (knot, aside) = own.knot(at, long)
-        let heart = v3(at.x - aside + own.wide * (own.chance.x - 0.5) * 0.9, at.y + own.wide * (0.35 + 0.7 * own.chance.y), 0.0)
-        let turns = heart.length() / long + wander * 2.2
+        let heart = v3(at.x - aside + own.wide * (1.1 + 0.6 * own.chance.x), at.y + own.wide * (0.5 + 0.5 * own.chance.y), 0.0)
+        let turns = heart.length() / long + wander * 1.3
         let ring = turns - std.f64.floor(turns)
         let line = 1.0 - lesser(lesser(ring, 1.0 - ring) * long / greater(long * 0.09, w.fine * 0.9), 1.0)
         let fibres = clouds[4].at(v3(q.x * 2.2, q.y * 2.2, q.z * 0.16))
-        let g = greater(line * (0.75 + 0.5 * wander), knot * 0.8)
+        let g = greater(line * (0.75 + 0.5 * wander), knot * 0.75)
         color = color.mul(1.06 + 0.13 * own.tone)
-        color = deeper(color, lesser(0.74 * g + 0.16 * ring * ring + 0.2 * fibres, 0.85))
+        color = deeper(color, lesser(0.6 * g + 0.12 * ring * ring + 0.16 * fibres, 0.8))
         ink.rough = ink.rough + (g - 0.3) * 0.14
         ink.high = ink.high - (g * 0.11 + fibres * 0.015) * long
     } else if kind == LEATHER {

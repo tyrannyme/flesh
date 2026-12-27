@@ -294,13 +294,13 @@ pub struct Joint { at: V3, way: V3, side: V3, along: f64 }
 }
 
 /// The knots of wood at a place: how deep in one it is, and how far aside the lines around it are pushed. A branch went out through the
-/// thin way, so a knot shows on both faces. `long` is how far apart the lines are. About every third stretch has one.
+/// thin way, so a knot shows on both faces. `long` is how far apart the lines are. About every fifth stretch has one.
 @overflow(wrap) pub fn Own.knot(o: Own, at: V3, long: f64) -> (f64, f64) {
     let span = std.f64.max(o.wide * 2.4, long * 7.0)
     let along = at.z / span + o.chance.z * 64.0 + 4096.0
     let cell = std.f64.floor(along)
     let c = cell.to_u32() * 2246822519u32 ^ (o.chance.x * 65536.0).to_u32()
-    if grain(c) > 0.35 { return (0.0, 0.0) }
+    if grain(c) > 0.2 { return (0.0, 0.0) }
     let big = long * (0.3 + 0.2 * grain(c ^ 40503u32))
     let x = at.x - (grain(c * 374761393u32 ^ 12289u32) - 0.5) * 0.6 * o.wide
     let z = (along - cell - 0.35 - 0.3 * grain(c * 668265263u32 ^ 786433u32)) * span * 0.45
