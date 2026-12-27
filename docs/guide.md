@@ -253,7 +253,11 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 ## What makes it good
 
 - **Silhouette first.** It should be known by its outline. Get the big forms and their proportions right, look, and only
-  then add detail. Push proportions a little further than life.
+  then add detail.
+- **Draw it, don't measure it.** Most games want a cartoon that is one on purpose, not a real thing made smaller. Ask what makes this thing
+  itself and make that far too big: the sails of a mill, the mouth of a cannon, the brows of an old owl. Then make fewer of the
+  rest, and thicker: six fat stones and not forty, four boards and not twelve. Let straight things lean, taper and bow. If the proportions
+  could be those of a photograph, go further.
 - **One idea of its own.** What does nobody else's have? A sign whose top edge rises like a loaf, a lamp that leans, a hat worn too low.
   One such choice in the big forms does more than ten small details.
 - **No bare boxes.** Real things have soft edges: `.round()` nearly everything, by a tenth to a third of its thickness. A sharp edge
