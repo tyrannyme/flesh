@@ -53,3 +53,31 @@ test "a shell that looks inward and a face that disagrees are told apart" {
     judge(one, mut other)
     assert other.i[1] == 1 && other.i[3] == 4
 }
+
+test "the nearest triangle of the other pieces is the one that asking every triangle gives, the first of those as near" {
+    let r = std.rand.seeded(7)
+    let (corners, part) = (Vec.new<[V3; 3]>(), Vec.new<u64>())
+    for t in 0..300u64 {
+        // On a grid, so that many are equally near.
+        let o = v3(r.below(6).to_f64(), r.below(6).to_f64(), r.below(6).to_f64())
+        corners.push([o, o.add(v3(1.0, 0.0, 0.0)), o.add(v3(0.0, 1.0, 0.0))])
+        part.push(t / 20)
+    }
+    let grow = v3(0.001, 0.001, 0.001)
+    let tree = Boxes.new([c[0].least(c[1]).least(c[2]).sub(grow) for c in corners], [c[0].most(c[1]).most(c[2]).add(grow) for c in corners], part)
+    let not = [k % 3 == 0 for k in 0..15u64]
+    for _i in 0..200u64 {
+        let p = v3(r.below(15).to_f64() / 2.0, r.below(15).to_f64() / 2.0, r.below(15).to_f64() / 2.0)
+        let (best, far) = (NONE, 1.0e300f64)
+        for t in 0..300u64 {
+            let d = nearest(corners[t], p).sub(p).length()
+            if !not[part[t]] && d < far {
+                best = t
+                far = d
+            }
+        }
+        if tree.nearest_but(corners, p, 1.0e300, not) is .Some(f) { assert f.tri == best && f.far == far } else { assert false }
+        // Only what is closer than asked for counts.
+        assert tree.nearest_but(corners, p, far, not) is .None
+    }
+}

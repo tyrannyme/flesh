@@ -104,19 +104,26 @@ const FLICKER: f64 = 0.0005
     }
     let first = Vec.filled<u64>(count, NONE)
     for t in 0..of.len() { if first[of[t]] == NONE { first[of[t]] = t } }
+    // The triangles of each piece, in their order.
+    let start = Vec.filled<u64>(count + 1, 0u64)
+    for k in of { start[k + 1] = start[k + 1] + 1 }
+    for k in 0..count { start[k + 1] = start[k + 1] + start[k] }
+    let next = start.clone()
+    let tris = Vec.filled<u64>(of.len(), 0u64)
+    for t in 0..of.len() {
+        tris[next[of[t]]] = t
+        next[of[t]] = next[of[t]] + 1
+    }
     for k in 0..count {
         let mine = top_of(mut hold, k)
         if held[mine] || first[k] == NONE { continue }
         let p = corners[first[k]][0]
-        let around = Vec.filled<f64>(count, 0.0)
-        for t in 0..of.len() {
-            let j = of[t]
-            if p.x < low[j].x || p.y < low[j].y || p.z < low[j].z || p.x > high[j].x || p.y > high[j].y || p.z > high[j].z { continue }
-            around[j] = around[j] + angle(corners[t], p)
-        }
         for j in 0..count {
+            if p.x < low[j].x || p.y < low[j].y || p.z < low[j].z || p.x > high[j].x || p.y > high[j].y || p.z > high[j].z { continue }
+            let around = 0.0f64
+            for i in start[j]..start[j + 1] { around = around + angle(corners[tris[i]], p) }
             // All around is 4 pi. Half of it tells in from out.
-            if around[j].abs() < TURN { continue }
+            if around.abs() < TURN { continue }
             let other = top_of(mut hold, j)
             let now = top_of(mut hold, k)
             if other == now { continue }
@@ -147,15 +154,10 @@ const FLICKER: f64 = 0.0005
         let i = 0u64
         while i < own.len() {
             let p = corners[own[i]][i % 3]
-            for t in 0..of.len() {
-                if mine[of[t]] { continue }
-                let q = nearest(corners[t], p)
-                let d = q.sub(p).length()
-                if d < l.gap {
-                    l.gap = d
-                    l.at = p
-                    l.near = owner[tri[t * 3]]
-                }
+            if tree.nearest_but(corners, p, l.gap, mine) is .Some(f) {
+                l.gap = f.far
+                l.at = p
+                l.near = owner[tri[f.tri * 3]]
             }
             i += step
         }

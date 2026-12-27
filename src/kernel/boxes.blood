@@ -236,6 +236,37 @@ pub struct Found { tri: u64, at: V3, far: f64 }
     if best.tri == NONE { .None } else { .Some(best) }
 }
 
+/// The same, closer than `most`, but not on the triangles of parts that `not` marks.
+@overflow(wrap) pub fn Boxes.nearest_but(b: Boxes, corners: [[V3; 3]], p: V3, most: f64, not: [bool]) -> Option<Found> {
+    let best = Found { tri: NONE, at: p, far: most }
+    if b.nodes.len() == 0 { return .None }
+    let left: [(u64, f64); 72] = [(0u64, 0.0f64); 72]
+    let n = 1u64
+    while n > 0 {
+        n -= 1
+        let (at, off) = left[n]
+        if off > best.far { continue }
+        let x = b.nodes[at]
+        if x.part != NONE && not[x.part] { continue }
+        if x.right == 0 {
+            for i in x.from..x.to {
+                let t = b.order[i]
+                if not[b.part[t]] || b.low[t].off(b.high[t], p) > best.far { continue }
+                let q = nearest(corners[t], p)
+                let d = q.sub(p).length()
+                if d < best.far || d == best.far && best.tri != NONE && t < best.tri { best = Found { tri: t, at: q, far: d } }
+            }
+            continue
+        }
+        let one = (at + 1, b.nodes[at + 1].low.off(b.nodes[at + 1].high, p))
+        let two = (x.right, b.nodes[x.right].low.off(b.nodes[x.right].high, p))
+        left[n] = if one.1 <= two.1 { two } else { one }
+        left[n + 1] = if one.1 <= two.1 { one } else { two }
+        n += 2
+    }
+    if best.tri == NONE { .None } else { .Some(best) }
+}
+
 /// How far a point is from a box.
 @inline(always) priv fn V3.off(low: V3, high: V3, p: V3) -> f64 {
     v3(greater(0.0, greater(low.x - p.x, p.x - high.x)), greater(0.0, greater(low.y - p.y, p.y - high.y)), greater(0.0, greater(low.z - p.z, p.z - high.z))).length()
