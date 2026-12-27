@@ -30,7 +30,8 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 ## How it thinks
 
 - Metres. Y is up, the front faces +Z, and +X is on the right in the front view. The model stands on y = 0.
-- A new shape is centred on the origin.
+- A new shape is centred on the origin, but one made from your own points (`lathe`, `tube`, `plate`, `loft`, `mesh`) stands where the
+  points are.
 - Nothing changes a shape. Every method gives a new one: `const leg = rod(0.4, 0.02); leg.left(0.1); leg.right(0.1)` is
   one leg and two moved copies.
 - Export the parts by name. Names become the parts of the file, and `{ arm: { hand, sleeve } }` puts parts inside a part.
@@ -52,7 +53,7 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `rod(length, radius, sides?)` | an upright bar |
 | `rod(from, to, radius, sides?)` | a bar between two points |
 | `ring(radius, thick, sides?)` | a ring lying flat. `radius` goes to the middle of the bar, and `thick` is all the way across it, twice what a `rod` or `tube` takes. `.tilt(90)` stands it up |
-| `tube(points, radius, sides?, { smooth, closed, up, outline })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[across, up]` pairs make it flat: straps, leaves. An `outline` of `[x, y]` points makes a rail or a moulding. The ends are closed and flat: let the last radius run small for a soft tip |
+| `tube(points, radius, sides?, { smooth, closed, up, outline })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[[0.04, 0.01]]`, a list with one pair of `[across, up]` in it, makes it flat all along: straps, leaves. `up: [x, y, z]` says which way its flat side looks. An `outline` of `[x, y]` points makes a rail or a moulding. The ends are closed and flat: let the last radius run small for a soft tip |
 | `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one |
 | `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
 | `star(points, radius, inner, depth)` | a star seen from the front |
@@ -63,7 +64,7 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 
 For a `loft`, build every ring with the same function, so that point 5 of one ring lies next to point 5 of the next: a skin twists where
 they don't match. Which way around they go doesn't matter. The ends are closed; `{ open: true }` leaves them out, for a sleeve or a
-sail, and `{ closed: true }` joins the last ring to the first, for a tyre.
+sail, whose inside shows only with `material("canvas", "#c9b48a", { double: true })`, and `{ closed: true }` joins the last ring to the first, for a tyre.
 
 ```ts
 import { curve, loft, type Point } from "flesh";
@@ -120,6 +121,11 @@ row with that step, centred on where the shape was: `.row(3, [2, 0, 0])` puts th
 | `.simplify(triangles)` | the same form with at most so many triangles |
 
 To round a cut edge, cut first.
+
+Which way to put two forms together: `join` for parts that a maker would fix together, and for all that has its own colour; `union` where
+a game sees the inside, or before a `.round()` of the seam; `.remesh(size)`, then `.relax()` and `.simplify()`, where flesh, clay or snow
+flows from one into the other. A square of a third of the thinnest thing that must stay is right. `loft` where one body
+changes its cross-section.
 
 ## Colour and material
 
@@ -196,7 +202,7 @@ brightest at its heart. `bump` raises the surface by that many metres, or presse
 grain, scratches, stitches, hammered steel. A thousandth of the model's size is already a lot. What a part is made of shows through
 paint: say `.wood()` too, and paint only the rest, or leave the word out and paint all of it.
 
-`here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
+Without a size, `here` knows only `color`, `rough` and `metal`. With one, `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
 (1 out in the open, 0 deep inside), `rough` and `metal`. `mix(a, b, amount)` blends two
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. `here.material.name` says what is being painted, and
 `paint(model, f, 1024)` paints all the parts of a model in one picture. Keep it quiet: broad, soft changes read better in a game than speckles.
@@ -211,7 +217,7 @@ Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens al
 
 ## Moving
 
-`moving` gives a model clips that a game plays by name. Colour, paint and `finish` come first. A clip moves parts:
+`moving` gives a model clips that a game plays by name. A `.morph` comes before `finish`, and colour, paint and `finish` before `moving`. A clip moves parts:
 
 ```ts
 const lid = box(1, 0.1, 0.7).on(chest, 0.01).pivot(0, 0.5, -0.33); // its hinge, a little in from the back

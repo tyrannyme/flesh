@@ -136,13 +136,11 @@ pub fn sweep(path: [f64], scale: [f64], outline: [f64], up: V3, looped: bool) ->
         let r = u.cross(along[i])
         // A bend is wider across its corner than either leg.
         let stretch = 1.0f64
-        if i > 0 && (i + 1 < count || looped) {
-            let c = ps[i].sub(ps[i - 1]).unit().dot(along[i])
-            stretch = 1.0 / std.f64.max(c, 0.5)
-        }
         let bend = v3(0.0, 0.0, 0.0)
-        if stretch > 1.0001 && (i + 1 < count || looped) {
-            bend = ps[(i + 1) % count].sub(ps[i]).unit().sub(ps[i].sub(ps[i - 1]).unit()).unit()
+        if looped || i > 0 && i + 1 < count {
+            let came = ps[i].sub(ps[(i + count - 1) % count]).unit()
+            stretch = 1.0 / std.f64.max(came.dot(along[i]), 0.5)
+            if stretch > 1.0001 { bend = ps[(i + 1) % count].sub(ps[i]).unit().sub(came).unit() }
         }
         for k in 0..n {
             let off = r.mul(outline[k * 2] * scale[i * 2]).add(u.mul(outline[k * 2 + 1] * scale[i * 2 + 1]))
@@ -186,7 +184,8 @@ pub fn prism(outline: [f64], depth: f64) -> Mesh {
     let turn = 0.0f64
     for i in 0..n {
         let j = (i + 1) % n
-        turn = turn + outline[i * 2] * outline[j * 2 + 1] - outline[j * 2] * outline[i * 2 + 1]
+        // From the first point, so that an outline far from the origin loses nothing.
+        turn = turn + (outline[i * 2] - outline[0]) * (outline[j * 2 + 1] - outline[1]) - (outline[j * 2] - outline[0]) * (outline[i * 2 + 1] - outline[1])
     }
     let rows = Vec.with_capacity<V3>(n * 2)
     for side in [-0.5f64, 0.5f64] {

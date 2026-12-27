@@ -109,7 +109,9 @@ export function material(
   if (!name) throw new Error("material: give it a name. For a colour without one, use .color().");
   const [r, g, b] = linear(color);
   const [gr, gg, gb] = glow ? linear(glow) : [0, 0, 0];
-  return { name, base: [r, g, b], rough: need("material", "rough", rough, 0), metal, glow: [gr * strength, gg * strength, gb * strength], glass: 0, double: false, ...more };
+  need("material", "strength", strength, 0);
+  share("material", "glass", more.glass ?? 0);
+  return { name, base: [r, g, b], rough: share("material", "rough", rough), metal: share("material", "metal", metal), glow: [gr * strength, gg * strength, gb * strength], glass: 0, double: false, ...more };
 }
 
 const WHITE = [1, 1, 1, 1] as const;
@@ -136,6 +138,17 @@ function need(call: string, name: string, x: number, least = -Infinity): number 
   if (typeof x !== "number" || !Number.isFinite(x)) throw new Error(`${call}: ${name} is ${x}. It must be a number.`);
   if (x < least) throw new Error(`${call}: ${name} is ${x}. It must be ${least === 0 ? "0 or more" : `at least ${least}`}.`);
   return x;
+}
+/** A share of something. */
+function share(call: string, name: string, x: number): number {
+  if (need(call, name, x, 0) > 1) throw new Error(`${call}: ${name} is ${x}. It must be from 0 to 1.`);
+  return x;
+}
+/** How many of something, to the nearest whole one. */
+function count(call: string, name: string, x: number, least: number): number {
+  const n = Math.round(need(call, name, x, least));
+  if (n > 4096) throw new Error(`${call}: ${name} is ${x}. More than 4096 can't be seen. 24 is round enough for most things, and 64 for a large one.`);
+  return n;
 }
 
 function sized(size: number): void {
@@ -164,8 +177,11 @@ interface Use { amount: number; size: number; seed: number; big: number; low: nu
 /** What `finish` does to all parts at once. Scripts say `finish`. */
 export let aged: (shape: Shape, use: Use) => Shape;
 
-/** What a boolean says of a shape that can't be cut. */
+/** What a boolean says of a shape that has no inside, or that can't be cut. */
+const OPEN = 1;
 const NOT_A_PLACE = 3;
+/** On faces that a round edge is made of, which lean on the faces beside them. */
+const SOFT = 7;
 
 /** A solid or a surface. Every method gives a new shape and leaves this one as it was. Metres, Y up, front to +Z. */
 export class Shape {
@@ -451,14 +467,24 @@ export class Shape {
     others.forEach((o, i) => {
       if (!(o instanceof Shape)) throw new Error(`${name}: argument ${i + 1} is not a shape.`);
     });
-    const all = [this, ...others];
+    // Far from the origin, numbers are coarse. A move by whole powers of two takes nothing from them.
+    const wide = Math.max(...this.size, 1e-9);
+    const step = 2 ** Math.ceil(Math.log2(wide));
+    const far = this.middle.map((x) => (Math.abs(x) > 64 * wide ? Math.round(x / step) * step : 0)) as [number, number, number];
+    const away = far.some((x) => x);
+    const all = [this, ...others].map((s) => (away ? s.at(-far[0], -far[1], -far[2]) : s));
     const r = call(op.boolean, [], [how, all.length], all.map((s) => s.mesh));
     if (r.int()) throw new Error(`${name}: these shapes meet in a way the engine can't solve yet, which is a bug in the engine. Moving one of them by a millimetre may get past it.`);
-    const lost = all.map(() => r.int()).indexOf(NOT_A_PLACE);
-    if (lost >= 0) throw new Error(`${name}: ${lost ? `argument ${lost}` : "this shape"} has a point that isn't a number, or is too far away.`);
+    const found = all.map(() => r.int());
+    const who = (k: number) => (k ? `argument ${k}` : "this shape");
+    const lost = found.indexOf(NOT_A_PLACE);
+    if (lost >= 0) throw new Error(`${name}: ${who(lost)} has a point that isn't a number, or is too far away.`);
+    const open = found.indexOf(OPEN);
+    if (open >= 0) throw new Error(`${name}: ${who(open)} has a hole, so it has no inside. Close it: a loft or a tube without { open: true }, a sheet with a thickness, as plate(outline, depth) has. To put it beside the others as it is, write join.`);
     const made = r.mesh();
     if (!made.corners.length) throw new Error(name === "cut" ? "cut: nothing is left. The other shape covers all of this one." : "keep: the shapes don't meet, so nothing is left.");
-    return new Shape(made, this.origin);
+    const back = new Shape(made, this.origin);
+    return away ? new Shape(back.at(...far).mesh, this.origin) : back;
   }
 
   /** One new skin around everything, of even squares this large: parts that overlap grow together, and what is thinner than a square
@@ -600,11 +626,79 @@ export class Shape {
     if (stops.length === 1) return this.#paint(() => stops[0]!);
     const { low } = this.bounds;
     const tall = this.size[1] || 1;
-    return this.#paint(([, y]) => {
+    // Only corner points hold a colour, and a box has none in the middle.
+    const fine = stops.length > 2 ? this.#rows(stops.slice(1, -1).map((_, k) => low[1] + (tall * (k + 1)) / (stops.length - 1)), tall / (stops.length - 1) / 2) : this;
+    return fine.#paint(([, y]) => {
       const t = Math.min(Math.max((y - low[1]) / tall, 0), 1) * (stops.length - 1);
       const k = Math.min(Math.floor(t), stops.length - 2);
       return [0, 1, 2].map((c) => stops[k]![c]! + (stops[k + 1]![c]! - stops[k]![c]!) * (t - k));
     });
+  }
+  /** The same form with points at these heights, on the edges that go up more than `least`, and with faces that bulge nowhere inward cut in two there. */
+  #rows(heights: readonly number[], least: number): Shape {
+    let { mesh } = this;
+    for (const h of heights) {
+      const { co, starts, corners, layers } = mesh;
+      const at = Array.from(co);
+      const old = co.length / 3;
+      const known = new Map<number, number>();
+      /** For each new vertex, and for each new corner, the two it lies between and how far along. */
+      const born: [number, number, number][] = [];
+      const cut: [number, number, number][] = [];
+      const [to, face]: [number[], number[]] = [[0], []];
+      const next: number[] = [];
+      for (let f = 0; f + 1 < starts.length; f++) {
+        const [from, end] = [starts[f]!, starts[f + 1]!];
+        const loop: { v: number; c: [number, number, number]; fresh: boolean }[] = [];
+        for (let c = from; c < end; c++) {
+          const d = c + 1 < end ? c + 1 : from;
+          const [a, b] = [corners[c]!, corners[d]!];
+          loop.push({ v: a, c: [c, c, 0], fresh: false });
+          const [p, q] = [co[a * 3 + 1]!, co[b * 3 + 1]!];
+          const tiny = least * 1e-3;
+          if (Math.abs(p - q) <= least || Math.min(p, q) > h - tiny || Math.max(p, q) < h + tiny) continue;
+          // Both faces of an edge get the same point.
+          const [i, j] = a < b ? [a, b] : [b, a];
+          const t = (h - co[i * 3 + 1]!) / (co[j * 3 + 1]! - co[i * 3 + 1]!);
+          let v = known.get(i * old + j);
+          if (v === undefined) {
+            known.set(i * old + j, (v = at.length / 3));
+            at.push(co[i * 3]! + (co[j * 3]! - co[i * 3]!) * t, h, co[i * 3 + 2]! + (co[j * 3 + 2]! - co[i * 3 + 2]!) * t);
+            born.push([i, j, t]);
+          }
+          loop.push({ v, c: [c, d, a < b ? t : 1 - t], fresh: true });
+        }
+        const [x, y] = loop.flatMap((l, k) => (l.fresh ? [k] : []));
+        const two = loop.filter((l) => l.fresh).length === 2 && this.#bulges(co, corners.subarray(from, end));
+        for (const part of two ? [[...loop.slice(0, x! + 1), ...loop.slice(y)], loop.slice(x, y! + 1)] : [loop]) {
+          for (const l of part) next.push(l.v), cut.push(l.c);
+          to.push(next.length);
+          face.push(f);
+        }
+      }
+      const mixed = (l: Layer, ends: [number, number, number][]) =>
+        Float64Array.from(ends.flatMap(([a, b, t]) => Array.from({ length: l.width }, (_, k) => {
+          const [x, y] = [l.data[a * l.width + k]!, l.data[b * l.width + k]!];
+          return l.mixes ? x + (y - x) * t : t < 0.5 ? x : y;
+        })));
+      mesh = {
+        co: Float64Array.from(at), starts: Int32Array.from(to), corners: Int32Array.from(next),
+        layers: layers.map((l) => ({ ...l, data: l.on === 0 ? flatten(Float64Array, [l.data, mixed(l, born)]) : mixed(l, l.on === 1 ? face.map((f) => [f, f, 0]) : cut) })),
+      };
+    }
+    return new Shape(mesh, this.origin);
+  }
+  /** Whether a face turns the same way at every corner. */
+  #bulges(co: Float64Array, face: Int32Array): boolean {
+    const at = (k: number): Point => { const v = face[k % face.length]! * 3; return [co[v]!, co[v + 1]!, co[v + 2]!]; };
+    const cross = (k: number): Point => {
+      const [a, b, c] = [at(k), at(k + 1), at(k + 2)];
+      const [p, q] = [[b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - b[0], c[1] - b[1], c[2] - b[2]]] as [Point, Point];
+      return [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    };
+    const turns = Array.from(face, (_, k) => cross(k));
+    const sum = turns.reduce((s, t) => [s[0] + t[0], s[1] + t[1], s[2] + t[2]], [0, 0, 0] as Point);
+    return turns.every((t) => t[0] * sum[0] + t[1] * sum[1] + t[2] * sum[2] >= 0);
   }
   /** A colour chosen for each corner point, blending between them. With `size`, one for each pixel of a picture that many pixels
    * wide, laid over the whole shape: then `here` also tells where its edges and hollows are. Return nothing to leave the colour. */
@@ -900,9 +994,9 @@ export class Shape {
   /** Gives what it is made of a name, so a game can find it. */
   named = (material: string) => this.#material({ name: material });
   /** 0 is a mirror and 1 is chalk. Shapes start at 0.6. */
-  rough = (amount: number) => this.#material({ rough: need("rough", "amount", amount, 0) });
+  rough = (amount: number) => this.#material({ rough: share("rough", "amount", amount) });
   /** Metal, brushed or cast. Each word like this says how rough it is, too, and `finish` gives it grain. */
-  metal = (rough = 0.35) => this.#material({ metal: 1, rough, kind: undefined });
+  metal = (rough = 0.35) => this.#material({ metal: 1, rough: share("metal", "rough", rough), kind: undefined });
   /** Rings and fibres, which run the long way through every piece. */
   wood = (rough = 0.62) => this.#is("wood", rough);
   leather = (rough = 0.5) => this.#is("leather", rough);
@@ -912,9 +1006,10 @@ export class Shape {
   glaze = (rough = 0.25) => this.#is("glaze", rough);
   /** Skin and what is alive. It stays clean. */
   skin = (rough = 0.72) => this.#is("skin", rough);
-  #is = (kind: Kind, rough: number) => this.#material({ kind, metal: 0, rough: need(kind, "rough", rough, 0) });
+  #is = (kind: Kind, rough: number) => this.#material({ kind, metal: 0, rough: share(kind, "rough", rough) });
   /** Gives off light. Strength 1 shows the colour as it is. Past 2 it burns out to white, unless the game darkens the scene. A list of colours fades from the bottom to the top. */
   glow(color: Color | readonly Color[], strength = 1): Shape {
+    need("glow", "strength", strength, 0);
     if (typeof color === "string" || typeof color[0] === "number") {
       const [r, g, b] = linear(color as Color);
       return this.#material({ glow: [r * strength, g * strength, b * strength] });
@@ -943,14 +1038,14 @@ export class Shape {
       .#material({ glow: [strength, strength, strength], shine: { name: "glow", png: png({ width: 4, height: high, rgb }) } });
   }
   /** Lets this much light through, 0 to 1. */
-  glass = (clear = 0.7) => this.#material({ glass: clear, rough: 0.1 });
+  glass = (clear = 0.7) => this.#material({ glass: share("glass", "clear", clear), rough: 0.1 });
 
   /** Shades edges as smooth when they turn by less than `degrees`. Shapes start at 40; 180 rounds everything. */
   smooth(degrees = 180): Shape {
     return this.#layer({ id: CREASE, on: 1, width: 1, mixes: false, data: new Float64Array(this.mesh.starts.length - 1).fill(degrees) });
   }
-  /** Shows every face as its own flat facet. */
-  flat = () => this.smooth(0);
+  /** Shows every face as its own flat facet, those of a round edge too. */
+  flat = () => new Shape({ ...this.mesh, layers: this.mesh.layers.filter((l) => l.id !== SOFT) }, this.origin).smooth(0);
 }
 
 /** Triangles that no model of a game needs in one shape. */
@@ -1087,8 +1182,8 @@ export function box(width: number, height: number, depth: number): Shape {
  * `colors` has one for each point, to blend, or one for each step between them, for bands. A list repeats around it. */
 export function lathe(profile: readonly Flat[], sides = 24, colors?: Bands): Shape {
   if (profile.length < 2) throw new Error("lathe: the profile needs at least 2 points.");
-  need("lathe", "sides", sides, 3);
-  profile.forEach((p, i) => need("lathe", `the radius of point ${i + 1}`, p[0], 0));
+  sides = count("lathe", "sides", sides, 3);
+  profile.forEach((p, i) => (need("lathe", `the radius of point ${i + 1}`, p[0], 0), need("lathe", `the height of point ${i + 1}`, p[1])));
   return bands("lathe", made(op.lathe, profile.flat(), [sides, 0, profile.length]), profile.map((p) => p[0] < 1e-12), sides, colors);
 }
 
@@ -1110,11 +1205,39 @@ export function ball(radius: number, sides = 24): Shape {
 
 /** A ring lying flat: `radius` to the middle of the tube, `thick` across it. */
 export function ring(radius: number, thick: number, sides = 32, around = 12): Shape {
+  need("ring", "radius", radius, 0);
+  need("ring", "thick", thick, 0);
+  if (thick >= 2 * radius) throw new Error(`ring: a bar ${thick} m thick leaves no hole in a ring of radius ${radius} m, which goes to the middle of the bar. Make thick less than ${+(2 * radius).toPrecision(3)}, or use drum(${+(radius + thick / 2).toPrecision(3)}, ${thick}) for a disc.`);
+  sides = count("ring", "sides", sides, 3);
+  around = count("ring", "around", around, 3);
   const profile = Array.from({ length: around }, (_, i): Flat => {
     const a = (2 * Math.PI * i) / around;
     return [radius + (thick / 2) * cos(a), (thick / 2) * sin(a)];
   });
   return made(op.lathe, profile.flat(), [sides, 1, profile.length]).smooth();
+}
+
+/** An outline without points that repeat, the first one at the end too. */
+function once(who: string, given: readonly Flat[]): Flat[] {
+  given.forEach((p, k) => (need(who, `x of point ${k + 1} of the outline`, p[0]), need(who, `y of point ${k + 1} of the outline`, p[1])));
+  const same = (p: Flat, q: Flat) => p[0] === q[0] && p[1] === q[1];
+  const points = given.filter((p, k) => !k || !same(p, given[k - 1]!));
+  while (points.length > 1 && same(points[0]!, points.at(-1)!)) points.pop();
+  return points;
+}
+/** The same, the way round that `prism` and `sweep` take. */
+function facingFront(who: string, points: Flat[]): Flat[] {
+  let area = 0;
+  // From the first point, so that an outline far from the origin loses nothing.
+  const [ox, oy] = points[0] ?? [0, 0];
+  let long = 0;
+  points.forEach(([x, y], k) => {
+    const [u, v] = points[(k + 1) % points.length]!;
+    area += (x - ox) * (v - oy) - (u - ox) * (y - oy);
+    long = Math.max(long, Math.abs(x - ox), Math.abs(y - oy));
+  });
+  if (points.length < 3 || Math.abs(area) <= 1e-12 * long * long) throw new Error(`${who}: the outline has no area: ${points.length < 3 ? `it is ${points.length === 1 ? "one point" : "two points"}` : "its points lie on one line"}. Give at least 3 points, once around the edge.`);
+  return area > 0 ? points : points.reverse();
 }
 
 export type Size = number | Flat;
@@ -1124,6 +1247,8 @@ const circle = (n: number) => Array.from({ length: n }, (_, i): Flat => [cos((2 
  * three or more that is not as long as the points is spread evenly along them. */
 export function tube(path: readonly Point[], radius: Size | readonly Size[], sides = 12, options: { closed?: boolean; up?: Point; outline?: readonly Flat[]; smooth?: boolean | number } = {}): Shape {
   if (path.length < 2) throw new Error("tube: the path needs at least 2 points.");
+  path.forEach((p, k) => [0, 1, 2].forEach((a) => need("tube", `${"xyz"[a]} of point ${k + 1}`, p[a]!)));
+  sides = count("tube", "sides", sides, 3);
   const flatPair = Array.isArray(radius) && radius.length === 2 && typeof radius[0] === "number" && path.length !== 2;
   const said = Array.isArray(radius) && !flatPair ? (radius as Size[]) : [radius as Size];
   if (!said.length) throw new Error("tube: the list of radii is empty. Give one number, or one for each point.");
@@ -1141,7 +1266,7 @@ export function tube(path: readonly Point[], radius: Size | readonly Size[], sid
     const both = curve(path.map((p, k) => [...p, ...(typeof sizes[k] === "number" ? [sizes[k], sizes[k]] : sizes[k]!)] as number[]), steps, { closed: rest.closed, by: 3 });
     return tube(both.map((p) => [p[0]!, p[1]!, p[2]!]), both.map((p) => [Math.max(p[3]!, 0), Math.max(p[4]!, 0)] as [number, number]), sides, rest);
   }
-  const outline = options.outline ?? circle(sides);
+  const outline = options.outline ? facingFront("tube", once("tube", options.outline)) : circle(sides);
   return made(
     op.sweep,
     [...(options.up ?? [0, 1, 0]), ...path.flat(), ...sizes.flatMap((s) => (typeof s === "number" ? [s, s] : s)), ...outline.flat()],
@@ -1201,16 +1326,19 @@ export function rod(a: number | Point, b: number | Point, c?: number, d?: number
 }
 
 /** A flat outline seen from the front, given depth, centred on Z. */
-export function plate(outline: readonly Flat[], depth: number): Shape {
-  if (outline.length < 3) throw new Error("plate: the outline needs at least 3 points.");
+export function plate(given: readonly Flat[], depth: number): Shape {
+  if (given.length < 3) throw new Error("plate: the outline needs at least 3 points.");
   need("plate", "depth", depth, 0);
+  const outline = once("plate", given);
   const { f, i } = call(op.crossing, outline.flat(), [outline.length]);
   if (i.length) {
     const n = outline.length;
-    const side = (k: number) => `${k + 1} to ${((k + 1) % n) + 1}`;
+    // By the numbers of the points as they were given.
+    const nth = (k: number) => given.indexOf(outline[k % n]!) + 1;
+    const side = (k: number) => [nth(k), nth(k + 1)].sort((a, b) => (Math.abs(a - b) === 1 ? a - b : b - a)).join(" to ");
     throw new Error(`plate: the outline crosses itself near (${[...f].map((x) => +x.toPrecision(3)).join(", ")}): the side from point ${side(i[0]!)} and the one from ${side(i[1]!)}. Give the points in order, once around the edge. For two forms that overlap, use join(plate(a, depth), plate(b, depth)).`);
   }
-  return slab(outline, depth);
+  return slab(facingFront("plate", outline), depth);
 }
 /** The same for an outline that is known to be good. */
 export const slab = (outline: readonly Flat[], depth: number): Shape => made(op.prism, [depth, ...outline.flat()], [outline.length]);
@@ -1237,10 +1365,11 @@ export function star(points: number, radius: number, inner: number, depth: numbe
 export function loft(rings: readonly (readonly Point[])[], options: { closed?: boolean; open?: boolean; colors?: Bands } = {}): Shape {
   const n = rings[0]?.length ?? 0;
   if (rings.length < 2 || n < 3) throw new Error("loft: give it at least 2 rings of 3 points.");
+  rings.forEach((r, k) => r.forEach((p, i) => [0, 1, 2].forEach((a) => need("loft", `${"xyz"[a]} of point ${i + 1} of ring ${k + 1}`, p[a]!))));
   const odd = rings.findIndex((r) => r.length !== n);
   if (odd >= 0) throw new Error(`loft: ring ${odd + 1} has ${rings[odd]!.length} points and the first has ${n}. They must match.`);
   const cap = options.open ? 0 : 1;
-  return bands("loft", made(op.loft, rings.flat(2), [n, rings.length, options.closed ? 1 : 0, cap, cap]), rings.map(() => false), n, options.colors);
+  return bands("loft", made(op.loft, rings.flat(2), [n, rings.length, options.closed ? 1 : 0, cap, cap]), rings.map((r) => r.every((p) => distance(p, r[0]!) <= 1e-12)), n, options.colors);
 }
 
 /** A ball of even triangles, for rocks and gems: 20 of them, with every edge cut in `split`. */
@@ -1250,10 +1379,11 @@ export const distance = (a: Point, b: Point) => Math.sqrt((a[0] - b[0]) ** 2 + (
 
 /** Points and faces of your own. Faces list their points counter-clockwise from outside. */
 export function mesh(points: readonly Point[], faces: readonly (readonly number[])[]): Shape {
+  points.forEach((p, k) => [0, 1, 2].forEach((a) => need("mesh", `${"xyz"[a]} of point ${k}`, p[a]!)));
   const starts = new Int32Array(faces.length + 1);
   faces.forEach((f, i) => {
     if (f.length < 3) throw new Error(`mesh: face ${i} has ${f.length} points. It needs at least 3.`);
-    for (const v of f) if (!(v >= 0 && v < points.length)) throw new Error(`mesh: face ${i} uses point ${v}, but there are ${points.length}, counted from 0.`);
+    for (const v of f) if (!(Number.isInteger(v) && v >= 0 && v < points.length)) throw new Error(`mesh: face ${i} uses point ${v}, but there are ${points.length}, counted from 0.`);
     starts[i + 1] = starts[i]! + f.length;
   });
   return new Shape({ co: Float64Array.from(points.flat()), starts, corners: Int32Array.from(faces.flat()), layers: [] });

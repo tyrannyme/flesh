@@ -47,22 +47,27 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
             if long > 0.0 { room[r] = std.f64.min(room[r], ahead(m, g, g.ring[i], width * long * 1.1).far * 0.95 / long) }
         }
     }
-    // Less than this can't be seen, and leaves sides too short to keep apart.
-    let low = m.at(0)
-    let high = low
-    for v in 0..m.verts() {
-        low = low.least(m.at(v))
-        high = high.most(m.at(v))
+    // Less than this of its piece can't be seen, and leaves sides too short to keep apart.
+    let piece = m.pieces()
+    let low = Vec.filled<V3>(m.verts(), v3(std.f64.MAX, std.f64.MAX, std.f64.MAX))
+    let high = Vec.filled<V3>(m.verts(), v3(-std.f64.MAX, -std.f64.MAX, -std.f64.MAX))
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            low[piece[f]] = low[piece[f]].least(m.corner(c))
+            high[piece[f]] = high[piece[f]].most(m.corner(c))
+        }
     }
-    let least = high.sub(low).length() * 1.0e-5
+    let of = Vec.with_capacity<u64>(room.len())
+    for r in 0..room.len() { of.push(piece[g.owner[g.ring[g.ring_start[r]]]]) }
+    let least = [high[k].sub(low[k]).length() * 1.0e-5 for k in of]
     let already = Vec.new<Pair>()
     let lying = Vec.new<Pair>()
-    let piece = Vec.new<u64>()
+    let asked = false
     // Where the outcome passes through itself, the vertices there get less, until it doesn't. With nothing taken off, the mesh
     // is as it was, so this ends.
     for pass in 0..40 {
         fit(m, g, near, mut room)
-        for r in 0..room.len() { if room[r] < least { room[r] = 0.0 } }
+        for r in 0..room.len() { if room[r] < least[r] { room[r] = 0.0 } }
         let made = rounded(m, g, room, steps, soft, square)
         let tris = made.out.mesh.triangles()
         let bad = made.out.mesh.crossed(tris)
@@ -76,17 +81,18 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
         }
         // A sheet has no far side for a deep notch to run into, so that nothing else holds it back.
         if square {
-            let slack = v3(least, least, least).mul(1.0e-5)
             for v in 0..made.out.mesh.verts() {
                 let p = made.out.mesh.at(v)
-                if !meets(p, p, low.sub(slack), high.add(slack)) && room[made.from_ring[v]] > 0.0 { folded.push(v) }
+                let r = made.from_ring[v]
+                let slack = v3(least[r], least[r], least[r]).mul(1.0e-5)
+                if room[r] > 0.0 && !meets(p, p, low[of[r]].sub(slack), high[of[r]].add(slack)) { folded.push(v) }
             }
         }
         let through = bad.len() > 0
         if !through && turned.len() == 0 && folded.len() == 0 { bad = made.out.mesh.doubled(tris) }
         if bad.len() == 0 && turned.len() == 0 && folded.len() == 0 { return made.out.done() }
-        if piece.len() == 0 {
-            piece = m.pieces()
+        if !asked {
+            asked = true
             already = m.crossed(m.triangles())
             lying = m.doubled(m.triangles())
         }

@@ -28,6 +28,8 @@ const SAMPLERS = [
   { magFilter: 9728, minFilter: 9984 },
 ];
 const round = (x: number) => Math.fround(x);
+/** How far from the origin a model may reach, in metres. */
+const FAR = 1e6;
 
 /** The finished model as a binary glTF file. */
 export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}): { bytes: Uint8Array; triangles: number } {
@@ -73,9 +75,16 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
       let from = 0;
       const take = (n: number) => r.bytes.subarray(from, (from += n));
       const points = (bytes: Uint8Array, more: object) => accessor(bytes, { count: verts, ...more }, 34962);
-      const { low, high } = shape.bounds;
+      const places = take(verts * 12);
+      const [low, high] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+      new Float32Array(places.slice().buffer).forEach((x, k) => {
+        // A 32-bit number is no finer than 6 cm there.
+        if (!(Math.abs(x) <= FAR)) throw new Error(`"${part.name}" has a point ${Number.isNaN(x) ? "that is no number" : `at ${x} m on ${"xyz"[k % 3]}`}. A model must lie within ${FAR.toLocaleString("en")} m of the origin.`);
+        low[k % 3] = Math.min(low[k % 3]!, x);
+        high[k % 3] = Math.max(high[k % 3]!, x);
+      });
       const attributes: Record<string, number> = {
-        POSITION: points(take(verts * 12), { componentType: 5126, type: "VEC3", min: low.map(round), max: high.map(round) }),
+        POSITION: points(places, { componentType: 5126, type: "VEC3", min: low, max: high }),
         NORMAL: points(take(verts * 12), { componentType: 5126, type: "VEC3" }),
       };
       if (colors) attributes["COLOR_0"] = points(take(verts * 8), { componentType: 5123, normalized: true, type: "VEC4" });
