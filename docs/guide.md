@@ -294,7 +294,8 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   sides of the stones, logs or iron that face the fire.
 - **Dark things keep their form.** Metal below about `#4a4e57` turns into a black hole, as does cloth below `#2a2a30`. Say "black" with a dark
   grey and its shine.
-- **Few colours, chosen:** three to five that belong together, one of them for the accent. Darker toward the ground.
+- **Few colours, chosen for this model:** three to five that belong together, one of them for the accent. Darker toward the ground. The first ones
+  that come to mind, dark blue, teal, orange and gold, are on everybody's model: start from what the thing is, and where it lives.
   Not grey, unless it is meant to be.
 - **Spend triangles where they show.** 24 sides for what is round and near, 10 to 12 for what is small. Most props need
   500 to 5,000 triangles.
