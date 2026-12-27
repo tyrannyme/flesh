@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as words from "../src/ts/index.ts";
-import { ball, box, curve, drum, finish, loft, mesh, rock, tube } from "../src/ts/index.ts";
+import { ball, box, curve, drum, finish, join, loft, mesh, rock, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { MATERIAL } from "../src/ts/kernel.ts";
 import { unpng } from "../src/ts/png.ts";
@@ -173,4 +173,11 @@ test("a finished model gets a picture large enough for what was drawn on it", ()
 test("a rock that is not split is the plainest ball", () => {
   assert.equal(rock(1, 0).mesh.starts.length - 1, 20);
   assert.throws(() => rock(1, -1), /0 or more/);
+});
+
+test("a picture too small for every piece is refused, or made larger when nobody asked for its size", () => {
+  // 2,400 loose tiles, each a piece of its own.
+  const tiles = join(...Array.from({ length: 400 }, (_, k) => box(0.02, 0.02, 0.02).at((k % 20) * 0.05, 0, Math.floor(k / 20) * 0.05)));
+  assert.throws(() => finish(tiles, 0.3, { size: 128 }), /finish: the surface falls into 2,400 flat pieces.*size: 512/);
+  assert.throws(() => tiles.paint(() => "#ff0000", 128), /paint: the surface falls into 2,400 flat pieces/);
 });

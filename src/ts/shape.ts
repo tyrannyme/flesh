@@ -178,6 +178,13 @@ function sized(size: number): void {
   if (![16, 32, 64, 128, 256, 512, 1024, 2048].includes(size)) throw new Error(`paint: a picture of ${size} pixels doesn't work everywhere. Use 256, 512, 1024 or 2048.`);
 }
 
+/** Every piece of the surface needs pixels of its own, or it would show the colours of another. */
+function crowded(what: string, pieces: number, size: number): Error {
+  const enough = [32, 64, 128, 256, 512, 1024, 2048].find((s) => s > size && s * s >= pieces * 30);
+  const instead = enough ? `Write size: ${enough}.` : "Give it fewer faces with .simplify(), or do one part at a time.";
+  return new Error(`${what}: the surface falls into ${pieces.toLocaleString("en")} flat pieces, more than a picture of ${size} pixels can hold. ${instead}`);
+}
+
 function flatten<T extends Float64Array | Int32Array>(Kind: new (n: number) => T, parts: ArrayLike<number>[]): T {
   const all = new Kind(parts.reduce((n, p) => n + p.length, 0));
   parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
@@ -215,7 +222,7 @@ function layerOf(kind: Carried, name: string): number {
 }
 
 /** How much wear, in a picture of which size, and how large the model is and where it stands. */
-interface Use { amount: number; size?: number; seed: number; big: number; low: number; tall: number; cards?: Shape }
+interface Use { amount: number; size?: number; larger?: boolean; seed: number; big: number; low: number; tall: number; cards?: Shape }
 /** What `finish` does to all parts at once. Scripts say `finish`. */
 export let aged: (shape: Shape, use: Use) => Shape;
 /** Cards with the shade of where they hang, among each other and the rest of the model. `finish` asks for it. */
@@ -720,7 +727,7 @@ export class Shape {
       return n;
     };
     const [wide, high] = [pixels(w), pixels(h)];
-    const drawn = this.#aged({ amount: 0, size: Math.min(size * 2, 2048), seed: 0, big: Math.hypot(...this.size), low: this.bounds.low[1], tall: h });
+    const drawn = this.#aged({ amount: 0, size: Math.min(size * 2, 2048), larger: true, seed: 0, big: Math.hypot(...this.size), low: this.bounds.low[1], tall: h });
     const kinds = Math.max(...drawn.mesh.layers.find((l) => l.id === MATERIAL)!.data) + 1;
     const [first] = drawn.mesh.layers.find((l) => l.id === MATERIAL)!.data;
     const { image, bumps } = materials[first!]!;
@@ -868,6 +875,8 @@ export class Shape {
     const soon = !alone || rougher || /rough|metal/.test(String(f));
     const laid = (less: 0 | 1 | 2) => call(op.unwrap, [reach ?? Math.hypot(...this.size) * 0.02], [size, (hard ? 1 : 0) + less * 2, clear.length, ...clear], [ready.mesh]);
     const r = laid(!alone ? 0 : soon ? 1 : 2);
+    const pieces = r.int();
+    if (pieces) throw crowded("paint", pieces, size);
     const mesh = r.mesh();
     const { f: under, i: places } = r.rest();
     // The numbers of each pixel: where it is, the way it faces, its colour, its edge and hollow, its place in the old picture, how open.
@@ -1105,7 +1114,8 @@ export class Shape {
     }
     return fine > all * 0.05 ? 2048 : 1024;
   }
-  #aged({ amount, size = this.#sharp(), seed, big, low, tall, cards }: Use): Shape {
+  #aged(use: Use): Shape {
+    const { amount, size = this.#sharp(), seed, big, low, tall, cards } = use;
     sized(size);
     const old = this.#before();
     const floats: ArrayLike<number>[] = [[big * 0.012, amount, big, low, tall]];
@@ -1128,6 +1138,10 @@ export class Shape {
     const layers = [...inked.layers.filter((l) => l.id !== MATERIAL), ...this.mesh.layers.filter((l) => l.id === MATERIAL)];
     ints.push(cards ? cutters(cards) : [0]);
     const r = call(op.worn, flatten(Float64Array, floats), flatten(Int32Array, ints), [{ ...inked, layers }, ...(cards ? [cards.mesh] : [])]);
+    const pieces = r.int();
+    // The script didn't ask for this size, so take a larger one.
+    if (pieces && (use.larger || !use.size) && size < 2048) return this.#aged({ ...use, size: size * 2, larger: true });
+    if (pieces) throw crowded("finish", pieces, size);
     const mesh = r.mesh();
     const base = new Map([...old.keys()].map((k) => [k, [r.num(), r.num(), r.num()] as [number, number, number]]));
     return this.#hung(mesh, r, size, base, Math.max(1, ...[...old.keys()].flatMap((k) => materials[k]!.glow)), { done: true });

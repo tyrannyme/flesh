@@ -481,6 +481,8 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, o
     let m = r.mesh()
     let cards = Cards.read(move cutters, mut r)
     let sheet = Sheet.of(m, size, reach, false, 0, clear, cards)
+    out.i.push(sheet.crowd.to_i32())
+    if sheet.crowd > 0 { return }
     // Which of the materials each face is, then each pixel.
     let nth = Vec.filled<u8>(most + 1, 0u8)
     for k in 0..stuff.len() { nth[stuff[k].id] = k.to_u8() }

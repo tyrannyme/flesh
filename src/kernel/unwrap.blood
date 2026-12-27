@@ -11,6 +11,8 @@ namespace flesh
 const GAP: u64 = 2
 /// Faces join a chart while they look its way within about 50 degrees.
 const WITH: f64 = 0.64
+/// Pixels that a chart gets along each side at least.
+const LEAST: f64 = 2.0
 /// A face less open than this is buried.
 const UNSEEN: f64 = 0.0005
 
@@ -27,8 +29,8 @@ pub struct Under { p: V3, n: V3, c: V3, old: Laid, edge: f64, hollow: f64, open:
 
 /// A surface laid out: the mesh with its places as UV, and for every pixel the triangle under it, counted from 1. 0 is none.
 pub struct Sheet {
-    /// `fine` is how many pixels are in a metre.
-    size: u64, fine: f64, mesh: Mesh, tri: Vec<u64>, owner: Vec<u64>
+    /// `fine` is how many pixels are in a metre, and `crowd` how many charts there are when the picture is too small for them all, or 0.
+    size: u64, fine: f64, crowd: u64, mesh: Mesh, tri: Vec<u64>, owner: Vec<u64>
     place: Vec<Laid>, normals: Vec<V3>, ink: Vec<V3>, was: Vec<Laid>
     seen: Vec<u32>
     /// The chart of every pixel, counted from 1, and the way the surface faces there.
@@ -41,10 +43,13 @@ pub struct Sheet {
 /// The mesh with its places in a picture of `size` pixels as UV, and every pixel it covers: which one and the face there, then where it is, the way
 /// it faces, its colour, how much the surface falls away or closes in around it within `reach`, its place in
 /// the picture it had, and how open it is: 1 where nothing stands before it, 0 deep inside. Light passes the materials in `clear`.
+/// The first number is how many charts there are when so small a picture can't hold them all, and then nothing follows; else it is 0.
 /// With `even`, a pixel is as large everywhere, seen or not. `less` leaves out what isn't asked for: 1 the way it faces
 /// and how much it bends, 2 also how open it is, which is then 1.
 @overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, even: bool, less: u64, clear: [u64], mut out: Block) {
     let sheet = Sheet.of(m, size, reach, even, less, clear, Cards.none())
+    out.i.push(sheet.crowd.to_i32())
+    if sheet.crowd > 0 { return }
     out.mesh(sheet.mesh)
     let count = 0u64
     for t in sheet.seen { if t != 0u32 { count += 1 } }
@@ -208,17 +213,19 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     let seen = Vec.new<u32>()
     // Pixels in a metre.
     let finest = 0.0f64
+    let crowd = 0u64
     for round in 0..8u64 {
         let count = 0u64
         for k in chart_of { count = std.num.max(count, k + 1) }
         let list = lay(m, flat, chart_of, count, shown)
         let scale = arrange_boxes(mut list, size)
         finest = scale
+        if scale == 0.0 && list.len() > 1 { crowd = count }
         for f in 0..m.faces() {
             let h = list[chart_of[f]]
             for c in m.starts[f]..m.starts[f + 1] {
                 let p = m.corner(c)
-                place[c] = Laid { u: h.px.to_f64() + (p.dot(h.x) - h.u) * scale, v: h.py.to_f64() + (p.dot(h.y) - h.v) * scale }
+                place[c] = Laid { u: h.px.to_f64() + (p.dot(h.x) - h.u) * grown(h.wide, scale), v: h.py.to_f64() + (p.dot(h.y) - h.v) * grown(h.high, scale) }
             }
         }
         seen = Vec.filled<u32>(size * size, 0u32)
@@ -233,7 +240,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
                 clash = true
             }
         }
-        if !clash || round == 7 { break }
+        if !clash || round == 7 || crowd > 0 { break }
         // What lay on top of its own chart gets one of its own.
         let next = Vec.filled<u64>(count, NONE)
         let total = count
@@ -257,10 +264,11 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     kept.layers.push(Layer { id: UV, on: ON_CORNER, width: 2, mixes: true, data: move uv })
 
     let sheet = Sheet {
-        size: size, fine: finest, mesh: move kept, tri: move tri, place: move place, normals: move normals, was: move was,
+        size: size, fine: finest, crowd: crowd, mesh: move kept, tri: move tri, place: move place, normals: move normals, was: move was,
         ink: spread_out(m, COLOR, owner, v3(1.0, 1.0, 1.0)), owner: move owner, seen: move seen,
         chart: Vec.filled<u32>(size * size, 0u32), way: Vec.filled<V3>(size * size, v3(0.0, 0.0, 0.0)), even: Vec.filled<u8>(size * size, 0u8), bend: [], open: [],
     }
+    if crowd > 0 { return sheet }
     for y in 0..size { sheet.face_row(y, chart_of) }
     for y in 0..size { sheet.even_row(y) }
     if less == 0 {
@@ -473,7 +481,7 @@ const DRAWN: f64 = 0.15
     list
 }
 
-/// Gives every chart its place, at the largest scale that fits, and returns that scale in pixels for a metre.
+/// Gives every chart its place, at the largest scale that fits, and returns that scale in pixels for a metre: 0 when none does.
 @overflow(wrap) priv fn arrange_boxes(mut list: Vec<Chart>, size: u64) -> f64 {
     let order = Vec.with_capacity<u64>(list.len())
     let area = 0.0f64
@@ -490,13 +498,17 @@ const DRAWN: f64 = 0.15
         let mid = (low + high) / 2.0
         if settle(mut list, order, size, mid) { low = mid } else { high = mid }
     }
-    // Too many charts for so small a picture: what is left over shares the first pixels.
+    // Too many charts for so small a picture: `low` is 0, and what is left over has no place.
     if !settle(mut list, order, size, low) { for k in 0..list.len() { if list[k].px == NONE { 
         list[k].px = 0
         list[k].py = 0
     } } }
     low
 }
+
+/// Pixels in a metre for one side of a chart. A side of less than `LEAST` pixels is stretched to that many: its box lies along its longest edge,
+/// so the chart then covers the middle of a pixel and keeps a colour of its own, however small it is.
+@inline(always) priv fn grown(side: f64, scale: f64) -> f64 { if side * scale < LEAST && side > 1.0e-12 { LEAST / side } else { scale } }
 
 /// Puts the boxes, highest first, where the skyline is lowest.
 @overflow(wrap) priv fn settle(mut list: Vec<Chart>, order: [u64], size: u64, scale: f64) -> bool {
@@ -505,8 +517,8 @@ const DRAWN: f64 = 0.15
     let top: Vec<u64> = [0]
     let fits = true
     for k in order {
-        let wide = std.f64.ceil(list[k].wide * scale).to_u64() + GAP + 1
-        let high = std.f64.ceil(list[k].high * scale).to_u64() + GAP + 1
+        let wide = std.f64.ceil(greater(list[k].wide * scale, LEAST)).to_u64() + GAP + 1
+        let high = std.f64.ceil(greater(list[k].high * scale, LEAST)).to_u64() + GAP + 1
         let best = NONE
         let best_y = 0u64
         for i in 0..at.len() {

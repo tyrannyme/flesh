@@ -4,7 +4,7 @@ namespace flesh
 priv fn lies_flat(m: Mesh, size: u64) -> bool {
     let out = Block.new()
     unwrap(m, size, 0.02, false, 0, [], mut out)
-    let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
+    let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 1 }
     let made = r.mesh()
     let covered = ((out.i.len() - r.iat) / 2).to_f64()
     let sum = 0.0f64
@@ -49,7 +49,7 @@ test "a picture covers a box, a ball, a ring and a spiral, no place twice" {
 priv fn room(m: Mesh, split: u64, even: bool) -> (u64, u64) {
     let out = Block.new()
     unwrap(m, 256, 0.02, even, 0, [], mut out)
-    let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 0 }
+    let r = Reader { f: out.f[0..out.f.len()], i: out.i[0..out.i.len()], fat: 0, iat: 1 }
     let _made = r.mesh()
     let got = (0u64, 0u64)
     let k = r.iat
@@ -105,4 +105,31 @@ priv fn pieces_with(jump: f64) -> u64 {
 test "a piece of the picture ends where the colour jumps, so that line is as sharp as the mesh" {
     assert pieces_with(0.05) == 1
     assert pieces_with(0.4) == 2
+}
+
+/// A large plate with `count` tiny triangles beside it, each a piece of its own.
+priv fn crumbs(count: u64) -> Mesh {
+    let m = box(1.0, 0.1, 1.0)
+    for k in 0..count {
+        let from = m.verts()
+        let (x, z) = ((k % 20).to_f64() * 0.05, (k / 20).to_f64() * 0.05 + 1.0)
+        m.vert(v3(x, 0.0, z))
+        m.vert(v3(x + 0.0001, 0.0, z))
+        m.vert(v3(x, 0.0, z + (if k % 2 == 0 { 0.00005 } else { 0.03 })))
+        m.face([from, from + 2, from + 1])
+    }
+    m
+}
+
+test "a piece far smaller than a pixel still has one of its own" {
+    let m = crumbs(200)
+    let sheet = Sheet.of(m, 256, 0.02, false, 0, [], Cards.none())
+    assert sheet.crowd == 0
+    let has = Vec.filled<bool>(m.faces(), false)
+    for k in 0..(256 * 256u64) { if sheet.seen[k] != 0u32 { has[sheet.face(k)] = true } }
+    for f in has { assert f }
+}
+
+test "a picture too small for all the pieces says how many there are" {
+    assert Sheet.of(crumbs(200), 64, 0.02, false, 0, [], Cards.none()).crowd == 206
 }
