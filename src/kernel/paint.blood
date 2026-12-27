@@ -280,8 +280,11 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
     let clean = ink
     let metal = ink.metal
     if metal > 0.5 || m.kind != 0 { w.grown(mut clouds, m.kind, own, bends, u, mut ink) }
-    let wide = clouds[0].at(u.p)
-    let fine = clouds[1].at(u.p)
+    let old = step(w.amount, 0.45, 0.95)
+    // On plain paint chance shows only once it is old: before that it reads as blotches, and as edges bitten into scallops.
+    let even = if m.kind == 0 && metal <= 0.5 { 0.85 * (1.0 - old) } else { 0.0 }
+    let wide = clouds[0].at(u.p) * (1.0 - even) + 0.5 * even
+    let fine = clouds[1].at(u.p) * (1.0 - even) + 0.5 * even
     let holds = if m.kind == SKIN { 0.12 } else if m.kind == GLAZE || m.kind == FOLIAGE { 0.4 } else { 1.0 }
     let grime = lesser(step(u.hollow, 0.0, 0.4) * (0.6 + 0.8 * fine) + 0.7 * step(0.45 - u.open, 0.0, 0.4) * wide + 0.5 * step(w.tall * 0.16 - (u.p.y - w.low), 0.0, w.tall * 0.16) * wide, 1.0) * w.strong * holds
     let rubbed = if m.kind == SKIN { 0.0 } else { step(u.edge * (0.6 + 0.8 * fine), 0.25, 0.85) * w.strong }
@@ -293,7 +296,6 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         // What sells metal is a long clean reflection, broken where hands and weather got to it: tarnish is dull more than dark.
         // It comes and goes without an edge, and until a thing is old it takes the shine and leaves the colour: patches read as dirt.
         let tarnish = step(clouds[2].at(u.p), 0.4 - 0.3 * w.amount, 1.2 - 0.3 * w.amount) * (1.0 - rubbed) * w.strong
-        let old = step(w.amount, 0.45, 0.95)
         let grey = color.x * 0.3 + color.y * 0.59 + color.z * 0.11
         color = color.add(v3(grey, grey, grey).sub(color).mul(0.3 * tarnish * old))
         color = darker(color, v3(0.42, 0.4, 0.37), tarnish * (0.06 + 0.3 * old))
@@ -306,7 +308,7 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         color = darker(darker(color, v3(0.4, 0.34, 0.3), shade * 0.45), v3(0.16, 0.14, 0.12), grime * 0.82)
     } else {
         // Paint and plastic are wiped clean. What is raw takes stains.
-        color = deeper(color, step(wide, 0.35, 0.9) * (if m.kind == 0 { 0.08 } else if m.kind == STONE || m.kind == BARK { 0.1 } else { 0.22 }) * w.strong * holds)
+        color = deeper(color, step(wide, 0.35, 0.9) * (if m.kind == 0 { 0.08 * old } else if m.kind == STONE || m.kind == BARK { 0.1 } else { 0.22 }) * w.strong * holds)
         // Lighter, and still its own colour. Leather gets a shine there.
         let lift = 1.0 + 0.55 * rubbed
         color = v3(color.x * lift + 0.012 * rubbed, color.y * lift + 0.01 * rubbed, color.z * lift + 0.008 * rubbed)
