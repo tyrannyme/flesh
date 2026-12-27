@@ -70,6 +70,24 @@ test "a cross is cut from both sides of its hollows, where cutting turns round" 
     assert m.triangles() == [0, 1, 2, 3, 4, 5, 0, 2, 3, 10, 11, 0, 7, 8, 9, 9, 10, 0, 0, 3, 5, 6, 7, 9, 0, 5, 6, 0, 6, 9]
 }
 
+test "a face whose outline crosses itself goes over little of itself, wherever its corners start" {
+    // The jagged end of a hull. Its side from 2 to 3 crosses the one from 6 to 7.
+    let around = [v3(0.0, 0.0, 0.0), v3(-0.24, 0.51, 0.0), v3(-5.1, -8.0, 0.0), v3(0.09, -20.42, 0.0), v3(-2.74, -25.8, 0.0), v3(0.99, -27.34, 0.0),
+        v3(1.47, -27.29, 0.0), v3(-3.02, -10.85, 0.0)]
+    let wide = 0u64
+    for first in 0..8u64 {
+        for back in [false, true] {
+            let m = Mesh.empty()
+            m.face([m.vert(around[(first + (if back { 8 - k } else { k })) % 8]) for k in 0..8u64])
+            let t = m.triangles()
+            let all = 0.0
+            for k in 0..(t.len() / 3) { all += m.at(t[k * 3 + 1]).sub(m.at(t[k * 3])).cross(m.at(t[k * 3 + 2]).sub(m.at(t[k * 3]))).length() / 2.0 }
+            if all > 50.0 { wide += 1 }
+        }
+    }
+    assert wide <= 2
+}
+
 test "shade under a brim changes smoothly, without the squares of the sky's maps" {
     let brim = box(2.0, 0.1, 2.0)
     let sky = Sky.around(brim, brim.triangles(), Vec.filled<bool>(12, false))

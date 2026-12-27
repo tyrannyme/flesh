@@ -195,6 +195,8 @@ priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
             }
         }
         if missed == 1 && !first { ahead = !ahead }
+        // Four corners whose outline crosses itself fold either way. The other way goes over less of itself.
+        if count == 4 && e.folds(m, e.next[at]) < e.folds(m, at) * 0.999999 { at = e.next[at] }
         missed = 0
         first = false
         let (before, after) = (e.prev[at], e.next[at])
@@ -209,6 +211,12 @@ priv fn clip(m: Mesh, from: u64, n: u64, mut out: Vec<u64>) {
         at = if ahead { e.next[after] } else { e.prev[before] }
     }
     for k in [e.first, e.next[e.first], e.prev[e.first]] { out.push(from + k) }
+}
+
+/// How much area is seen from above when the last four corners are cut beside `k`, that which looks away counted too.
+priv fn Ears.folds(e: Ears, m: Mesh, k: u64) -> f64 {
+    let (a, b, c, d) = (m.corner(e.from + e.prev[k]), m.corner(e.from + k), m.corner(e.from + e.next[k]), m.corner(e.from + e.next[e.next[k]]))
+    b.sub(a).cross(c.sub(a)).dot(e.up).abs() + c.sub(a).cross(d.sub(a)).dot(e.up).abs()
 }
 
 /// Below zero for a corner that can't be clipped, or how round its triangle is. A cut through another corner would leave a
