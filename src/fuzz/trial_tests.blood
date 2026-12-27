@@ -51,9 +51,14 @@ test "open, turned over and torn shapes" {
 
 test "rounding edges marked by hand leaves these solids whole" {
     for seed in [1222u64, 409, 2044, 940, 2000017944, 4000024652, 4000178858, 4000430265] { assert judge_marked(seed) == "" }
+    // These once stuck out: a curve behind its vertex, one row for two strips that turn, corners that only look like a box's, a tip in a
+    // bent face, a face that ends before the corner's way does.
+    for seed in [6000004965u64, 6000005201, 6000005626, 6000007122, 6000001796, 8000003612, 8000004155] { assert judge_marked(seed) == "" }
 }
 
 test "rounding leaves these solids whole" {
     // Each once came out crossing itself or inside out, in a way that was not noticed.
     for seed in [9001243u64, 11002768, 62003866, 94000213, 101011547, 111007641, 112011359, 1000120983] { assert judge_round(seed) == "" }
+    // And these stuck out: a face bent where a short edge closed up, a box corner with one more edge, a way over faces that tilt a little.
+    for seed in [5000007034u64, 5000007281, 7000002518] { assert judge_round(seed) == "" }
 }

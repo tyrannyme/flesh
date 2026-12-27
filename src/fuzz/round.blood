@@ -40,6 +40,12 @@ priv fn judge_rounded(seed: u64, marked: bool) -> str {
     let out = flesh.bevel(m, width, steps, if marked { 180.0 } else { 40.0 }, true)
     for x in out.co { if !(x.abs() < 1.0e6) { return "a point is not a number" } }
     for t in out.twins() { if t == flesh.NONE { return "open" } }
+    // Rounding only takes away from ridges and fills grooves.
+    for v in 0..out.verts() {
+        let p = out.at(v)
+        let beyond = std.f64.max(std.f64.max(std.f64.max(low.x - p.x, p.x - high.x), std.f64.max(low.y - p.y, p.y - high.y)), std.f64.max(low.z - p.z, p.z - high.z))
+        if beyond > big * 1.0e-5 { return "sticks out of the shape it was, by ${beyond / big} of its size" }
+    }
     let flat = in_triangles(out)
     let now = flat.volume()
     if now <= 0.0 { return "inside out" }

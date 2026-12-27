@@ -239,6 +239,52 @@ test "a cut goes along the one edge that bends, whatever lines its faces have" {
     }
 }
 
+test "a line across a flat face changes nothing" {
+    // The top is two triangles, or one face.
+    let m = box(3.0, 1.0, 1.0)
+    let cut_ = Mesh.empty()
+    for v in 0..m.verts() { cut_.vert(m.at(v)) }
+    cut_.face([4, 5, 7])
+    cut_.face([4, 7, 6])
+    for f in 1..m.faces() { cut_.face([m.corners[c] for c in m.starts[f]..m.starts[f + 1]]) }
+    for steps in 1..5u64 {
+        let a = bevel(m, 0.1, steps, 40.0, true)
+        let b = bevel(cut_, 0.1, steps, 40.0, true)
+        assert sound(b) && a.verts() == b.verts()
+        for v in 0..b.verts() {
+            let best = 1.0e300
+            for u in 0..a.verts() { best = std.f64.min(best, a.at(u).sub(b.at(v)).length()) }
+            assert best < 1.0e-9
+        }
+    }
+}
+
+test "between two cut edges with several bends the surface is not left" {
+    // A tip of six sides, of which two edges three apart are marked.
+    let m = Mesh.empty()
+    for k in 0..6u64 {
+        let (sin, cos) = std.f64.sin_cos(k.to_f64() * TURN / 6.0)
+        m.vert(v3(cos, sin, 0.0))
+    }
+    m.vert(v3(0.2, 0.1, 1.0))
+    m.face([5, 4, 3, 2, 1, 0])
+    for k in 0..6u64 { m.face([k, (k + 1) % 6, 6]) }
+    let hard = Vec.filled<f64>(m.corners.len(), 0.0)
+    let owner = m.owners()
+    for c in 0..hard.len() {
+        let (a, b) = (m.corners[c], m.corners[after(m, owner, c)])
+        if a == 6 && (b == 0 || b == 3) { hard[c] = 1.0 }
+    }
+    m.layers = [Layer { id: SHARP, on: ON_CORNER, width: 1, mixes: false, data: move hard }]
+    let out = bevel(m, 0.1, 3, 180.0, true)
+    assert sound(out) && out.faces() > m.faces()
+    for f in 0..m.faces() {
+        let o = m.corner(m.starts[f])
+        let up = m.area2(f).unit()
+        for v in 0..out.verts() { assert out.at(v).sub(o).dot(up) < 1.0e-9 }
+    }
+}
+
 test "a flap with nothing in it is not rounded" {
     // A box whose top goes on over one side, as a point with a second face right under it.
     let m = Mesh.empty()

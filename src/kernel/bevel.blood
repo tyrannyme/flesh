@@ -41,6 +41,12 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
     // Distances, less where a side would turn inside out.
     let room = Vec.filled<f64>(g.open.len(), width)
     let near = narrows(m, g.flat, width)
+    for r in 0..room.len() {
+        for i in g.ring_start[r]..g.ring_start[r + 1] {
+            let long = g.shift[g.ring[i]].length()
+            if long > 0.0 { room[r] = std.f64.min(room[r], ahead(m, g, g.ring[i], width * long * 1.1).far * 0.95 / long) }
+        }
+    }
     // Less than this can't be seen, and leaves sides too short to keep apart.
     let low = m.at(0)
     let high = low
@@ -385,7 +391,7 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
             let qa = out.vert(here.add(shift[last].mul(w)), v)
             let qb = out.vert(here.add(shift[first].mul(w)), v)
             let dir = m.corner(after(m, owner, first)).sub(here).unit()
-            let row = arc(mut out, qa, qb, here, dir, steps, v, square)
+            let row = arc(mut out, qa, qb, foot_between(out.mesh.at(qa), out.mesh.at(qb), here, dir, NOWHERE), steps, v, square)
             becomes_start[last] = becomes.len()
             becomes_count[last] = 1
             becomes.push(qa)
@@ -427,9 +433,9 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
         let total = if open[r] { cuts.len() + 1 } else { cuts.len() }
         for f in 0..total {
             let from = if open[r] { if f == 0 { 0u64 } else { cuts[f - 1] + 1 } } else { cuts[f] + 1 }
-            let q = out.vert(here.add(shift[list[from % count]].mul(w)), v)
-            fans.push(q)
             let to = if open[r] { if f < cuts.len() { cuts[f] } else { count - 1 } } else { cuts[(f + 1) % cuts.len()] + (if f + 1 == cuts.len() { count } else { 0 }) }
+            let q = out.vert(landing(m, g, list, from, to, w), v)
+            fans.push(q)
             for k in from..(to + 1) {
                 let c = list[k % count]
                 fan_of[k % count] = q
@@ -459,11 +465,8 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
                 same
             } else {
                 let dir = m.corner(after(m, owner, first)).sub(here).unit()
-                if cuts.len() == 2 && !open[r] {
-                    let other = m.corner(after(m, owner, list[(cuts[1] + 1) % count])).sub(here).unit()
-                    dir = dir.sub(other).unit()
-                }
-                arc(mut out, qa, qb, here, dir, steps, v, square)
+                let other = if cuts.len() == 2 && !open[r] { m.corner(after(m, owner, list[(cuts[1] + 1) % count])).sub(here).unit() } else { NOWHERE }
+                arc(mut out, qa, qb, foot_between(out.mesh.at(qa), out.mesh.at(qb), here, dir, other), steps, v, square)
             }
             let turned = row.clone()
             turned.reverse()
@@ -654,6 +657,7 @@ priv fn Rings.of(m: Mesh, over: f64) -> Rings {
                     sum = sum.add(pa.cross(pb))
                 }
                 let beside = f == g.owner[c] || f == g.owner[t]
+                if fine && !beside && lifts(there.sub(here), g.flat[f], width) && !splits(m, g, k, there) { fine = false }
                 if beside && has == 1 && count == 3 { continue }
                 if has != (if beside { 1u64 } else { 0u64 }) || sum.length() <= 0.0 || sum.unit().dot(g.flat[f]) < 0.985 { fine = false }
             }
@@ -689,16 +693,43 @@ priv fn Rings.of(m: Mesh, over: f64) -> Rings {
     for f in 0..m.faces() {
         loop_.clear()
         from.clear()
+        let apart = NONE
         for c in m.starts[f]..m.starts[f + 1] {
             let v = m.corners[c]
             // Where both are in the face, the one that stays gives the colour.
             if into[v] != NONE && (m.corners[after(m, g.owner, c)] == into[v] || m.corners[before(m, g.owner, c)] == into[v]) { continue }
+            // Where the new place isn't level with the face, that stays flat without it, and a triangle goes there.
+            if into[v] != NONE && m.starts[f + 1] - m.starts[f] > 3 && lifts(m.at(into[v]).sub(m.at(v)), g.flat[f], width) {
+                apart = c
+                continue
+            }
             loop_.push(now[if into[v] == NONE { v } else { into[v] }])
             from.push(c)
         }
         out.face(loop_, from, f, false)
+        if apart == NONE { continue }
+        let (p, q) = (before(m, g.owner, apart), after(m, g.owner, apart))
+        out.face([now[m.corners[p]], now[into[m.corners[apart]]], now[m.corners[q]]], [p, apart, q], f, false)
     }
     out.done()
+}
+
+/// Whether a corner that moves like this leaves the plane of its face.
+@inline(always) priv fn lifts(by: V3, up: V3, width: f64) -> bool { by.dot(up).abs() > width * 1.0e-5 }
+
+/// Whether corner `c` can be cut off its face as a triangle that hardly turns once its tip is `there`.
+priv fn splits(m: Mesh, g: Rings, c: u64, there: V3) -> bool {
+    let f = g.owner[c]
+    if m.starts[f + 1] - m.starts[f] == 3 { return true }
+    let (p, q) = (before(m, g.owner, c), after(m, g.owner, c))
+    let (a, o, b, up) = (m.corner(p), m.corner(c), m.corner(q), g.flat[f])
+    if o.sub(a).cross(b.sub(o)).dot(up) <= 0.0 { return false }
+    for k in m.starts[f]..m.starts[f + 1] {
+        if k == p || k == c || k == q { continue }
+        let x = m.corner(k)
+        if o.sub(a).cross(x.sub(a)).dot(up) >= 0.0 && b.sub(o).cross(x.sub(o)).dot(up) >= 0.0 && a.sub(b).cross(x.sub(b)).dot(up) >= 0.0 { return false }
+    }
+    there.sub(a).cross(b.sub(there)).unit().dot(up) > 0.9
 }
 
 /// A corner close to a side of its face that it isn't on: `gap` from it, across from the place `t` along it.
@@ -759,43 +790,156 @@ priv fn aim(m: Mesh, owner: [u64], cut: [bool], list: [u64], open: bool, mut shi
         if head && tail {
             let na = inward(m, owner, a, true)
             let nb = inward(m, owner, b, false)
-            // The plain edge between, if there is one. More don't count where the faces beside them are level.
-            let plain = if to == from + 1 { from } else { NONE }
-            let bends = 0u64
-            if to > from + 1 {
-                for i in from..to {
-                    if m.area2(owner[list[i % count]]).unit().dot(m.area2(owner[list[(i + 1) % count]]).unit()) >= 0.9999 { continue }
-                    bends += 1
-                    plain = if bends == 1 { i } else { NONE }
-                }
-            }
-            if plain != NONE {
-                // Stay on it.
-                let along = m.corner(before(m, owner, list[plain % count])).sub(here).unit()
-                let sa = along.dot(na)
-                let sb = along.dot(nb)
-                let reach = if sa > 0.05 && sb > 0.05 { (1.0 / sa + 1.0 / sb) / 2.0 } else if sa > 0.05 { 1.0 / sa } else if sb > 0.05 { 1.0 / sb } else { 1.0 }
-                move_ = along.mul(std.f64.min(reach, 4.0))
-            } else {
-                // Where the two lines meet: along both ways in, equally.
-                let both = na.add(nb)
-                let k = both.dot(na)
-                // At a sharp tip that is far in, but the lines do meet, until they run beside each other. Across faces that tilt
-                // they needn't meet at all.
-                let up = m.area2(owner[a]).unit()
-                let level = true
-                for i in from..(to + 1) { if m.area2(owner[list[i % count]]).unit().dot(up) < 0.9999 { level = false } }
+            // Where the two lines meet: along both ways in, equally.
+            let both = na.add(nb)
+            let k = both.dot(na)
+            let up = m.area2(owner[a]).unit()
+            let level = true
+            for i in from..(to + 1) { if m.area2(owner[list[i % count]]).unit().dot(up) < 0.999999999999 { level = false } }
+            if level {
+                // At a sharp tip that is far in, but the lines do meet, until they run beside each other.
                 let one = m.corner(after(m, owner, a)).sub(here).unit()
                 let two = m.corner(before(m, owner, b)).sub(here).unit()
-                move_ = if k > (if level { 0.0005 } else { 0.1 }) { both.mul(1.0 / k) } else if level && one.dot(nb) > 0.0 && one.dot(two) > 0.0 {
+                move_ = if k > 0.0005 { both.mul(1.0 / k) } else if one.dot(nb) > -1.0e-3 && one.dot(two) > 0.0 {
                     // A tip as thin as a needle: in along its middle. What is too far, the length of its sides takes off again.
                     let along = one.add(two).unit()
                     along.mul(1.0 / std.f64.max(along.dot(na), 1.0e-4))
                 } else { up.cross(na).mul(-1.0).add(na).mul(0.5) }
-            }
+            } else { move_ = over(m, owner, list, from, to, na, nb) }
         } else if head { move_ = slide_to(m, owner, a, b, false) } else { move_ = slide_to(m, owner, b, a, true) }
         for k in from..(to + 1) { shift[list[k % count]] = move_ }
     }
+}
+
+/// Which way a face looks at one of its corners. A face that isn't quite flat doesn't look the same way at each.
+priv fn corner_up(m: Mesh, owner: [u64], c: u64) -> V3 {
+    let here = m.corner(c)
+    let up = m.area2(owner[c]).unit()
+    let own = m.corner(after(m, owner, c)).sub(here).unit().cross(m.corner(before(m, owner, c)).sub(here).unit())
+    if own.length() < 1.0e-6 { up } else if own.dot(up) < 0.0 { own.mul(-1.0).unit() } else { own.unit() }
+}
+
+/// How far, and the face it gets to.
+@derive(Copy)
+struct Way { far: f64, face: u64 }
+
+/// Where the corners `from` to `to` of a ring go for a distance `w`. The faces ahead may tilt a little: it is on the one it gets to.
+priv fn landing(m: Mesh, g: Rings, list: [u64], from: u64, to: u64, w: f64) -> V3 {
+    let move_ = g.shift[list[from % list.len()]].mul(w)
+    let q = m.corner(list[0]).add(move_)
+    for i in from..(to + 1) {
+        let c = list[i % list.len()]
+        let on = ahead(m, g, c, move_.length())
+        if on.face == NONE { continue }
+        let lift = q.sub(m.corner(m.starts[on.face])).dot(g.flat[on.face])
+        if lift.abs() > move_.length() * 1.0e-9 { q = q.sub(g.flat[on.face].mul(lift)) }
+        break
+    }
+    q
+}
+
+/// How far the surface goes on level from corner `c` the way that one moves, up to `far`: to the first side that bends or is cut. All of
+/// `far` if the way isn't in the corner's face, which is then no face at all.
+priv fn ahead(m: Mesh, g: Rings, c: u64, far: f64) -> Way {
+    let owner = g.owner
+    let here = m.corner(c)
+    let way = g.shift[c].unit()
+    let f = owner[c]
+    let up = g.flat[f]
+    let beside = up.cross(way)
+    let one = m.corner(after(m, owner, c)).sub(here)
+    let two = m.corner(before(m, owner, c)).sub(here)
+    if way.dot(up).abs() > 0.05 { return Way { far: far, face: NONE } }
+    let wide = std.f64.atan2(one.cross(two).dot(up), one.dot(two))
+    let turn = std.f64.atan2(one.cross(way).dot(up), one.dot(way))
+    if (if turn < 0.0 { turn + TURN } else { turn }) > (if wide < 0.0 { wide + TURN } else { wide }) { return Way { far: far, face: NONE } }
+    // The side it came in by; at first the two at the corner itself don't count.
+    let from = c
+    let also = before(m, owner, c)
+    let now = 0.0f64
+    let tiny = far * 1.0e-9
+    for _step in 0..1000 {
+        let next = NONE
+        let best = 1.0e300f64
+        // Through a vertex it touches several sides at the same distance: on round that one, until a face goes on ahead.
+        let round = NONE
+        for k in m.starts[f]..m.starts[f + 1] {
+            if k == from || k == also { continue }
+            let a = m.corner(k).sub(here)
+            let b = m.corner(after(m, owner, k)).sub(here)
+            let (x, y) = (a.dot(beside), b.dot(beside))
+            if x > 0.0 && y > 0.0 || x < 0.0 && y < 0.0 || x == y { continue }
+            let at = a.add(b.sub(a).mul(x / (x - y))).dot(way)
+            if at > now + tiny { if at < best {
+                best = at
+                next = k
+            } } else if at > now - tiny && round == NONE { round = k }
+        }
+        if next == NONE {
+            if round == NONE { return Way { far: if now > 0.0 { now } else { far }, face: f } }
+            next = round
+            best = now
+        }
+        if best >= far { return Way { far: far, face: f } }
+        let t = g.twin[next]
+        if t == NONE || g.cut[next] || g.flat[owner[t]].dot(up) < 0.9999 { return Way { far: best, face: f } }
+        now = best
+        f = owner[t]
+        from = t
+        also = t
+    }
+    Way { far: now, face: f }
+}
+
+/// Where the lines beside two cut edges meet when the faces between them bend: as if those were folded flat, so the place is on one of
+/// them. The more the nearest edge between them bends, the closer to that edge, so that a sharp one stays straight.
+priv fn over(m: Mesh, owner: [u64], list: [u64], from: u64, to: u64, na: V3, nb: V3) -> V3 {
+    let count = list.len()
+    let here = m.corner(list[0])
+    // How far round each face reaches, folded flat.
+    let ends = Vec.with_capacity<f64>(to - from + 1)
+    let all = 0.0f64
+    for i in from..(to + 1) {
+        let c = list[i % count]
+        let one = m.corner(after(m, owner, c)).sub(here)
+        let two = m.corner(before(m, owner, c)).sub(here)
+        let wide = std.f64.atan2(one.cross(two).dot(corner_up(m, owner, c)), one.dot(two))
+        all = all + (if wide < 0.0 { wide + TURN } else { wide })
+        ends.push(all)
+    }
+    let half = all * 0.5
+    let far = if half >= TURN * 0.5 { 1.0 } else { 1.0 / std.f64.max(std.f64.sin(half), if half < TURN * 0.25 { 1.0e-4 } else { 0.25 }) }
+    let round = half
+    // The nearest of the edges between that bend.
+    let near = NONE
+    for i in from..to {
+        if m.area2(owner[list[i % count]]).unit().dot(m.area2(owner[list[(i + 1) % count]]).unit()) >= 0.9999 { continue }
+        if near == NONE || (ends[i - from] - half).abs() < (ends[near - from] - half).abs() { near = i }
+    }
+    if near != NONE {
+        let turn = half - ends[near - from]
+        if turn.abs() < TURN / 6.0 {
+            let along = m.corner(before(m, owner, list[near % count])).sub(here).unit()
+            let sa = along.dot(na)
+            let sb = along.dot(nb)
+            let reach = if sa > 0.05 && sb > 0.05 { (1.0 / sa + 1.0 / sb) / 2.0 } else if sa > 0.05 { 1.0 / sa } else if sb > 0.05 { 1.0 / sb } else { 1.0 }
+            reach = std.f64.min(reach, 4.0)
+            let flat = std.f64.max(m.area2(owner[list[near % count]]).unit().dot(m.area2(owner[list[(near + 1) % count]]).unit()), 0.0)
+            flat = flat * flat
+            if flat < 1.0e-12 { return along.mul(reach) }
+            let off = far * std.f64.sin(turn) * flat
+            let down = far * std.f64.cos(turn) * flat + reach * (1.0 - flat)
+            far = std.f64.sqrt(off * off + down * down)
+            round = ends[near - from] + std.f64.atan2(off, down)
+        }
+    }
+    let at = from
+    while at < to && round > ends[at - from] { at += 1 }
+    let c = list[at % count]
+    let one = m.corner(after(m, owner, c)).sub(here).unit()
+    let side = corner_up(m, owner, c).cross(one)
+    let (sin, cos) = std.f64.sin_cos(round - (if at == from { 0.0 } else { ends[at - from - 1] }))
+    one.mul(cos * far).add(side.mul(sin * far))
 }
 
 /// The way into a corner's face from its outgoing edge, or from its incoming one.
@@ -822,16 +966,25 @@ priv fn slide_to(m: Mesh, owner: [u64], c: u64, b: u64, free_out: bool) -> V3 {
     other.mul(if s > 0.25 { 1.0 / s } else { 1.0 })
 }
 
-/// Points from `qa` to `qb` along a curve that leaves both faces without a kink, or into a square notch, both ends included. `here`
-/// and `dir` give the edge that was there.
-priv fn arc(mut out: Builder, qa: u64, qb: u64, here: V3, dir: V3, steps: u64, v: u64, square: bool) -> Vec<u64> {
+const NOWHERE: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+
+/// The place on the edge from `here` along `dir` across from the middle between two points, or on the edge along `other` if it is on
+/// that side.
+priv fn foot_between(a: V3, b: V3, here: V3, dir: V3, other: V3) -> V3 {
+    let line = dir.sub(other).unit()
+    let far = a.add(b).mul(0.5).sub(here).dot(line)
+    here.add(if far > 0.0 { dir.mul(far) } else { other.mul(-far) })
+}
+
+/// Points from `qa` to `qb` along a curve that leaves both faces without a kink, or into a square notch, both ends included. `foot` is
+/// across from its middle on the edge that was there: the curve lies between that and its ends.
+priv fn arc(mut out: Builder, qa: u64, qb: u64, foot: V3, steps: u64, v: u64, square: bool) -> Vec<u64> {
     let row = Vec.with_capacity<u64>(steps + 1)
     row.push(qa)
     let a = out.mesh.at(qa)
     let b = out.mesh.at(qb)
-    let sum = a.add(b)
-    // Across from the edge: with it and the two ends, a slanted square.
-    let o = sum.sub(here.add(dir.mul(sum.mul(0.5).sub(here).dot(dir))))
+    // With the edge and the two ends, a slanted square.
+    let o = a.add(b).sub(foot)
     for k in 1..steps { row.push(out.vert(if square { o } else { quarter(a, b, o, k, steps) }, v)) }
     row.push(qb)
     row
@@ -874,6 +1027,13 @@ priv fn corner_frame(m: Mesh, g: Rings, list: [u64], cuts: [u64], made: Mesh, fa
         if p.cross(q).dot(m.corner(after(m, g.owner, next)).sub(here)) > 0.0 { ridges += 1 }
     }
     if (sum - 0.75).abs() > BOXY || ridges != 0 && ridges != 3 { return NO_FRAME }
+    // Each side of it is one flat face, or as good as one.
+    for k in 0..3u64 {
+        let from = cuts[k] + 1
+        let to = cuts[(k + 1) % 3] + (if k == 2 { list.len() } else { 0 })
+        let flat = g.flat[g.owner[list[from % list.len()]]]
+        for i in from..(to + 1) { if g.flat[g.owner[list[i % list.len()]]].dot(flat) < 0.9999 { return NO_FRAME } }
+    }
     let (a, b, c) = (made.at(fans[0]), made.at(fans[1]), made.at(fans[2]))
     let o = a.add(b).add(c).sub(here).mul(0.5)
     let f = Frame { on: true, o: o, a: a.sub(o), b: b.sub(o), c: c.sub(o) }
