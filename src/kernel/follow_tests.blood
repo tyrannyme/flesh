@@ -110,3 +110,79 @@ test "a sleeve that names its bones hands over at the elbow, as wide as it is th
     }
     assert inner - outer > 0.18
 }
+
+/// A plain round bar along Z, with this many rings.
+priv fn bar(r: f64, from: V3, long: f64, rings: u64, sides: u64) -> Mesh {
+    let ring: Vec<f64> = [0.0, 0.0]
+    for k in 0..rings {
+        ring.push(r)
+        ring.push(long * k.to_f64() / (rings - 1).to_f64())
+    }
+    ring.push(0.0)
+    ring.push(long)
+    let up = lathe(ring, sides, false)
+    let m = Mesh { co: [], starts: [0], corners: [], layers: [] }
+    for v in 0..up.verts() {
+        let p = up.at(v)
+        let _ = m.vert(from.add(v3(p.x, p.z, p.y)))
+    }
+    // `lathe` goes up Y. Laid along Z, its faces look in, so they go the other way round.
+    for f in 0..up.faces() {
+        let turned: Vec<u64> = []
+        for c in up.starts[f]..up.starts[f + 1] { turned.push(up.corners[up.starts[f + 1] - 1 - (c - up.starts[f])]) }
+        m.face(turned)
+    }
+    m
+}
+
+/// The most that two neighbours on the skin differ, of a whole share, that are less than `near` apart.
+priv fn widest(m: Mesh, shares: [f64], bones: u64, near: f64) -> f64 {
+    let most = 0.0f64
+    for f in 0..m.faces() {
+        for c in (m.starts[f] + 1)..m.starts[f + 1] {
+            if m.corner(c).sub(m.corner(c - 1)).length() > near { continue }
+            let sum = 0.0f64
+            for k in 0..bones { sum = sum + (shares[m.corners[c] * bones + k] - shares[m.corners[c - 1] * bones + k]).abs() }
+            most = greater(most, sum * 0.5)
+        }
+    }
+    most
+}
+
+test "a bone that ends in the flat end of a barrel holds that end, and a leg without a skin takes no whole ring of it" {
+    let m = bar(0.3, v3(0.0, 1.0, -0.6), 1.2, 25, 12)
+    let out = Block.new()
+    follow(m, [v3(0.0, 1.0, -0.6), v3(0.0, 1.0, 0.6), v3(0.0, 0.8, 0.5), v3(0.0, 0.0, 0.5)], [NONE, 0], mut out)
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        if p.y > 1.1 { assert out.f[v * 2] > 0.95 }
+        if p.z < -0.1 { assert out.f[v * 2] > 0.95 }
+    }
+    assert widest(m, out.f, 2, 0.2) < 0.5
+}
+
+test "a sleeve stays with its forearm when the hand has no skin" {
+    // The body, an arm that comes out of it along Z, and a hand that nobody made.
+    let m = bar(0.05, v3(0.0, 1.0, 0.1), 0.5, 26, 12)
+    beside(mut m, bar(0.3, v3(0.0, 1.0, -0.6), 0.65, 12, 16), v3(0.0, 0.0, 0.0))
+    let out = Block.new()
+    follow(m, [v3(0.0, 1.0, -0.6), v3(0.0, 1.0, 0.05), v3(0.0, 1.0, 0.1), v3(0.0, 1.0, 0.35), v3(0.0, 1.0, 0.35), v3(0.0, 1.0, 0.6), v3(0.0, 1.0, 0.6), v3(0.0, 1.0, 0.75)], [NONE, 0, 1, 2], mut out)
+    for v in 0..(26 * 12u64) {
+        let p = m.at(v)
+        if p.z > 0.42 && p.z < 0.52 { assert out.f[v * 4 + 2] > 0.95 }
+    }
+}
+
+test "a cuff is held by its forearm alone, whatever other bones the sleeve names" {
+    // The lower edge of the cuff lies below the joint of the chest, far to the side of it.
+    let m = bar(0.06, v3(0.0, 0.72, 0.08), 0.42, 22, 16)
+    m.layers.push(Layer { id: 0, on: 0, width: 1, mixes: true, data: Vec.filled<f64>(m.verts(), 1.0) })
+    let ends = [v3(0.0, 0.48, 0.0), v3(0.0, 0.58, 0.0), v3(0.0, 0.58, 0.0), v3(0.0, 0.68, 0.0), v3(0.0, 0.68, 0.0), v3(0.0, 0.78, 0.0),
+        v3(0.0, 0.72, 0.15), v3(0.0, 0.72, 0.32), v3(0.0, 0.72, 0.32), v3(0.0, 0.72, 0.5)]
+    let out = Block.new()
+    hand_over(m, ends, [NONE, 0, 1, 2, 3], mut out)
+    for v in 0..m.verts() {
+        if m.at(v).z > 0.4 { assert out.f[v * 5 + 4] > 0.999 }
+        if m.at(v).z > 0.22 { assert out.f[v * 5 + 3] + out.f[v * 5 + 4] > 0.99 }
+    }
+}
