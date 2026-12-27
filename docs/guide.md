@@ -276,6 +276,9 @@ colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1: mix two n
 Paint a marking with a hard switch, `y > 0.3 ? "#e8762c" : "#fff4e0"`: its edge is smoothed for you, and a blend of your own only blurs
 it. What stands out or cuts in is a shape, laid on with `.onto()`: the cuts in a loaf, a badge.
 
+**Hard pixels,** as on old consoles: `paint(model, f, { size: 128, hard: true })` with a small size, last of all and in place of `finish`, which would blur them. Games
+show each pixel as a square then. Choose colours in steps, `Math.floor(t * 4) / 4`, not in fades, and few triangles: 6 to 12 sides on what is round.
+
 `lathe` and `loft` take `colors`: one for each point or ring to blend between them, or one fewer, for each step, to get clean
 bands. A list in place of a colour repeats around it:
 `["#fff", "#222"]` is a checker. Any other number is spread evenly from the first ring to the last, so three colours are enough for 40 rings.
