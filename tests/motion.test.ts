@@ -10,6 +10,10 @@ import { ball, box, join, rod, tube, type Point, type Shape } from "../src/ts/sh
 import { morphs, read } from "../src/ts/read.ts";
 import { strays } from "../src/ts/check.ts";
 import { finish } from "../src/ts/finish.ts";
+import { person, reach } from "../src/ts/person.ts";
+import { socket } from "../src/ts/socket.ts";
+import { sockets } from "../src/ts/check.ts";
+import { open } from "../src/ts/read.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
@@ -155,4 +159,31 @@ test("a part may have the name of a bone: turns are the bone's, and morphs the p
   assert.deepEqual(names(made.parts).sort(), ["hip", "hip mesh", "knee"]);
   assert.equal(made.clips[0]!.tracks[0]!.part, "hip");
   assert.equal(made.clips[1]!.tracks[0]!.part, "hip mesh");
+});
+
+test("one walk fits two people: their feet stay where the clip puts them, and their hands carry a socket", () => {
+  for (const b of [person(1.8), person(1, { LeftUpperLeg: [0.07, 0.35, 0], LeftLowerLeg: [0.07, 0.2, 0], LeftFoot: [0.07, 0.05, -0.01] })]) {
+    const foot = b.LeftFoot.from;
+    const Hips = { move: [0.01, -0.05, 0.02], turn: [4, 20, 0] } as const;
+    const m = moving(
+      { shoe: box(0.1, 0.06, 0.1).at(...foot).pivot(...foot).follow("LeftFoot"), glove: box(0.08, 0.08, 0.08).at(...b.RightHand.from).pivot(...b.RightHand.from).follow("RightHand"), socket_grip: socket(b.RightHand.from, [0, 1, 0]).follow("RightHand") },
+      { bones: b, clips: { walk: { loop: true, seconds: 0.5, pose: (t: number) => ({ Hips, ...reach(b, "LeftFoot", [foot[0], foot[1] + 0.02, foot[2] + 0.1 * Math.cos(2 * Math.PI * t)], { poses: { Hips } }) }) }, lower: { RightUpperArm: { 0: {}, 1: { turn: [[0, 0, 90], [0, 0, 0]] } } } } },
+    );
+    for (const t of [0, 0.2, 0.4]) {
+      const { low, high } = find(m.at("walk", t), "shoe").shape!.bounds;
+      near([0, 1, 2].map((a) => (low[a]! + high[a]!) / 2), [foot[0], foot[1] + 0.02, foot[2] + 0.1 * Math.cos(4 * Math.PI * t)], 1e-4);
+      near([high[0] - low[0], high[1] - low[1], high[2] - low[2]], [0.1, 0.06, 0.1], 1e-4);
+    }
+    const shoulder = b.RightUpperArm.from;
+    const hand = find(m.at("lower", 1), "glove").shape!.bounds;
+    near([(hand.low[0] + hand.high[0]) / 2, (hand.low[1] + hand.high[1]) / 2], [shoulder[0], shoulder[1] - (shoulder[0] - b.RightHand.from[0])], 1e-5);
+    const bytes = file(m);
+    near(find(read(bytes, { clip: 1, at: 1 }), "glove").shape!.bounds.low, hand.low, 1e-5);
+    const { parts, skeletons } = open(bytes);
+    const [grip, ...more] = sockets(parts, skeletons.flatMap((s) => s.bones)).filter((s) => s.name.startsWith("socket"));
+    near(grip!.at, b.RightHand.from, 1e-6);
+    assert.equal(more.length, 0);
+  }
+  assert.throws(() => reach(person(1.7), "LeftFoot", [0, 0, 1]), /LeftFoot can't get to \[0, 0, 1\].*the limb is .* long/);
+  assert.throws(() => moving({ a: box(1, 1, 1), s: socket([0, 0, 0]).follow("tail") }), /s follows "tail", which is no part/);
 });

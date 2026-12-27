@@ -1,5 +1,6 @@
 import type { Parts } from "./finish.ts";
 import { png, unpng, type Pixels } from "./png.ts";
+import { Socket } from "./socket.ts";
 import { call, COLOR, CREASE, MATERIAL, maths, MORPH, NORMAL, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
 
 export type Point = readonly [x: number, y: number, z: number];
@@ -1099,7 +1100,7 @@ export function join(...shapes: Shape[]): Shape {
 
 /** The same change to every part, in groups within groups too. */
 export const each = <T extends Parts>(parts: T, change: (shape: Shape, name: string) => Shape): T =>
-  Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part instanceof Shape ? change(part, name) : each(part, change)])) as T;
+  Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part instanceof Shape ? change(part, name) : part instanceof Socket ? part : each(part, change)])) as T;
 
 /** What goes round in 7 to 11 sides is meant to be round, so its sides are shaded as one. With 6 or fewer they are flats, as a nut's. */
 const roundish = (shape: Shape, sides: number) => (sides > 6 && sides < 12 ? shape.smooth(Math.min(65, (1.3 * 360) / sides)) : shape);

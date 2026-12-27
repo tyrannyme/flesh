@@ -1,6 +1,6 @@
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { format, inspect } from "node:util";
-import { check, flat, metres, strays, type Report } from "./check.ts";
+import { check, sockets, flat, metres, strays, type Report } from "./check.ts";
 import { glb, type Part } from "./glb.ts";
 import { explain } from "./help.ts";
 import { Moving } from "./motion.ts";
@@ -162,13 +162,15 @@ function shut(): void {
 /** Every shape of a finished model by the name of its part, and what is in the file besides. */
 function asked(file: Uint8Array): Record<string, unknown> {
   const parts = read(file);
-  const { clips, skeletons } = open(file);
+  const { clips, skeletons, parts: tree } = open(file);
+  const bones = skeletons.flatMap((s) => s.bones);
   const long = (c: (typeof clips)[number]) => Math.max(0, ...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0));
   return {
     default: Object.fromEntries(flat(parts).map((p) => [p.name, p.shape])),
     parts: check(parts).parts,
     clips: clips.map((c) => ({ name: c.name, loop: c.loop, seconds: +long(c).toFixed(4), moves: [...new Set(c.tracks.map((t) => t.part))] })),
-    bones: skeletons.flatMap((s) => s.bones),
+    bones,
+    sockets: sockets(tree, bones),
   };
 }
 

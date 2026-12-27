@@ -255,9 +255,54 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 - For a walk or a run, give each bone a list of poses and the clip its `seconds`. The list is spread evenly over them, and in a loop the first
   pose follows the last: `run: { loop: true, seconds: 0.7, thighL: [-35, -5, 30, 5].map((x) => ({ turn: [x, 0, 0] })), … }`. The other leg
   has the same list, begun half way.
+- `pose: (t) => ({ upperR: { turn: [0, 0, 90 * t] } })` instead gives all poses of a moment, `t` from 0 at the start of the clip to 1 at its end.
+  It needs the clip's `seconds`. A `turn` can be a list, one after the other: `[[0, 0, -75], [-20, 0, 0]]` lowers an arm, then swings it forward.
 - Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
 - `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides.
   Every run looks at moments of each clip, too, and says what sinks into the ground and what comes off the rest.
+
+### People, and clips many figures share
+
+`person(1.7)` gives the 22 bones of a figure that tall, named as game engines name them, so one figure's clips play on another. Make the figure with
+its arms straight out to the sides, palms down, legs straight, looking to +Z. Put the bones where its joints are, the left side (+X) only, and
+build the body around them: `person(1, { Neck: [0, 0.6, 0], Head: [0, 0.63, 0], … })`. The names are Hips, Spine, Chest, Neck, Head and HeadTop,
+and with Left before them Shoulder, UpperArm, LowerArm, Hand, HandTip, UpperLeg, LowerLeg, Foot, Toes and ToesTip. A bone Root carries them all.
+
+`reach(bones, "LeftFoot", place, { poses })` bends the limb so that the foot or hand is at `place`, whatever its length. `poses` says what the
+bones above do then. So clips written once, from the figure's own bones, fit every figure and keep its feet on the ground. Put them in a file
+that all figures import:
+
+```ts
+import { reach, type Body } from "flesh";
+
+const arm = (s: 1 | -1, swing: number) => ({ turn: [[0, 0, -75 * s], [-swing, 0, 0]] as const }); // down from the shoulder, then forward
+
+export const moves = (bones: Body) => {
+  const leg = bones.LeftUpperLeg.from[1] - bones.LeftFoot.from[1];
+  const step = (side: "Left" | "Right", t: number, Hips: { move: [number, number, number] }) => {
+    const [x, y, z] = bones[`${side}Foot`].from;
+    const up = Math.max(0, Math.sin((2 * t - 1) * Math.PI)); // back on the ground for half the time, forward through the air for the other
+    const ahead = leg * 0.3 * (t < 0.5 ? 1 - 4 * t : -Math.cos((2 * t - 1) * Math.PI));
+    return reach(bones, `${side}Foot`, [x, y + leg * 0.12 * up, z + ahead], { poses: { Hips }, turn: [18 * up, 0, 0] });
+  };
+  return {
+    walk: { loop: true, seconds: 0.9, pose: (t: number) => {
+      const Hips = { move: [0, leg * (-0.06 + 0.015 * Math.sin(4 * Math.PI * t)), 0] as [number, number, number] }; // low enough to reach
+      const swing = 24 * Math.cos(2 * Math.PI * t);
+      return { Hips, LeftUpperArm: arm(1, -swing), RightUpperArm: arm(-1, swing), ...step("Left", t, Hips), ...step("Right", (t + 0.5) % 1, Hips) };
+    } },
+  };
+};
+```
+
+Then in each figure: `const bones = person(1.2);` and `export default moving({ body, … }, { bones, clips: moves(bones) })`. A flipped shape
+still follows the bone it did, so write `shoe.flip().follow("RightFoot")`. Creatures share their clips the same way, with bones of your own.
+
+### Places for a game
+
+`socket([0, 2, 0])` in the export is a named place where a game puts something: a lamp's light, the end of a barrel, a hat. It has no shape.
+`socket(place, out)` says which way its front looks. In a model that moves, `.follow("RightHand")` lets a bone or a part carry it:
+`moving({ body, socket_grip: socket(bones.RightHand.to).follow("RightHand") }, { bones, clips })`.
 
 ## What makes it good
 

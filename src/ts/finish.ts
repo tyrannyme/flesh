@@ -1,9 +1,10 @@
 import { type Mesh } from "./kernel.ts";
 import { Moving } from "./motion.ts";
+import { Socket } from "./socket.ts";
 import { aged, join, Shape, type Here, type Ink, type Point } from "./shape.ts";
 
 /** Parts by name, as a script exports them. */
-export type Parts = { [name: string]: Shape | Parts };
+export type Parts = { [name: string]: Shape | Socket | Parts };
 
 /** Paints a whole model in one picture, whatever its parts: `paint(model, (p, here) => …, 1024)`. As `shape.paint`, where `here`
  * also feels the parts beside it. */
@@ -14,7 +15,8 @@ export function paint<T extends Shape | Parts>(model: T, f: (p: Point, here: Her
 /** Does something to the surface of all shapes of a model at once, and takes them apart again. */
 function whole<T extends Shape | Parts>(model: T, change: (all: Shape) => Shape): T {
   const all: Shape[] = [];
-  const walk = (x: Shape | Parts, name: string): void => {
+  const walk = (x: Shape | Socket | Parts, name: string): void => {
+    if (x instanceof Socket) return;
     if (x instanceof Shape) return void all.push(x);
     if (x instanceof Moving) throw new Error("A moving model can't be painted or finished any more. Do that first: moving(finish({ body, arm }), { clips }).");
     if (!x || typeof x !== "object") throw new Error(`paint: ${name || "the model"} is not a shape.`);
@@ -26,8 +28,8 @@ function whole<T extends Shape | Parts>(model: T, change: (all: Shape) => Shape)
   let face = 0;
   const parts = all.map((s) => new Shape(faces(mesh, face, (face += s.mesh.starts.length - 1)), s.origin));
   let next = 0;
-  const put = (x: Shape | Parts): Shape | Parts =>
-    x instanceof Shape ? parts[next++]! : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, put(v)]));
+  const put = (x: Shape | Socket | Parts): Shape | Socket | Parts =>
+    x instanceof Socket ? x : x instanceof Shape ? parts[next++]! : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, put(v)]));
   return put(model) as T;
 }
 
@@ -70,7 +72,8 @@ export function finish<T extends Shape | Parts>(model: T, first: number | (Finis
   if (!(wear >= 0 && wear <= 1)) throw new Error(`finish: a wear of ${wear} is not between 0, as new, and 1, dug up.`);
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
-  const measure = (x: Shape | Parts): void => {
+  const measure = (x: Shape | Socket | Parts): void => {
+    if (x instanceof Socket) return;
     if (!(x instanceof Shape)) return Object.values(x).forEach(measure);
     for (let a = 0; a < 3; a++) {
       low[a] = Math.min(low[a]!, x.bounds.low[a]!);

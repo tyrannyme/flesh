@@ -1,9 +1,12 @@
 import { along, slopes } from "./ease.ts";
 import type { Part, Place } from "./glb.ts";
-import { call, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
+import { call, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
+import { composed } from "./person.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton, type Track } from "./rig.ts";
 import { carried, join, Shape, type Point } from "./shape.ts";
 import type { Parts } from "./finish.ts";
+import { Socket } from "./socket.ts";
+import { after, degrees, spun, STILL, turned, undo, type Turn } from "./spin.ts";
 
 /** A bone goes from one place to another and turns around the first. `on` is the bone it hangs on. */
 export interface Bone {
@@ -12,27 +15,31 @@ export interface Bone {
   /** Left out, it ends where the first bone that hangs on it starts. */
   to?: Point;
   on?: string;
+  /** False for one that only carries the bones on it, such as a root on the ground: no point follows it. */
+  bends?: boolean;
+  /** How its own axes lie in the file, in quarter turns, for engines that want them a certain way. Poses are the same whatever it is. */
+  rest?: Turn;
 }
 /** What a part or a bone does at one moment, away from how it was made: moved by metres, turned by degrees around x, y and z,
  * and scaled. Any other word is a morph of the part, from 0 to 1. */
 export interface Pose {
   move?: Point;
-  turn?: Point;
+  /** Or a list of turns, one after the other. */
+  turn?: Point | readonly (Point | Turn)[];
   scale?: number | Point;
-  [morph: string]: number | Point | undefined;
+  [morph: string]: number | Point | readonly (Point | Turn)[] | undefined;
 }
 /** Seconds, and the pose at each. */
 export type Keys = { [seconds: number]: Pose };
 /** A list is spread evenly over the `seconds` of the clip. In one that loops, the first pose follows the last. */
-export type Moves = { [thing: string]: Keys | readonly Pose[] | boolean | number | undefined; loop?: boolean; ease?: boolean; seconds?: number };
+export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | boolean | number | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames };
+/** All poses of a moment, from 0 at the start of the clip to 1 at its end. */
+export type Frames = (t: number) => { [thing: string]: Pose };
 
-const sin = maths("sin");
-const cos = maths("cos");
-const RAD = Math.PI / 180;
 /** Moments in a second at which a curve is written down. */
 const RATE = 30;
 /** Words with a meaning of their own, so nothing that moves can have them as its name. */
-const TAKEN = ["loop", "ease", "seconds"];
+const TAKEN = ["loop", "ease", "seconds", "pose"];
 const REST = { move: [0, 0, 0], turn: [0, 0, 0], scale: [1, 1, 1] } as const;
 
 /** A model that moves. */
@@ -146,7 +153,7 @@ const list = (names: Iterable<string>): string => {
   return all.length > 12 ? `${all.slice(0, 12).join(", ")} and ${all.length - 12} more` : all.join(", ");
 };
 
-interface Joint { name: string; from: Point; to: Point; on: number }
+interface Joint { name: string; from: Point; to: Point; on: number; bends: boolean; rest: Turn }
 
 /** The bones in an order where each comes after the one it hangs on. */
 function skeleton(bones: { [name: string]: Bone }): Joint[] {
@@ -160,7 +167,7 @@ function skeleton(bones: { [name: string]: Bone }): Joint[] {
     if (name.includes(".")) throw new Error(`moving: the bone "${name}" has a dot in its name. Write it without.`);
     const bone = bones[name]!;
     if (!bone || typeof bone !== "object") throw new Error(`moving: the bone ${name} is ${JSON.stringify(bone)}. Write ${name}: { from: [x, y, z], to: [x, y, z], on: "the bone it hangs on" }.`);
-    const odd = Object.keys(bone).find((k) => !["from", "to", "on"].includes(k));
+    const odd = Object.keys(bone).find((k) => !["from", "to", "on", "bends", "rest"].includes(k));
     if (odd) throw new Error(`moving: the bone ${name} has "${odd}". A bone has from, to and on.`);
     if (bone.on !== undefined && !(bone.on in bones)) throw new Error(`moving: the bone ${name} hangs on "${bone.on}", which is no bone. The bones are ${list(Object.keys(bones))}.`);
     const on = bone.on === undefined ? -1 : add(bone.on, [...trail, name]);
@@ -168,10 +175,16 @@ function skeleton(bones: { [name: string]: Bone }): Joint[] {
     if (!from) throw new Error(`moving: the bone ${name} hangs on nothing, so it needs a place to start: from: [x, y, z].`);
     const to = bone.to ?? entries.find(([, b]) => b?.on === name && b.from)?.[1].from;
     if (!to) throw new Error(`moving: where does the bone ${name} end? Give it to: [x, y, z].`);
-    return out.push({ name, from: three(`moving: from of the bone ${name}`, from), to: three(`moving: to of the bone ${name}`, to), on }) - 1;
+    return out.push({ name, from: three(`moving: from of the bone ${name}`, from), to: three(`moving: to of the bone ${name}`, to), on, bends: bone.bends !== false, rest: quarters(name, bone.rest) }) - 1;
   };
   for (const [name] of entries) add(name, []);
   return out;
+}
+
+/** A bone's rest, checked: with other than quarter turns, a scale along x would be along none of its axes. */
+function quarters(name: string, rest: Turn = STILL): Turn {
+  if (![[1, 0, 0], [0, 1, 0]].every((p) => spun(rest, p as unknown as Point).every((x) => Math.abs(x - Math.round(x)) < 1e-6))) throw new Error(`moving: the rest of the bone ${name} is ${JSON.stringify(rest)}. It must be a quaternion of quarter turns. Leave it out unless an engine needs it.`);
+  return rest;
 }
 
 /** What a shape carries for bones and morphs, by name, and the shape without it. */
@@ -199,6 +212,7 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
   // Every part by its path, such as `left.hand`.
   const shapes = new Map<string, Shape>();
   const groups = new Set<string>();
+  const sockets = new Map<string, Socket>();
   const still = (from: Parts, above: string): Part[] =>
     Object.entries(from).map(([name, x]) => {
       const path = above + name;
@@ -206,6 +220,10 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
       if (x instanceof Shape) {
         shapes.set(path, x);
         return { name, shape: new Shape({ ...x.mesh, layers: unpacked(x).bare }, x.origin), parts: [] };
+      }
+      if (x instanceof Socket) {
+        sockets.set(path, x);
+        return { name, place: { at: x.place, turn: x.turned }, parts: [] };
       }
       if (!x || typeof x !== "object") throw new Error(`moving: ${path} is ${JSON.stringify(x)}, not a shape.`);
       groups.add(path);
@@ -216,8 +234,19 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
 
   const held = hold(shapes, joints, notes);
   const things = new Map<string, Thing>();
-  for (const [path, x] of shapes) things.set(path, { path, morphs: [...unpacked(x).morphs.keys()], still: held.get(path)?.weights ? "skin" : undefined, rest: [0, 0, 0] });
-  for (const path of groups) things.set(path, { path, morphs: [], still: [...held.keys()].some((p) => p.startsWith(`${path}.`)) ? "group" : undefined, rest: [0, 0, 0] });
+  for (const [path, x] of shapes) things.set(path, { path, morphs: [...unpacked(x).morphs.keys()], still: held.get(path)?.weights ? "skin" : undefined, rest: [0, 0, 0], in: STILL, own: STILL });
+  for (const path of groups) things.set(path, { path, morphs: [], still: [...held.keys()].some((p) => p.startsWith(`${path}.`)) ? "group" : undefined, rest: [0, 0, 0], in: STILL, own: STILL });
+  // What carries each socket: a bone by its place in the list, or a part by its path.
+  const carrier = new Map<string, number | string>();
+  for (const [path, { carrier: name }] of sockets) {
+    if (name === undefined) continue;
+    const bone = joints.findIndex((j) => j.name === name);
+    const part = [...shapes.keys()].filter((p) => p === name || p.endsWith(`.${name}`));
+    if (bone < 0 && !part.length) throw new Error(`moving: ${path} follows "${name}", which is no part${joints.length ? ` and no bone. The bones are ${list(joints.map((j) => j.name))}` : ""}. The parts are ${list(shapes.keys())}.`);
+    if (bone < 0 && part.length > 1) throw new Error(`moving: ${path} follows "${name}", but ${part.length} parts have that name. Say which: ${list(part.map((p) => `"${p}"`))}.`);
+    if (bone < 0 && held.get(part[0]!)?.weights) throw new Error(`moving: ${path} follows ${part[0]}, which bends. Let it follow a bone: ${list(joints.map((j) => j.name))}.`);
+    carrier.set(path, bone < 0 ? part[0]! : bone);
+  }
 
   const script = Object.entries(clips).map(([name, moves]) => ({ name, moves, does: resolve(name, moves, things, joints, shapes) }));
   const moved = new Set(script.flatMap((c) => c.does.map((d) => d.thing.path)));
@@ -237,10 +266,18 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
   const called = (name: string) => (joints.some((j) => j.name === name) ? `${name} mesh` : name);
   const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const went = new Map<string, string>();
-  const place = (path: string, above: Point, name: string): Part => {
+  /** Something in the place it was made, on something that rests at `from` with its axes turned by `rest`. */
+  const put = (at: Point, turn: Turn, from: Point, rest: Turn): Place => {
+    const way = undo(rest);
+    const to = after(way, turn);
+    return { at: spun(way, minus(at, from)), ...(to.some((x, a) => Math.abs(x - STILL[a]!) > 1e-12) && { turn: to }) };
+  };
+  const carried = (by: number | string, from: Point, rest: Turn): Part[] =>
+    [...carrier].filter(([, c]) => c === by).map(([path]) => ({ name: path.slice(path.lastIndexOf(".") + 1), place: put(sockets.get(path)!.place, sockets.get(path)!.turned, from, rest), parts: [] }));
+  const place = (path: string, above: Point, name: string, rest: Turn = STILL): Part => {
     const { origin } = shapes.get(path)!;
-    things.get(path)!.rest = minus(origin, above);
-    return { name, ...shape(path, origin), place: { at: minus(origin, above) }, parts: [] };
+    Object.assign(things.get(path)!, { rest: minus(origin, above), in: rest });
+    return { name, ...shape(path, origin), place: put(origin, STILL, above, rest), parts: carried(path, origin, STILL) };
   };
   const tree = (from: Part[], above: Point, script: string, file: string): Part[] =>
     from.flatMap((p): Part[] => {
@@ -253,6 +290,8 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
         went.set(path, to);
         return [hung ? { name: own, ...shape(path, [0, 0, 0]), skeleton: "skeleton", parts: [] } : place(path, above, own)];
       }
+      const socket = sockets.get(path);
+      if (socket) return carrier.has(path) ? [] : [{ name: own, place: put(socket.place, socket.turned, above, STILL), parts: [] }];
       // A group turns where its first part does.
       const first = [...shapes].find(([s]) => s.startsWith(`${path}.`));
       const here = moved.has(path) && first ? first[1].origin : above;
@@ -266,26 +305,27 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
   // Bones must have something in common to hang on.
   let above = "";
   if (roots.length > 1) for (above = "skeleton"; file.some((p) => p.name === above) || bones[above]; ) above += "_";
-  const grow = (k: number, path: string, from: Point): Part => {
+  const grow = (k: number, path: string, from: Point, rest: Turn): Part => {
     const j = joints[k]!;
     went.set(`\0${j.name}`, path + j.name);
     return {
       name: j.name,
-      place: { at: minus(j.from, from) },
+      place: put(j.from, j.rest, from, rest),
       parts: [
-        ...joints.flatMap((c, i) => (c.on === k ? [grow(i, `${path}${j.name}.`, j.from)] : [])),
+        ...joints.flatMap((c, i) => (c.on === k ? [grow(i, `${path}${j.name}.`, j.from, j.rest)] : [])),
         ...[...held].filter(([, h]) => !h.weights && h.bone === k).map(([p]) => {
           const name = p.slice(p.lastIndexOf(".") + 1);
           // Two hands may each hold a "sword", and one hand two things of one name.
           const same = [...held].filter(([q, h]) => q !== p && !h.weights && h.bone === k && q.slice(q.lastIndexOf(".") + 1) === name).length;
           const own = same ? p.replaceAll(".", " ") : called(name);
           went.set(p, `${path}${j.name}.${own}`);
-          return place(p, j.from, own);
+          return place(p, j.from, own, j.rest);
         }),
+        ...carried(k, j.from, j.rest),
       ],
     };
   };
-  const rig = joints.flatMap((j, k) => (j.on < 0 ? [grow(k, above ? `${above}.` : "", [0, 0, 0])] : []));
+  const rig = joints.flatMap((j, k) => (j.on < 0 ? [grow(k, above ? `${above}.` : "", [0, 0, 0], STILL)] : []));
   file.push(...(above ? [{ name: above, parts: rig }] : rig));
 
   const out = new Moving(
@@ -320,7 +360,10 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[]): Map
   const all = join(...shapes.values());
   const n = all.mesh.co.length / 3;
   let near: Float64Array | undefined;
-  const asked = () => (near ??= call(op.follow, joints.flatMap((j) => [...j.from, ...j.to]), [count, ...joints.map((j) => j.on)], [{ ...all.mesh, layers: [] }]).f);
+  // Only the bones that bend. One that hangs on a root which doesn't hangs on nothing here.
+  const bend = joints.flatMap((j, b) => (j.bends ? [b] : []));
+  if (!bend.length) throw new Error("moving: every bone has bends: false, so none can hold the parts. Give it one that bends, or no bones at all.");
+  const asked = () => (near ??= call(op.follow, bend.flatMap((b) => [...joints[b]!.from, ...joints[b]!.to]), [bend.length, ...bend.map((b) => bend.indexOf(joints[b]!.on))], [{ ...all.mesh, layers: [] }]).f);
   const size = Math.sqrt(all.size.reduce((sum, x) => sum + x * x, 0));
   let first = 0;
   for (const [path, s] of shapes) {
@@ -331,13 +374,13 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[]): Map
       if (!free(weights, v)) continue;
       alone.push(v);
       const at = first + v;
-      const far = asked()[n * count + at]!;
-      let bone = 0;
-      for (let b = 0; b < count; b++) {
-        weights[v * count + b] = asked()[at * count + b]!;
+      const far = asked()[n * bend.length + at]!;
+      let bone = bend[0]!;
+      for (const [k, b] of bend.entries()) {
+        weights[v * count + b] = asked()[at * bend.length + k]!;
         if (weights[v * count + b]! > weights[v * count + bone]!) bone = b;
       }
-      if (count > 1 && far > size * 0.4)
+      if (bend.length > 1 && far > size * 0.4)
         throw new Error(`moving: ${path} reaches ${+far.toPrecision(2)} m away from every bone, so none can bend it well. Hold it to one, as in ${path.split(".").pop()}.follow("${names[bone]}"), or put a bone inside it.`);
     }
     first += verts;
@@ -368,8 +411,9 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[]): Map
   return out;
 }
 
-/** Something a clip can move. `still` says why it can't be moved, turned or scaled itself. */
-interface Thing { path: string; morphs: string[]; still: "skin" | "group" | undefined; rest: Point; bone?: boolean }
+/** Something a clip can move. `still` says why it can't be moved, turned or scaled itself. `rest` is how far it stands from what it
+ * hangs on, `in` how that rests, and `own` how it rests itself. */
+interface Thing { path: string; morphs: string[]; still: "skin" | "group" | undefined; rest: Point; in: Turn; own: Turn; bone?: boolean }
 interface Does { thing: Thing; at: number[]; poses: Pose[] }
 
 /** What a clip says, checked: which things it moves, and their keys in order. */
@@ -377,10 +421,10 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
   if (!moves || typeof moves !== "object") throw new Error(`moving: the clip ${clip} is ${JSON.stringify(moves)}. Write ${clip}: { arm: { 0: {}, 0.5: { turn: [0, 0, 60] } } }.`);
   const { seconds, loop = false } = moves;
   if (seconds !== undefined && !(typeof seconds === "number" && seconds > 0 && Number.isFinite(seconds))) throw new Error(`moving: seconds in the clip ${clip} is ${JSON.stringify(seconds)}. Say how long the clip takes, as in seconds: 0.8.`);
-  for (const k of TAKEN) if (k !== "seconds" && moves[k] !== undefined && typeof moves[k] !== "boolean") throw new Error(`moving: ${k} in the clip ${clip} is ${JSON.stringify(moves[k])}. It must be true or false.`);
-  const joint = new Map(joints.map((j): [string, Thing] => [j.name, { path: j.name, morphs: [], still: undefined, rest: j.on < 0 ? j.from : (j.from.map((x, a) => x - joints[j.on]!.from[a]!) as unknown as Point), bone: true }]));
+  for (const k of ["loop", "ease"]) if (moves[k] !== undefined && typeof moves[k] !== "boolean") throw new Error(`moving: ${k} in the clip ${clip} is ${JSON.stringify(moves[k])}. It must be true or false.`);
+  const joint = new Map(joints.map((j): [string, Thing] => [j.name, { path: j.name, morphs: [], still: undefined, rest: j.on < 0 ? j.from : (j.from.map((x, a) => x - joints[j.on]!.from[a]!) as unknown as Point), in: joints[j.on]?.rest ?? STILL, own: j.rest, bone: true }]));
   const found = new Set<Thing>();
-  return Object.entries(moves).filter(([k]) => !TAKEN.includes(k)).map(([name, keys]) => {
+  return [...Object.entries(moves).filter(([k]) => !TAKEN.includes(k)), ...Object.entries(framed(clip, moves))].map(([name, keys]) => {
     const same = [...things.values()].filter((t) => t.path.endsWith(`.${name}`));
     if (!joint.has(name) && !things.has(name) && same.length > 1) throw new Error(`moving: the clip ${clip} moves "${name}", but ${same.length} parts have that name. Say which: ${list(same.map((t) => `"${t.path}"`))}.`);
     // A part may be named as the bone that moves it. A morph is the part's then, and all else the bone's.
@@ -408,7 +452,8 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
       for (const [word, x] of Object.entries(pose)) {
         if (x === undefined) continue;
         if (word in REST) {
-          if (word !== "scale" || typeof x !== "number") three(`moving: ${word} of ${where}`, x);
+          if (word === "turn" && Array.isArray(x) && x.length && x.every(Array.isArray)) x.forEach((t, k) => t.length === 4 && t.every(Number.isFinite) ? t : three(`moving: turn ${k + 1} of ${where}`, t));
+          else if (word !== "scale" || typeof x !== "number") three(`moving: ${word} of ${where}`, x);
           else if (!Number.isFinite(x)) throw new Error(`moving: scale of ${where} is ${x}. It must be a number.`);
           if (thing.still === "skin") throw new Error(`moving: ${name} bends with the bones, so the clip ${clip} can't ${word} it. Move a bone, or hold it to one with ${name.split(".").pop()}.follow("${joints[0]!.name}") and move it from there.`);
           if (thing.still === "group") throw new Error(`moving: ${name} has parts that bones hold, so the clip ${clip} can't ${word} it. Move a bone instead.`);
@@ -417,7 +462,32 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
         else if (typeof x !== "number" || !Number.isFinite(x)) throw new Error(`moving: ${word} of ${where} is ${JSON.stringify(x)}. A morph is an amount, 0 for off and 1 for on.`);
       }
     });
-    return { thing, at, poses };
+    return { thing, at, poses: plain(poses) };
+  });
+}
+
+/** What the function `pose` of a clip says at every moment, as lists. */
+function framed(clip: string, { pose, seconds, loop }: Moves): { [thing: string]: Pose[] } {
+  if (pose === undefined) return {};
+  if (typeof pose !== "function") throw new Error(`moving: pose in the clip ${clip} is ${JSON.stringify(pose)}. It is a function of the moment, from 0 to 1, that gives all poses then: pose: (t) => ({ arm: { turn: [0, 0, 60 * t] } }).`);
+  if (seconds === undefined) throw new Error(`moving: the clip ${clip} has a pose for each moment, but not how long it takes. Add seconds: 1.`);
+  const count = Math.max(2, Math.ceil(seconds * RATE - 1e-9));
+  const moments = Array.from({ length: loop ? count : count + 1 }, (_, k) => {
+    const all = pose(k / count);
+    if (!all || typeof all !== "object") throw new Error(`moving: pose in the clip ${clip} gives ${JSON.stringify(all)} at ${k / count}. It must give poses by name: { arm: { turn: [0, 0, 60] } }.`);
+    return all;
+  });
+  const names = [...new Set(moments.flatMap((all) => Object.keys(all)))];
+  return Object.fromEntries(names.map((name) => [name, moments.map((all) => all[name] ?? {})]));
+}
+
+/** Turns that come as a list, as one turn each: of the ways to say it, the one nearest to the moment before, so nothing spins round. */
+function plain(poses: Pose[]): Pose[] {
+  let before: Point = [0, 0, 0];
+  return poses.map((pose) => {
+    if (!pose.turn) return pose;
+    before = typeof pose.turn[0] === "number" ? (pose.turn as Point) : degrees(composed(pose.turn), before);
+    return { ...pose, turn: before };
   });
 }
 
@@ -442,7 +512,7 @@ function written(name: string, moves: Moves, does: Does[], went: (t: Thing) => s
       return { flat: values.every((v) => v === values[0]), at: (t: number) => along(at, values, t, steep) };
     };
     const three = (word: "move" | "turn" | "scale") =>
-      [0, 1, 2].map((a) => row((p) => { const x = p[word] ?? REST[word]; return typeof x === "number" ? x : x[a]!; }, word === "turn" ? 360 : 0));
+      [0, 1, 2].map((a) => row((p) => { const x = (p[word] ?? REST[word]) as number | Point; return typeof x === "number" ? x : x[a]!; }, word === "turn" ? 360 : 0));
     // Every key, and enough moments between them.
     const moments = (curved: boolean): number[] => {
       if (!curved) return at;
@@ -465,19 +535,13 @@ function written(name: string, moves: Moves, does: Does[], went: (t: Thing) => s
       tracks.push({ part: went(thing), what, times, values: values.flat() });
     };
     if (!thing.still) {
-      track("at", three("move"), ease, (x) => x.every((v) => v === 0), (x) => x.map((v, a) => v + thing.rest[a]!));
-      track("turn", three("turn"), true, (x) => x.every((v) => v === 0), turned);
-      track("scale", three("scale"), ease, (x) => x.every((v) => v === 1), (x) => x);
+      const out = undo(thing.in);
+      track("at", three("move"), ease, (x) => x.every((v) => v === 0), (x) => spun(out, x.map((v, a) => v + thing.rest[a]!) as unknown as Point));
+      track("turn", three("turn"), true, (x) => x.every((v) => v === 0), (x) => after(after(out, turned(x as unknown as Point)), thing.own));
+      track("scale", three("scale"), ease, (x) => x.every((v) => v === 1), (x) => spun(undo(thing.own), x as unknown as Point).map(Math.abs));
     }
     if (thing.morphs.length) track("morphs", thing.morphs.map((m) => row((p) => (p[m] as number | undefined) ?? 0)), ease, (x) => x.every((v) => v === 0), (x) => x);
   }
   if (!tracks.length) throw new Error(`moving: the clip ${name} moves nothing: every pose in it is how the model was made.`);
   return { name, loop, tracks };
-}
-
-/** Degrees around x, then y, then z, as a quaternion. */
-function turned([x, y, z]: number[]): [number, number, number, number] {
-  const [a, b, c] = [(x! * RAD) / 2, (y! * RAD) / 2, (z! * RAD) / 2];
-  const [sa, ca, sb, cb, sc, cc] = [sin(a), cos(a), sin(b), cos(b), sin(c), cos(c)];
-  return [sa * cb * cc - ca * sb * sc, ca * sb * cc + sa * cb * sc, ca * cb * sc - sa * sb * cc, ca * cb * cc + sa * sb * sc];
 }

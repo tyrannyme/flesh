@@ -2,6 +2,7 @@ import type { Part } from "./glb.ts";
 import { maths } from "./kernel.ts";
 import { Moving } from "./motion.ts";
 import { Shape } from "./shape.ts";
+import { Socket } from "./socket.ts";
 
 export const refuse = (what: string, instead: string) => () => {
   throw new Error(`${what} gives something else on every run, so the same script would make another model. ${instead}`);
@@ -25,14 +26,17 @@ export function partsOf(made: unknown, name: string): Part[] {
   if (made instanceof Moving) return made.still;
   if (made instanceof Shape) return [{ name, shape: made, parts: [] }];
   const parts = within(made, "");
-  if (!parts.length) throw new Error("The script exports an empty model.");
+  const shaped = (all: Part[]): boolean => all.some((p) => p.shape || shaped(p.parts));
+  if (!shaped(parts)) throw new Error(parts.length ? "The script exports no shape, only places for some. Add the parts to look at." : "The script exports an empty model.");
   return parts;
 }
 
 function within(from: unknown, place: string): Part[] {
   if (from instanceof Moving) throw new Error(`${place} is a moving model inside another one. Put all parts in one: export default moving({ … }, { bones, clips }).`);
   if (!from || typeof from !== "object") throw new Error(`${place || "The export"} is ${JSON.stringify(from)}, not a shape.`);
-  return Object.entries(from).map(([name, value]) =>
-    value instanceof Shape ? { name, shape: value, parts: [] } : { name, parts: within(value, place ? `${place}.${name}` : name) },
-  );
+  return Object.entries(from).map(([name, value]) => {
+    if (value instanceof Socket && value.carrier !== undefined) throw new Error(`${place ? `${place}.` : ""}${name} follows "${value.carrier}", but nothing moves here. Leave out .follow, or end with export default moving({ … }, { bones, clips }).`);
+    if (value instanceof Socket) return { name, place: { at: value.place, turn: value.turned }, parts: [] };
+    return value instanceof Shape ? { name, shape: value, parts: [] } : { name, parts: within(value, place ? `${place}.${name}` : name) };
+  });
 }

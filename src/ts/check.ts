@@ -2,10 +2,20 @@ import { call, COLOR, MATERIAL, op, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
 import { pixelsOf } from "./png.ts";
+import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
 import { join, materials, type Point, type Shape } from "./shape.ts";
 
 export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
+
+/** The named places of a model: what has a name and a place, and nothing in it. `bones` are the paths of what is no such place. */
+export const sockets = (parts: Part[], bones: readonly string[] = [], above = "", stands: Matrix = NOWHERE): { name: string; at: Point }[] =>
+  parts.flatMap((p) => {
+    const path = above + p.name;
+    const here = times(stands, placed(p.place ?? {}));
+    if (p.parts.length) return sockets(p.parts, bones, `${path}.`, here);
+    return p.shape || bones.includes(path) || bones.includes(p.name) ? [] : [{ name: p.name, at: [here[3]!, here[7]!, here[11]!] as const }];
+  });
 
 /** A length people can read, to the millimetre or finer on something small. */
 export const metres = (x: number, size = 1): string => {

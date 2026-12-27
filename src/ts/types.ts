@@ -2,6 +2,8 @@
 // and a script runs without a compiler that would take the name away.
 import type * as Shapes from "./shape.ts";
 import type * as Motion from "./motion.ts";
+import type * as Person from "./person.ts";
+import type * as Sockets from "./socket.ts";
 import type * as Finish from "./finish.ts";
 
 const none = undefined as never;
@@ -31,5 +33,9 @@ export type Moves = Motion.Moves;
 export const Moves = none;
 export type Pose = Motion.Pose;
 export const Pose = none;
+export type Body = Person.Body;
+export const Body = none;
+export type Socket = Sockets.Socket;
+export const Socket = none;
 export type Parts = Finish.Parts;
 export const Parts = none;

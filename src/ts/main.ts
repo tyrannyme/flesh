@@ -63,7 +63,7 @@ const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
 const { moments, picture, pieces } = await import("./picture.ts");
 const { png } = await import("./png.ts");
-const { check, flat, kitOf, metres, strays } = await import("./check.ts");
+const { check, flat, kitOf, metres, sockets, strays } = await import("./check.ts");
 const { open, read } = await import("./read.ts");
 const clock = performance.now.bind(performance);
 steady();
@@ -91,6 +91,11 @@ try {
       console.log(`  ${p.name.padEnd(wide)}  ${facts.join("  ")}`);
     }
     if (list.length > 24) console.log(`  and ${list.length - 24} more parts`);
+  }
+  {
+    const from = done ? open(fs.readFileSync(file)) : undefined;
+    const places = sockets(from?.parts ?? motion?.parts ?? still, (from?.skeletons ?? motion?.skeletons ?? []).flatMap((s) => s.bones));
+    if (places.length) console.log(`  sockets ${places.slice(0, 12).map((p) => `${p.name} at ${p.at.map((x) => metres(x, big)).join(", ")}`).join("; ")}${places.length > 12 ? ` and ${places.length - 12} more` : ""}`);
   }
   for (const c of motion?.clips ?? []) {
     const moved = [...new Set(c.tracks.map((t) => t.part.split(".").pop()!))];
