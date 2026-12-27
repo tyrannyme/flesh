@@ -4,8 +4,9 @@ namespace flesh
 //
 // A point follows the nearest bone, and near a joint it shares with the bones that hang together there. Only its place counts,
 // so a boot and the leg inside it move alike. How near is counted in the thickness of the limb around each bone, so the skin of
-// a wide body doesn't follow the thin arm that starts in it. The way to a bone is longer through the air, so a hand beside a hip
-// stays a hand.
+// a wide body doesn't follow the thin arm that starts in it. Past the end of a bone its thickness says nothing: there it counts as the
+// usual bone at most, so a big head doesn't reach down to the hips. The way to a bone is longer through the air, so a hand beside a
+// hip stays a hand.
 
 /// Air counts this many times more.
 const AIR: f64 = 4.0
@@ -37,10 +38,10 @@ const SHARE: f64 = 0.5
     let way = Vec.filled<f64>(n * bones, -1.0)
     let mine = Vec.with_capacity<u64>(n)
     let found = Vec.new<u64>()
-    let thick = thickness(m, tri, boxes, ends, size)
+    let (thick, usual) = thickness(m, tri, boxes, ends, size)
     for v in 0..n {
         let p = m.at(v)
-        let straight = [toward(p, ends[k * 2], ends[k * 2 + 1]).sub(p).length() / thick[k] for k in 0..bones]
+        let straight = [off_bone(p, ends[k * 2], ends[k * 2 + 1], thick[k], usual) for k in 0..bones]
         let best = NONE
         while true {
             // The nearest that might still win.
@@ -50,7 +51,7 @@ const SHARE: f64 = 0.5
             }
             if next == NONE { break }
             if best != NONE && straight[next] >= way[v * bones + best] { break }
-            way[v * bones + next] = through(m, tri, boxes, p, toward(p, ends[next * 2], ends[next * 2 + 1]), size, mut found) / thick[next]
+            way[v * bones + next] = straight[next] * through(m, tri, boxes, p, toward(p, ends[next * 2], ends[next * 2 + 1]), size, mut found)
             if best == NONE || way[v * bones + next] < way[v * bones + best] { best = next }
         }
         mine.push(best)
@@ -66,8 +67,9 @@ const SHARE: f64 = 0.5
         for k in 0..bones {
             if on[k] != b && on[b] != k { continue }
             let to = toward(p, ends[k * 2], ends[k * 2 + 1])
-            if to.sub(p).length() / thick[k] - near >= SHARE { continue }
-            if way[v * bones + k] < 0.0 { way[v * bones + k] = through(m, tri, boxes, p, to, size, mut found) / thick[k] }
+            let straight = off_bone(p, ends[k * 2], ends[k * 2 + 1], thick[k], usual)
+            if straight - near >= SHARE { continue }
+            if way[v * bones + k] < 0.0 { way[v * bones + k] = straight * through(m, tri, boxes, p, to, size, mut found) }
             let t = 1.0 - (way[v * bones + k] - near) / SHARE
             if t <= 0.0 { continue }
             share[k] = t * t * (3.0 - 2.0 * t)
@@ -80,8 +82,8 @@ const SHARE: f64 = 0.5
 }
 
 /// How far the skin is around each bone: the middle one of many looks sideways from it. A bone that sees no skin gets what the
-/// others have on average.
-@overflow(wrap) priv fn thickness(m: Mesh, tri: [u64], boxes: Boxes, ends: [V3], size: f64) -> Vec<f64> {
+/// others have on average, which comes second.
+@overflow(wrap) priv fn thickness(m: Mesh, tri: [u64], boxes: Boxes, ends: [V3], size: f64) -> (Vec<f64>, f64) {
     let out = Vec.new<f64>()
     let found = Vec.new<u64>()
     let sum = 0.0f64
@@ -115,8 +117,19 @@ const SHARE: f64 = 0.5
         sum = sum + mid
         seen = seen + 1.0
     }
-    for k in 0..out.len() { if out[k] == 0.0 { out[k] = if seen > 0.0 { sum / seen } else { size } } }
-    out
+    let usual = if seen > 0.0 { sum / seen } else { size }
+    for k in 0..out.len() { if out[k] == 0.0 { out[k] = usual } }
+    (out, usual)
+}
+
+/// How far `p` is from a bone, counted in thicknesses: beside it in its own, past its end in the usual one if that is less.
+@inline(always) priv fn off_bone(p: V3, a: V3, b: V3, thick: f64, usual: f64) -> f64 {
+    let d = p.sub(toward(p, a, b))
+    let long = b.sub(a).length()
+    let past = if long > 0.0 { d.dot(b.sub(a)) / long } else { d.length() }
+    let beside = greater(d.dot(d) - past * past, 0.0)
+    let unit = lesser(thick, usual)
+    std.f64.sqrt(beside / (thick * thick) + past * past / (unit * unit))
 }
 
 /// How far it is from `p` out through the skin, or 0 where there is none that way.
@@ -158,10 +171,10 @@ const SHARE: f64 = 0.5
     a.add(d.mul(std.f64.clamp(p.sub(a).dot(d) / long, 0.0, 1.0)))
 }
 
-/// The length of the way from `p` to `q`, with the parts of it outside the shape counted `AIR` times more.
+/// How many times longer the way from `p` to `q` is than it looks, with the parts of it outside the shape counted `AIR` times.
 @overflow(wrap) priv fn through(m: Mesh, tri: [u64], boxes: Boxes, p: V3, q: V3, size: f64, mut found: Vec<u64>) -> f64 {
     let long = q.sub(p).length()
-    if long <= size * 1.0e-9 { return long }
+    if long <= size * 1.0e-9 { return 1.0 }
     // Slightly off, so the way doesn't run along an edge. Past the shape's end there is only air, so counting back from there tells what is inside.
     let e = size * 1.0e-6
     let d = q.add(v3(e * 0.37, e * 0.61, e * 0.83)).sub(p).unit()
@@ -187,7 +200,7 @@ const SHARE: f64 = 0.5
         last = x.far
     }
     if depth <= 0 { air = air + long - last }
-    long + air * (AIR - 1.0)
+    1.0 + air / long * (AIR - 1.0)
 }
 
 @derive(Copy)

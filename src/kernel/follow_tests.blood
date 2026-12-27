@@ -42,3 +42,29 @@ test "a leg bends around its knee, and never follows the leg beside it" {
     }
     assert shared > 24
 }
+
+test "a big head moves only what is at the neck, not the trousers" {
+    // A slim body with rings of points, and a head twice as wide as it is.
+    let ring: Vec<f64> = [0.0, 0.0]
+    for k in 0..13u64 {
+        ring.push(0.09)
+        ring.push(k.to_f64() * 0.05)
+    }
+    let all = lathe(ring, 12, false)
+    let body = all.verts()
+    let skull: Vec<f64> = []
+    for k in 0..9u64 {
+        skull.push(0.2 * std.f64.sin(k.to_f64() * 3.141592653589793 / 8.0))
+        skull.push(0.78 - 0.2 * std.f64.cos(k.to_f64() * 3.141592653589793 / 8.0))
+    }
+    beside(mut all, lathe(skull, 12, false), v3(0.0, 0.0, 0.0))
+    let ends: Vec<V3> = []
+    for y in [0.0f64, 0.1, 0.1, 0.2, 0.2, 0.6, 0.6, 0.98] { ends.push(v3(0.0, y, 0.0)) }
+    let out = Block.new()
+    follow(all, ends, [NONE, 0, 1, 2], mut out)
+    for v in 0..body {
+        if all.at(v).y < 0.41 { assert out.f[v * 4 + 3] == 0.0 }
+    }
+    // The crown is the head's alone.
+    assert out.f[(all.verts() - 13) * 4 + 3] > 0.999
+}
