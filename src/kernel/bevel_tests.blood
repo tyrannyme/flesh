@@ -227,3 +227,30 @@ test "faces that lie on each other and look the same way are found" {
     let on = two_boxes(0.5, 1.0, 0.5)
     assert on.doubled(on.triangles()).len() == 0
 }
+
+test "one narrow place at the rim of a wide face leaves the rest of the rim round" {
+    // A rock with a wide bottom. At five of its 48 sides the wall goes in low and deep.
+    let m = Mesh.empty()
+    for high in [false, true] {
+        for i in 0..48u64 {
+            let a = TURN * i.to_f64() / 48.0
+            let deep = i >= 8 && i <= 12
+            let r = if !high { 1.0 } else if deep { 0.4 } else { 0.9 }
+            m.vert(v3(r * std.f64.cos(a), if !high { 0.0 } else if deep { 0.3 } else { 0.5 }, r * std.f64.sin(a)))
+        }
+    }
+    let (top, bottom) = (Vec.new<u64>(), Vec.new<u64>())
+    for i in 0..48u64 {
+        let j = (i + 1) % 48
+        m.face([i, 48 + i, 48 + j, j])
+        bottom.push(i)
+        top.push(95 - i)
+    }
+    m.face(bottom)
+    m.face(top)
+    let out = bevel(m, 0.05, 3, 40.0, true)
+    assert out.crossed(out.triangles()).len() <= m.crossed(m.triangles()).len()
+    let left = 0u64
+    for i in 0..48u64 { for v in 0..out.verts() { if out.at(v).sub(m.at(i)).length() < 1.0e-9 { left += 1 } } }
+    assert left < 8
+}
