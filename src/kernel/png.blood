@@ -1,0 +1,173 @@
+namespace flesh
+
+// A picture as a PNG file and back, after the PNG specification, RFC 1950 and RFC 1951. The standard library packs and unpacks the
+// stream. Doing it here gives the same bytes in every program, where each brings a zlib of its own.
+
+/// How hard the packer looks. Past it a model's file gets hardly smaller and packing takes twice as long.
+const PACKING: u8 = 3
+/// Why a file can't be read.
+const NOT_PNG: i32 = 1
+const INTERLACED: i32 = 2
+const SHALLOW: i32 = 3
+const TORN: i32 = 4
+
+/// Bytes that came as whole numbers, four in each.
+@overflow(wrap) pub fn Reader.bytes(mut r: Reader, n: u64) -> Vec<u8> {
+    let words = (n + 3) / 4
+    let from = r.i[r.iat..r.iat + words]
+    r.iat += words
+    let to = Vec.filled<u8>(words * 4, 0u8)
+    for k in 0..words { std.bytes.store_u32_le_slice(mut to, k * 4, from[k].to_u32()) }
+    to.truncate(n)
+    to
+}
+
+/// Appends a PNG of pixels of three or four bytes each.
+pub fn png(pixels: [u8], wide: u64, high: u64, each: u64, mut out: std.bytes.Bytes) {
+    let lines = std.bytes.Bytes.with_capacity((wide * each + 1) * high)
+    rows(pixels, high, wide * each, mut lines)
+    let packed = Vec.with_capacity<u8>(lines.len() / 2 + 65568)
+    std.compress.deflate.deflate_zlib_level_into(lines.view_of(), PACKING, mut packed)
+    out.push_bytes([137u8, 80, 78, 71, 13, 10, 26, 10])
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(wide.to_u32())
+    head.push_u32_be(high.to_u32())
+    head.push_bytes([8u8, if each == 4 { 6u8 } else { 2u8 }, 0, 0, 0])
+    chunk(b"IHDR", head.view_of(), mut out)
+    chunk(b"IDAT", packed, mut out)
+    chunk(b"IEND", [], mut out)
+}
+
+priv fn chunk(name: [u8], data: [u8], mut out: std.bytes.Bytes) {
+    out.push_u32_be(data.len().to_u32())
+    out.push_bytes(name)
+    out.push_bytes(data)
+    out.push_u32_be(std.hash.crc32_from(std.hash.crc32(name), data))
+}
+
+pub fn write_png(mut r: Reader, mut out: Block) {
+    let wide = r.count()
+    let high = r.count()
+    let each = r.count()
+    let pixels = r.bytes(wide * high * each)
+    png(pixels, wide, high, each, mut out.b)
+}
+
+/// Gives 0, width and height, and red, green, blue and alpha of every pixel; or why it can't be read, and the bits of a number in it.
+pub fn read_png(mut r: Reader, mut out: Block) {
+    let n = r.count()
+    let file = r.bytes(n)
+    unpng(file, mut out)
+}
+
+priv fn big(d: [u8], at: u64) -> u64 {
+    (d[at].to_u64() << 24) + (d[at + 1].to_u64() << 16) + (d[at + 2].to_u64() << 8) + d[at + 3].to_u64()
+}
+
+pub fn unpng(file: [u8], mut out: Block) {
+    let n = file.len()
+    if n < 33 || file[0..8] != [137u8, 80, 78, 71, 13, 10, 26, 10] || file[12..16] != b"IHDR" {
+        out.i.push(NOT_PNG)
+        return
+    }
+    let wide = big(file, 16)
+    let high = big(file, 20)
+    let depth = file[24].to_u64()
+    let kind = file[25].to_u64()
+    if file[28] != 0 {
+        out.i.push(INTERLACED)
+        return
+    }
+    if depth != 8 && depth != 16 {
+        out.i.push(SHALLOW)
+        out.i.push(depth.to_i32())
+        return
+    }
+    // More would not fit in the engine's memory.
+    if kind > 6 || kind == 1 || kind == 5 || wide == 0 || high == 0 || wide > 32768 || high > 32768 {
+        out.i.push(TORN)
+        return
+    }
+    let palette = Vec.new<u8>()
+    let clear = Vec.new<u8>()
+    let packed = std.bytes.Bytes.new()
+    let at = 8u64
+    while at + 12 <= n {
+        let long = big(file, at)
+        if at + 12 + long > n { break }
+        let name = file[(at + 4)..(at + 8)]
+        let body = file[(at + 8)..(at + 8 + long)]
+        if name == b"PLTE" { palette = body.to_vec() } else if name == b"tRNS" { clear = body.to_vec() } else if name == b"IDAT" { packed.push_bytes(body) }
+        at += long + 12
+    }
+    let parts = [1u64, 0, 3, 1, 2, 0, 4][kind]
+    let step = parts * depth / 8
+    let line = wide * step
+    let raw = Vec.new<u8>()
+    let options = std.compress.deflate.Options.default()
+    options.max_out = (line + 1) * high
+    options.max_blocks = std.u64.MAX
+    let good = try {
+        std.compress.deflate.inflate_zlib_into(packed.view_of(), options, mut raw)?
+        true
+    } catch { _ => false }
+    if !good || raw.len() != (line + 1) * high {
+        out.i.push(TORN)
+        return
+    }
+    for y in 0..high {
+        let from = y * (line + 1)
+        if raw[from] > 4 {
+            out.i.push(TORN)
+            return
+        }
+        unfilter(mut raw, from, line, step)
+    }
+    let rgba = Vec.filled<u8>(wide * high * 4, 255u8)
+    let one = depth / 8
+    for y in 0..high {
+        spell(mut rgba[(y * wide * 4)..((y + 1) * wide * 4)], raw[(y * (line + 1) + 1)..((y + 1) * (line + 1))], kind, step, one, palette, clear)
+    }
+    out.i.push(0)
+    out.i.push(wide.to_i32())
+    out.i.push(high.to_i32())
+    out.b.push_bytes(rgba)
+}
+
+/// Undoes what a row was written as: itself, or its difference from what is left of it, above it, or guessed from both.
+@overflow(wrap) priv fn unfilter(mut raw: [u8], from: u64, line: u64, step: u64) {
+    let how = raw[from]
+    let row = from + 1
+    let up = row - line - 1
+    let first = from == 0
+    for x in 0..line {
+        let a = if x >= step { raw[row + x - step].to_i32() } else { 0 }
+        let b = if first { 0i32 } else { raw[up + x].to_i32() }
+        let guess = if how == 0 { 0i32 } else if how == 1 { a } else if how == 2 { b } else if how == 3 { (a + b) / 2 } else {
+            let c = if first || x < step { 0i32 } else { raw[up + x - step].to_i32() }
+            let pa = (b - c).abs()
+            let pb = (a - c).abs()
+            let pc = (a + b - c - c).abs()
+            if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+        }
+        raw[row + x] = (raw[row + x].to_i32() + guess).to_u8()
+    }
+}
+
+@overflow(wrap) priv fn spell(mut to: [u8], row: [u8], kind: u64, step: u64, one: u64, palette: [u8], clear: [u8]) {
+    for x in 0..(to.len() / 4) {
+        let from = x * step
+        let at = x * 4
+        if kind == 3 {
+            let k = row[from].to_u64()
+            for c in 0u64..3 { to[at + c] = if k * 3 + c < palette.len() { palette[k * 3 + c] } else { 0u8 } }
+            to[at + 3] = if k < clear.len() { clear[k] } else { 255u8 }
+        } else if kind == 0 || kind == 4 {
+            for c in 0u64..3 { to[at + c] = row[from] }
+            if kind == 4 { to[at + 3] = row[from + one] }
+        } else {
+            for c in 0u64..3 { to[at + c] = row[from + c * one] }
+            if kind == 6 { to[at + 3] = row[from + 3 * one] }
+        }
+    }
+}

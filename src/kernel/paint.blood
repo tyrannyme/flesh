@@ -532,7 +532,7 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, o
 }
 
 /// Gives which pictures there are (rough and metal, glow, bumps), then as bytes the heights if it has bumps, and each picture:
-/// its pixels, then its rows the way a PNG holds them.
+/// its pixels, and its PNG file, whose length comes after the pictures there are.
 priv fn Canvas.give(mut c: Canvas, mut out: Block, place: (u64) -> V3) {
     let past = Past.of(mut c.done, c.size)
     out.i.push(if c.rougher { 1 } else { 0 })
@@ -551,7 +551,9 @@ priv fn Canvas.give(mut c: Canvas, mut out: Block, place: (u64) -> V3) {
 priv fn store_picture(mut rgb: Vec<u8>, done: [u8], past: Past, size: u64, mut out: Block) {
     spread(mut rgb, done, past, size)
     out.b.push_bytes(rgb)
-    rows(rgb, size, size * 3, mut out.b)
+    let from = out.b.len()
+    png(rgb, size, size, 3, mut out.b)
+    out.i.push((out.b.len() - from).to_i32())
 }
 
 /// The rows of a picture as a PNG holds them: each as its difference from the one above, which packs a smooth picture best for

@@ -453,10 +453,7 @@ export class Shape {
   #bevel(name: string, width: number, steps: number, soft: boolean): Shape {
     need(name, "width", width, 0);
     need(name, "steps", steps, 1);
-    // The sides of a round form of few sides are no edges.
-    const bends = this.mesh.layers.find((l) => l.id === CREASE)?.data;
-    const over = bends && bends[0]! > 40 && bends[0]! <= 65 && bends.every((b) => b === bends[0]) ? bends[0]! : 40;
-    return new Shape(call(op.bevel, [width, over], [Math.min(Math.round(steps), 16), soft ? 1 : 0], [this.mesh]).mesh(), this.origin);
+    return new Shape(call(op.bevel, [width, 40], [Math.min(Math.round(steps), 16), soft ? 1 : 0], [this.mesh]).mesh(), this.origin);
   }
 
   /** One closed solid of this and the others, without the walls inside. */
@@ -912,7 +909,7 @@ export class Shape {
     const take = (n: number) => r.bytes.subarray(at, (at += n));
     const picture = (name: string): Texture => {
       const rgb = take(size * size * 3);
-      return { name, png: png({ width: size, height: size, rgb }, take((size * 3 + 1) * size)), ...(hard ? { hard } : {}) };
+      return { name, png: png({ width: size, height: size, rgb }, take(r.int()).slice()), ...(hard ? { hard } : {}) };
     };
     const relief = (): Texture => {
       const high = new Float32Array(r.bytes.buffer, r.bytes.byteOffset, size * size);
@@ -1101,9 +1098,6 @@ export function join(...shapes: Shape[]): Shape {
 export const each = <T extends Parts>(parts: T, change: (shape: Shape, name: string) => Shape): T =>
   Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part instanceof Shape ? change(part, name) : each(part, change)])) as T;
 
-/** What goes round in 7 to 11 sides is meant to be round, so its sides are shaded as one. With 6 or fewer they are flats, as a nut's. */
-const roundish = (shape: Shape, sides: number) => (sides > 6 && sides < 12 ? shape.smooth(Math.min(65, (1.3 * 360) / sides)) : shape);
-
 /** Which way faces look after a matrix has moved them. */
 function facing(ways: Float64Array, m: readonly number[]): Float64Array {
   const [a, b, c, , d, e, f, , g, h, i] = m as unknown as [number, number, number, number, number, number, number, number, number, number, number];
@@ -1190,7 +1184,7 @@ export function lathe(profile: readonly Flat[], sides = 24, colors?: Bands): Sha
   if (profile.length < 2) throw new Error("lathe: the profile needs at least 2 points.");
   sides = count("lathe", "sides", sides, 3);
   profile.forEach((p, i) => (need("lathe", `the radius of point ${i + 1}`, p[0], 0), need("lathe", `the height of point ${i + 1}`, p[1])));
-  return bands("lathe", roundish(made(op.lathe, profile.flat(), [sides, 0, profile.length]), sides), profile.map((p) => p[0] < 1e-12), sides, colors);
+  return bands("lathe", made(op.lathe, profile.flat(), [sides, 0, profile.length]), profile.map((p) => p[0] < 1e-12), sides, colors);
 }
 
 /** An upright cylinder, centred. */
@@ -1273,12 +1267,11 @@ export function tube(path: readonly Point[], radius: Size | readonly Size[], sid
     return tube(both.map((p) => [p[0]!, p[1]!, p[2]!]), both.map((p) => [Math.max(p[3]!, 0), Math.max(p[4]!, 0)] as [number, number]), sides, rest);
   }
   const outline = options.outline ? facingFront("tube", once("tube", options.outline)) : circle(sides);
-  const swept = made(
+  return made(
     op.sweep,
     [...(options.up ?? [0, 1, 0]), ...path.flat(), ...sizes.flatMap((s) => (typeof s === "number" ? [s, s] : s)), ...outline.flat()],
     [path.length, outline.length, options.closed ? 1 : 0],
   );
-  return options.outline ? swept : roundish(swept, sides);
 }
 
 /** A smooth curve through all the points, with `steps` pieces between two of them: for the path of a `tube`, and for the outline of
@@ -1376,7 +1369,7 @@ export function loft(rings: readonly (readonly Point[])[], options: { closed?: b
   const odd = rings.findIndex((r) => r.length !== n);
   if (odd >= 0) throw new Error(`loft: ring ${odd + 1} has ${rings[odd]!.length} points and the first has ${n}. They must match.`);
   const cap = options.open ? 0 : 1;
-  return bands("loft", roundish(made(op.loft, rings.flat(2), [n, rings.length, options.closed ? 1 : 0, cap, cap]), n), rings.map((r) => r.every((p) => distance(p, r[0]!) <= 1e-12)), n, options.colors);
+  return bands("loft", made(op.loft, rings.flat(2), [n, rings.length, options.closed ? 1 : 0, cap, cap]), rings.map((r) => r.every((p) => distance(p, r[0]!) <= 1e-12)), n, options.colors);
 }
 
 /** A ball of even triangles, for rocks and gems: 20 of them, with every edge cut in `split`. */

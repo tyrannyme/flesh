@@ -13,13 +13,20 @@ priv fn aged(m: Mesh, size: u64, amount: f64, metal: f64, had: bool) -> Block {
     out
 }
 
+/// How long the files of its last pictures are together.
+priv fn files(made: Block, count: u64) -> u64 {
+    let long = 0u64
+    for k in 0..count { long += made.i[made.i.len() - 1 - k].to_u64() }
+    long
+}
+
 test "a worn box has its pictures, the same ones every time" {
     let m = box(1.0, 0.6, 0.3)
     let a = aged(m, 64, 0.5, 1.0, false)
     let b = aged(m, 64, 0.5, 1.0, false)
     let one = 64u64 * 64 * 3
-    // The heights, then bumps, colours and finishes, each with its rows.
-    assert a.b.view_of().len() == 64 * 64 * 4 + 3 * (one + one + 64)
+    // The heights, then bumps, colours and finishes, each with its file.
+    assert a.b.view_of().len() == 64 * 64 * 4 + 3 * one + files(a, 3)
     assert a.b.view_of() == b.b.view_of()
 }
 
@@ -28,7 +35,7 @@ test "wear leaves stone without bumps, and paints over the picture it had" {
     let one = 64u64 * 64 * 3
     let plain = aged(m, 64, 0.0, 0.0, true)
     let colors = plain.b.view_of()[0..one]
-    assert plain.b.view_of().len() == 2 * (one + one + 64)
+    assert plain.b.view_of().len() == 2 * one + files(plain, 2)
     // Orange has no blue in it, whatever its share.
     let blue = 0u64
     for k in 0u64..(64 * 64) { blue = std.num.max(blue, colors[k * 3 + 2].to_u64()) }

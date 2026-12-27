@@ -100,6 +100,8 @@ const SUBDIVIDE: i32 = 48
 const CROSSING: i32 = 49
 const FACTS: i32 = 50
 const FLUSH: i32 = 51
+const PNG: i32 = 52
+const UNPNG: i32 = 53
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -206,6 +208,8 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         DRAW => draw(mut r, mut out)
         FACTS => read_facts(mut r, mut out)
         FLUSH => read_flush(mut r, mut out)
+        PNG => write_png(mut r, mut out)
+        UNPNG => read_png(mut r, mut out)
         NORMALS => {
             let m = r.mesh()
             out.mesh(shaded(m))
