@@ -38,6 +38,8 @@ export function pixelsOf(file: Uint8Array): { width: number; height: number; eac
   const known = written.get(file);
   if (known) return { width: known.width, height: known.height, each: known.rgb.length === known.width * known.height * 4 ? 4 : 3, data: known.rgb };
   const { width, height, rgba } = unpng(file);
+  // Unpacked once: a picture is asked about many times.
+  written.set(file, { width, height, rgb: rgba });
   return { width, height, each: 4, data: rgba };
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import zlib from "node:zlib";
-import { png, unpng } from "../src/ts/png.ts";
+import { pixelsOf, png, unpng } from "../src/ts/png.ts";
 import { random } from "../src/ts/index.ts";
 
 const wide = 13;
@@ -64,4 +64,10 @@ test("another reader finds in our PNG what went in, and a damaged one is refused
     assert.throws(() => unpng(file.slice(0, 80)), /damaged/);
   }
   assert.throws(() => unpng(Uint8Array.from({ length: 50 })), /not a PNG/);
+});
+
+test("a picture from elsewhere is unpacked once, however often its pixels are asked for", () => {
+  const file = png({ width: 2, height: 1, rgb: Uint8Array.of(1, 2, 3, 4, 5, 6) }).slice();
+  assert.equal(pixelsOf(file).data, pixelsOf(file).data);
+  assert.deepEqual([...pixelsOf(file).data], [1, 2, 3, 255, 4, 5, 6, 255]);
 });
