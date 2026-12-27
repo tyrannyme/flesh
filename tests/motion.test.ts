@@ -98,6 +98,15 @@ test("what can't move says why, and what to write", () => {
   no(() => leg.morph("turn", (p) => p), /means something else in a clip/);
 });
 
+test("feathers that a clip presses into one plane are told, and not those that only meet in passing", () => {
+  const low = box(1, 0.1, 1).up(0.05).color("#223355");
+  const top = box(0.5, 0.06, 0.5).up(0.09).color("#dd8844");
+  const down = { move: [0, -0.02, 0] as const };
+  const said = (clip: object) => strays(moving({ low, top }, { clips: { fold: { top: clip as never } } })).filter((s) => s.includes("one plane"));
+  assert.match(said({ 0: down, 1: down }).join(), /In the clip fold, low and top press into one plane/);
+  assert.deepEqual(said({ 0: {}, 0.4: {}, 0.5: down, 0.6: {}, 1: {} }), []);
+});
+
 test("a clip that sinks a part or pulls one off says so, and a hop does not", () => {
   const body = box(0.4, 1, 0.3).up(0.5);
   const arm = rod([0.1, 0.8, 0], [0.7, 0.8, 0], 0.05).pivot(0.2, 0.8, 0);

@@ -280,6 +280,8 @@ export function strays(motion: Moving): string[] {
   const said: string[] = [];
   const through = piercing(motion, rest, size);
   const stands = standing(motion.still);
+  const lain = (all: { name: string; shape: Shape }[]) => flush(all, join(...all.map((p) => p.shape)).mesh);
+  let still: Set<string> | undefined;
   for (const { name } of motion.clips) {
     const long = motion.long(name);
     const low = new Map<string, { by: number; at: number }>();
@@ -309,6 +311,14 @@ export function strays(motion: Moving): string[] {
     }
     for (const { part, by, k, at } of drawn(rest, moments, size).slice(0, 3))
       said.push(`In the clip ${name}, the skin of ${rest[part]!.name} is drawn out by ${n(by)} into a point at ${+((long * k) / LOOKS).toFixed(2)} s, around ${at.map((x) => metres(x, size)).join(", ")}: neighbours there follow different bones. If .follow(f) shares its points out, leave that away, and each point follows the bones near it, or let the shares change more slowly there.`);
+    // Feathers and folds that lie apart at rest can press together in a pose. What lasts flickers, what brushes past in one moment doesn't.
+    const pair = (p: Flush) => `${p.a}\n${p.b}`;
+    const first = lain(moments[0]!);
+    const later = first.length ? new Set(lain(moments[LOOKS / 2]!).map(pair)) : undefined;
+    const lasting = first.filter((p) => later!.has(pair(p)));
+    if (lasting.length) still ??= new Set(lain(rest).map(pair));
+    for (const p of lasting.filter((p) => !still!.has(pair(p))).slice(0, 3))
+      said.push(`In the clip ${name}, ${p.a === p.b ? `two pieces of ${p.a}` : `${p.a} and ${p.b}`} press into one plane in two colours or materials, around ${p.at.map((x) => metres(x, size)).join(", ")}, which flickers in a game. Lay them further apart, or let both follow one bone.`);
     for (const { a, b, out, by, k, at } of through(moments).slice(0, 3)) {
       const [when, where] = [+((long * k) / LOOKS).toFixed(2), at.map((x) => metres(x, size)).join(", ")];
       said.push(out
