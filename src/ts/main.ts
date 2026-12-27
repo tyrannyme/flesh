@@ -101,19 +101,24 @@ try {
     const moved = [...new Set(c.tracks.map((t) => t.part.split(".").pop()!))];
     console.log(`  clip ${c.name}  ${metres(motion!.long(c.name))} s${c.loop ? ", looping" : ""}  moves ${moved.slice(0, 12).join(", ")}${moved.length > 12 ? ` and ${moved.length - 12} more` : ""}`);
   }
-  if (done) for (const c of open(fs.readFileSync(file)).clips) console.log(`  clip ${c.name}  ${metres(Math.max(...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0)))} s${c.loop ? ", looping" : ""}`);
+  const ready = done ? open(fs.readFileSync(file)).clips.map((c) => ({ ...c, long: Math.max(0, ...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0)) })) : [];
+  for (const c of ready) console.log(`  clip ${c.name}  ${metres(c.long)} s${c.loop ? ", looping" : ""}`);
   const drawn = [`${to}.png${kit ? `  each piece from the front, then from the back: ${kit.map((p) => p.name).join(", ")}` : ""}`];
   let parts = still;
   let strip: Part[][] | undefined;
   if (values["--at"] !== undefined) {
-    if (!motion) throw new Error("--at draws a moment of a clip, and this model has none. End it with moving(parts, { clips }).");
+    if (!motion && !ready.length) throw new Error(`--at draws a moment of a clip, and this model has none.${done ? "" : " End it with moving(parts, { clips })."}`);
     const [clip = "", ...rest] = values["--at"].split(",");
     const seconds = Number(rest[0] ?? 0);
     if (rest.length > 1 || !Number.isFinite(seconds)) throw new Error("--at takes a clip, and a second if you like: --at wave,0.4.");
-    const long = motion.long(clip);
+    const nth = ready.findIndex((c) => c.name === clip);
+    if (!motion && nth < 0) throw new Error(`There is no clip named ${clip}. The clips are ${ready.map((c) => c.name).join(", ")}.`);
+    const long = motion ? motion.long(clip) : ready[nth]!.long;
+    const loop = motion ? motion.clips.find((c) => c.name === clip)!.loop : ready[nth]!.loop;
+    const stand = (at: number) => (motion ? motion.at(clip, at) : read(fs.readFileSync(file), { clip: nth, at }));
     // The end of a loop is its start again.
-    if (!rest.length) strip = Array.from({ length: 6 }, (_, i) => motion.at(clip, (long * i) / (motion.clips.find((c) => c.name === clip)!.loop ? 6 : 5)));
-    else parts = motion.at(clip, seconds);
+    if (!rest.length) strip = Array.from({ length: 6 }, (_, i) => stand((long * i) / (loop ? 6 : 5)));
+    else parts = stand(seconds);
   }
   if (strip) {
     fs.writeFileSync(`${to}-at.png`, png(moments(strip)));
