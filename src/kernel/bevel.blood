@@ -785,7 +785,13 @@ priv fn aim(m: Mesh, owner: [u64], cut: [bool], list: [u64], open: bool, mut shi
                 let up = m.area2(owner[a]).unit()
                 let level = true
                 for i in from..(to + 1) { if m.area2(owner[list[i % count]]).unit().dot(up) < 0.9999 { level = false } }
-                move_ = if k > (if level { 0.0005 } else { 0.1 }) { both.mul(1.0 / k) } else { up.cross(na).mul(-1.0).add(na).mul(0.5) }
+                let one = m.corner(after(m, owner, a)).sub(here).unit()
+                let two = m.corner(before(m, owner, b)).sub(here).unit()
+                move_ = if k > (if level { 0.0005 } else { 0.1 }) { both.mul(1.0 / k) } else if level && one.dot(nb) > 0.0 && one.dot(two) > 0.0 {
+                    // A tip as thin as a needle: in along its middle. What is too far, the length of its sides takes off again.
+                    let along = one.add(two).unit()
+                    along.mul(1.0 / std.f64.max(along.dot(na), 1.0e-4))
+                } else { up.cross(na).mul(-1.0).add(na).mul(0.5) }
             }
         } else if head { move_ = slide_to(m, owner, a, b, false) } else { move_ = slide_to(m, owner, b, a, true) }
         for k in from..(to + 1) { shift[list[k % count]] = move_ }

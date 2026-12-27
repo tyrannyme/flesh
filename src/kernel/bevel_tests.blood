@@ -167,6 +167,16 @@ test "a sharp tip is drawn in to where its two sides meet" {
     assert best < 1.0e-9
 }
 
+test "a tip as thin as a needle is drawn in along its middle too" {
+    let m = bevel(prism([0.0, 0.0, 10.0, -0.1, 10.0, 0.1], 1.0), 0.05, 2, 40.0, true)
+    assert sound(m)
+    for v in 0..m.verts() { assert m.at(v).y.abs() <= m.at(v).x * 0.01 + 1.0e-9 }
+    let want = v3(0.05 * std.f64.sqrt(10001.0), 0.0, 0.5)
+    let best = 1.0e300
+    for v in 0..m.verts() { best = std.f64.min(best, m.at(v).sub(want).length()) }
+    assert best < 1.0e-6
+}
+
 /// Two boxes of 1, the second one moved by this much.
 fn two_boxes(x: f64, y: f64, z: f64) -> Mesh {
     let m = box(1.0, 1.0, 1.0)
