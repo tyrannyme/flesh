@@ -1318,8 +1318,12 @@ function facing(ways: Float64Array, m: readonly number[]): Float64Array {
   const turned = [e * i - f * h, f * g - d * i, d * h - e * g, c * h - b * i, a * i - c * g, b * g - a * h, b * f - c * e, c * d - a * f, a * e - b * d];
   const side = a * turned[0]! + b * turned[1]! + c * turned[2]! < 0 ? -1 : 1;
   const out = new Float64Array(ways.length);
+  const [xa, xb, xc, ya, yb, yc, za, zb, zc] = turned as [number, number, number, number, number, number, number, number, number];
   for (let k = 0; k < ways.length; k += 3) {
-    const [x, y, z] = [0, 1, 2].map((r) => side * (turned[r * 3]! * ways[k]! + turned[r * 3 + 1]! * ways[k + 1]! + turned[r * 3 + 2]! * ways[k + 2]!)) as [number, number, number];
+    const [p, q, r] = [ways[k]!, ways[k + 1]!, ways[k + 2]!];
+    const x = side * (xa * p + xb * q + xc * r);
+    const y = side * (ya * p + yb * q + yc * r);
+    const z = side * (za * p + zb * q + zc * r);
     const long = Math.sqrt(x * x + y * y + z * z) || 1;
     out[k] = x / long;
     out[k + 1] = y / long;

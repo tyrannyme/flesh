@@ -252,6 +252,12 @@ function quarters(name: string, rest: Turn = STILL): Turn {
   return rest;
 }
 
+/** Whether there is nothing but zeros. */
+function empty(data: Float64Array): boolean {
+  for (let k = 0; k < data.length; k++) if (data[k]) return false;
+  return true;
+}
+
 /** What a shape carries for bones and morphs, by name, and the shape without it. */
 function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Array>; chains: Map<string, Float64Array>; morphs: Map<string, Float64Array>; eye?: Float64Array } {
   const [bones, chains, morphs, bare] = [new Map<string, Float64Array>(), new Map<string, Float64Array>(), new Map<string, Float64Array>(), [] as Layer[]];
@@ -260,7 +266,7 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
     const c = carried(l.id);
     if (!c) bare.push(l);
     // Painted together, every part gets what any of them has, as zeros.
-    else if (l.data.every((x) => !x)) continue;
+    else if (empty(l.data)) continue;
     else if (c.kind === "eye") eye = l.data;
     else if (c.kind === "hand") continue;
     else ({ bone: bones, chain: chains, morph: morphs })[c.kind].set(c.name, l.data);
