@@ -5,10 +5,14 @@ namespace flesh
 // Only what goes in counts. A point that was inside when the figure was made belongs there, as a sleeve sewn into a shoulder or a leg
 // in a robe. And where two surfaces lay side by side then, they may press into each other, as in an armpit.
 
+// The other way out is through what covered it: an elbow through its sleeve. Skin that had cloth over it is told where the cloth now
+// lies within its flesh and none is over it. A hand that leaves by the open end has nothing in its flesh.
+
 /// The rest form is `m`, and `moves` has the places of its points at each moment, one moment after the other. Points belong to the
 /// groups `of`, and `may[a * groups + b]` says whether to look at a point of `a` in a surface of `b`. Reported for each such pair is the
-/// deepest point past `least`: a, b, the moment, then how deep and where. `beside` is how near two surfaces lie side by side.
-@overflow(wrap) pub fn pierced(m: Mesh, moves: [f64], of: [u64], groups: u64, may: [bool], least: f64, beside: f64, mut out: Block) {
+/// deepest point past `least`: 0, a, b, the moment, then how deep and where. Starting with 1 are those where a came out through b,
+/// where b is something that a `wears`, in the same order as `may`. `beside` is how near two surfaces lie side by side.
+@overflow(wrap) pub fn pierced(m: Mesh, moves: [f64], of: [u64], groups: u64, wears: [bool], may: [bool], least: f64, beside: f64, mut out: Block) {
     let n = m.verts()
     let tri = m.triangles()
     let count = tri.len() / 3
@@ -29,23 +33,61 @@ namespace flesh
         own[m.corners[c]] = pieces[owner[c]]
     }
     let found = Vec.new<u64>()
+    // Which piece covers a point, and was not in its flesh to begin with.
+    let covers: Vec<(u64, u64)> = []
+    let way = ways_out(m)
+    let reach = least * 10.0
+    let hits: Vec<(u64, f64, bool)> = []
+    for v in 0..n {
+        if !used[v] || way[v].length() <= 0.0 { continue }
+        crossings(m, tri, still, part, m.at(v), way[v], reach, mut found, mut hits)
+        let over = Vec.new<u64>()
+        for (b, _, _) in hits { if whole[b] && !over.contains(b) && wears[of[v] * groups + of[b]] { over.push(b) } }
+        if over.is_empty() { continue }
+        crossings(m, tri, still, part, m.at(v), way[v].mul(-1.0), reach * 10.0, mut found, mut hits)
+        for b in over {
+            // All around the limb, and not only over the end that is sunk into something.
+            let beyond = false
+            let end = flesh_end(hits, own[v])
+            for (q, at, _) in hits { if q == b && at > end { beyond = true } }
+            if end > 0.0 && beyond && within_flesh(hits, own[v], b) <= 0.0 { covers.push((v, b)) }
+        }
+    }
+    let far_out = Vec.filled<f64>(groups * groups, 0.0)
+    let when_out = Vec.filled<u64>(groups * groups, 0)
+    let place_out = Vec.filled<V3>(groups * groups, v3(0.0, 0.0, 0.0))
     let now = m.clone()
     now.layers.clear()
     for k in 0..(moves.len() / (n * 3)) {
         for i in 0..(n * 3) { now.co[i] = moves[k * n * 3 + i] }
         let tree = tree_of(now, tri, part)
         let corners = [[now.corner(tri[t * 3]), now.corner(tri[t * 3 + 1]), now.corner(tri[t * 3 + 2])] for t in 0..count]
-        let out_of = Vec.filled<V3>(n, v3(0.0, 0.0, 0.0))
-        for f in 0..now.faces() {
-            let a = now.area2(f)
-            for c in now.starts[f]..now.starts[f + 1] { out_of[now.corners[c]] = out_of[now.corners[c]].add(a) }
+        let out_of = ways_out(now)
+        let not = Vec.filled<bool>(n, true)
+        for (v, b) in covers {
+            crossings(now, tri, tree, part, now.at(v), out_of[v].mul(-1.0), reach * 10.0, mut found, mut hits)
+            let far = within_flesh(hits, own[v], b)
+            let pair = of[v] * groups + of[b]
+            if far <= least * 0.5 || far <= far_out[pair] { continue }
+            crossings(now, tri, tree, part, now.at(v), out_of[v], reach * 3.0, mut found, mut hits)
+            let hidden = false
+            for (q, _, _) in hits { if q == b { hidden = true } }
+            if hidden { continue }
+            // Straight to that surface, for the skin may lean.
+            not[b] = false
+            if tree.nearest_but(corners, now.at(v), far, not) is .Some(hit) { far = hit.far }
+            not[b] = true
+            if far <= least * 0.5 || far <= far_out[pair] { continue }
+            far_out[pair] = far
+            when_out[pair] = k
+            place_out[pair] = now.at(v)
         }
         // The points inside each piece, piece by piece.
         let inside: Vec<(u64, u64)> = []
         for v in 0..n {
             if !used[v] || out_of[v].length() <= 0.0 { continue }
             // Off its own skin.
-            let p = now.at(v).add(out_of[v].unit().mul(least * 0.05))
+            let p = now.at(v).add(out_of[v].mul(least * 0.05))
             for b in holders(now, tri, tree, part, p, mut found) {
                 if !whole[b] { continue }
                 let was = false
@@ -54,7 +96,6 @@ namespace flesh
             }
         }
         inside.sort_by { (x: (u64, u64), y: (u64, u64)) -> std.Ordering => if x.0 == y.0 { x.1.cmp(y.1) } else { x.0.cmp(y.0) } }
-        let not = Vec.filled<bool>(n, true)
         for (b, v) in inside {
             not[b] = false
             let nearest_one = tree.nearest_but(corners, now.at(v), least * 1.0e6, not)
@@ -76,11 +117,55 @@ namespace flesh
     for a in 0..groups {
         for b in 0..groups {
             let pair = a * groups + b
-            if deep[pair] <= 0.0 { continue }
-            for x in [a, b, when[pair]] { out.i.push(x.to_i32()) }
-            for x in [deep[pair], place[pair].x, place[pair].y, place[pair].z] { out.f.push(x) }
+            if deep[pair] > 0.0 {
+                for x in [0u64, a, b, when[pair]] { out.i.push(x.to_i32()) }
+                for x in [deep[pair], place[pair].x, place[pair].y, place[pair].z] { out.f.push(x) }
+            }
+            if far_out[pair] > 0.0 {
+                for x in [1u64, a, b, when_out[pair]] { out.i.push(x.to_i32()) }
+                for x in [far_out[pair], place_out[pair].x, place_out[pair].y, place_out[pair].z] { out.f.push(x) }
+            }
         }
     }
+}
+
+/// The way out of the skin at every point.
+@overflow(wrap) priv fn ways_out(m: Mesh) -> Vec<V3> {
+    let out = Vec.filled<V3>(m.verts(), v3(0.0, 0.0, 0.0))
+    for f in 0..m.faces() {
+        let a = m.area2(f)
+        for c in m.starts[f]..m.starts[f + 1] { out[m.corners[c]] = out[m.corners[c]].add(a) }
+    }
+    for v in 0..out.len() { if out[v].length() > 0.0 { out[v] = out[v].unit() } }
+    out
+}
+
+/// What a line from `p` meets up to `reach`: the piece, how far, and whether that surface looks back at `p`.
+@overflow(wrap) priv fn crossings(m: Mesh, tri: [u64], tree: Boxes, part: [u64], p: V3, d: V3, reach: f64, mut found: Vec<u64>, mut hits: Vec<(u64, f64, bool)>) {
+    hits.clear()
+    // Slightly off, so that it runs along no edge.
+    let w = d.add(v3(0.000371, 0.000613, 0.000529)).unit()
+    let end = p.add(w.mul(reach))
+    tree.touching(p.least(end), p.most(end), mut found)
+    for t in found {
+        let (det, at) = pass(m, tri, t, p, w)
+        if det != 0.0 && at > reach * 1.0e-5 && at < reach { hits.push((part[t], at, det > 0.0)) }
+    }
+}
+
+/// How far behind the skin the flesh ends, or 0 for a skin with none.
+priv fn flesh_end(hits: [(u64, f64, bool)], own: u64) -> f64 {
+    let end = 0.0f64
+    for (q, at, back) in hits { if q == own && !back && (end == 0.0 || at < end) { end = at } }
+    end
+}
+
+/// How far behind the skin the outside of piece `b` lies, if that is before the flesh ends, or 0.
+priv fn within_flesh(hits: [(u64, f64, bool)], own: u64, b: u64) -> f64 {
+    let end = flesh_end(hits, own)
+    let best = 0.0f64
+    for (q, at, back) in hits { if q == b && back && at < end && (best == 0.0 || at < best) { best = at } }
+    best
 }
 
 priv fn tree_of(m: Mesh, tri: [u64], part: [u64]) -> Boxes {

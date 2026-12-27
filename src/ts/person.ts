@@ -10,6 +10,16 @@ const JOINTS = {
 } as const satisfies Record<string, Point>;
 type Joint = keyof typeof JOINTS;
 
+/** The same for a cartoon of three heads: a head of a third, a hand half as long, the waist at 45 in 100, shoulders that hold the arms
+ * clear of a round body. Between the two and past them goes in step with the size of the head. */
+const CARTOON: Record<Joint, Point> = {
+  Hips: [0, 0.4, 0], Spine: [0, 0.45, 0], Chest: [0, 0.53, 0], Neck: [0, 0.64, 0], Head: [0, 1 - 1 / 3, 0], HeadTop: [0, 1, 0],
+  LeftShoulder: [0.03, 0.605, 0], LeftUpperArm: [0.145, 0.6, 0], LeftLowerArm: [0.27, 0.6, 0], LeftHand: [0.395, 0.6, 0], LeftHandTip: [0.395 + 1 / 6, 0.6, 0],
+  LeftUpperLeg: [0.075, 0.38, 0], LeftLowerLeg: [0.075, 0.21, 0], LeftFoot: [0.075, 0.05, -0.011], LeftToes: [0.075, 0.015, 0.075], LeftToesTip: [0.075, 0.015, 0.12],
+};
+/** The head of the first, as a share of the height. */
+const HEAD = 1 - JOINTS.Head[1];
+
 type Side<T extends string> = T extends `Left${infer U}` ? `Left${U}` | `Right${U}` : T;
 /** The bones of a person, by the names that Unity, Godot and VRM know. */
 export type Body = { [name in Side<Exclude<Joint, "HeadTop" | "LeftHandTip" | "LeftToesTip">> | "Root"]: Bone & { from: Point; to: Point } };
@@ -31,9 +41,11 @@ const BONES: [name: Joint, on: string, to: Joint, rest: Turn][] = [
  * The bones of a person of this height, for `moving`: 22 of them, named as game engines name them, so a clip made for one figure
  * plays on another. The figure is made with its arms straight out to the sides, legs straight down, on the ground around the
  * origin. `places` says where its joints really are, the left side only (+X): `person(1.1, { Neck: [0, 0.62, 0], Head: [0, 0.66, 0] })`.
+ * `heads` is how many heads tall it is: 7.5 if left out, and about 3 for a cartoon. Places of your own go before it.
  */
-export function person(tall = 1.7, places: { [joint in Joint]?: Point } = {}): Body {
+export function person(tall = 1.7, { heads, ...places }: { [joint in Joint]?: Point } & { heads?: number } = {}): Body {
   if (!(tall > 0 && Number.isFinite(tall))) throw new Error(`person: a height of ${tall} m can't be. Write person(1.7).`);
+  if (heads !== undefined && !(heads >= 2 && heads <= 8)) throw new Error(`person: ${JSON.stringify(heads)} heads can't be. A cartoon is about 3 heads tall, and a grown person 7.5. Write from 2 to 8.`);
   const names = Object.keys(JOINTS);
   for (const [name, p] of Object.entries(places)) {
     if (name.startsWith("Right")) throw new Error(`person: give the left side only, as ${name.replace("Right", "Left")}. The right side is its mirror.`);
@@ -41,7 +53,8 @@ export function person(tall = 1.7, places: { [joint in Joint]?: Point } = {}): B
     if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite)) throw new Error(`person: ${name} is ${JSON.stringify(p)}. It must be a place, [x, y, z].`);
     if (name.startsWith("Left") && !(p[0]! > 0)) throw new Error(`person: ${name} is at x = ${p[0]}. A figure looks to +Z, so its left side has x above 0.`);
   }
-  const at = (joint: Joint): Point => places[joint] ?? (JOINTS[joint].map((x) => x * tall) as unknown as Point);
+  const drawn = heads === undefined ? 0 : (1 / heads - HEAD) / (1 / 3 - HEAD);
+  const at = (joint: Joint): Point => places[joint] ?? (JOINTS[joint].map((x, a) => (x + (CARTOON[joint][a]! - x) * drawn) * tall) as unknown as Point);
   const other = ([x, y, z]: Point): Point => [-x, y, z];
   const out: Record<string, Bone> = { Root: { from: [0, 0, 0], to: [0, 0, tall * 0.1], bends: false, rest: AHEAD } };
   for (const [name, on, to, rest] of BONES) out[name] = { from: at(name), to: at(to), on, rest, ...(name === "LeftHand" && { palm: PALM }) };

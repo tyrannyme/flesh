@@ -16,14 +16,35 @@ test "a ball that moves into a drum is told, and one that began in it is not" {
     let moved = m.co.clone()
     for v in body..m.verts() { moved[v * 3] = moved[v * 3] - 0.45 }
     let out = Block.new()
-    pierced(m, moved, of, 2, [false, false, true, false], 0.02, 0.05, mut out)
-    assert out.i.len() == 3 && out.i[0] == 1 && out.i[1] == 0
+    pierced(m, moved, of, 2, [false, false, true, false], [false, false, true, false], 0.02, 0.05, mut out)
+    assert out.i.len() == 4 && out.i[0] == 0 && out.i[1] == 1 && out.i[2] == 0
     // Its side is at 0.25, and the drum's flat side a little within 0.3.
     assert out.f[0] > 0.03 && out.f[0] < 0.051
     // The other way round: it was inside, and nothing went in.
     let start = m.clone()
     start.co = move moved
     let none = Block.new()
-    pierced(start, m.co, of, 2, [false, false, true, false], 0.02, 0.05, mut none)
+    pierced(start, m.co, of, 2, [false, false, true, false], [false, false, true, false], 0.02, 0.05, mut none)
     assert none.i.is_empty()
+}
+
+test "an elbow that comes through its sleeve is told, and a hand that leaves by the open end is not" {
+    // A sleeve with a wall, open above, and an arm in it that stands out of it.
+    let m = lathe([0.0, 0.0, 0.2, 0.0, 0.2, 0.25, 0.2, 0.5, 0.2, 0.75, 0.2, 1.0, 0.17, 1.0, 0.17, 0.75, 0.17, 0.5, 0.17, 0.25, 0.17, 0.03, 0.0, 0.03], 24, false)
+    let sleeve = m.verts()
+    beside(mut m, lathe([0.0, 0.1, 0.1, 0.1, 0.1, 0.3, 0.1, 0.5, 0.1, 0.7, 0.1, 0.9, 0.1, 1.2, 0.0, 1.2], 16, false), v3(0.0, 0.0, 0.0))
+    let of = [if v < sleeve { 0u64 } else { 1 } for v in 0..m.verts()]
+    let aside = m.co.clone()
+    let up = m.co.clone()
+    for v in sleeve..m.verts() {
+        aside[v * 3] = aside[v * 3] + 0.14
+        up[v * 3 + 1] = up[v * 3 + 1] + 0.6
+    }
+    let none = Block.new()
+    pierced(m, up, of, 2, [false, false, true, false], [false, false, false, false], 0.02, 0.05, mut none)
+    assert none.i.is_empty()
+    let out = Block.new()
+    pierced(m, aside, of, 2, [false, false, true, false], [false, false, false, false], 0.02, 0.05, mut out)
+    assert out.i.len() == 4 && out.i[0] == 1 && out.i[1] == 1 && out.i[2] == 0
+    assert out.f[0] > 0.03 && out.f[0] < 0.045
 }

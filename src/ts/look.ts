@@ -112,7 +112,7 @@ export function aimed(motion: Moving, clip: string, look: [number, Aim][], eyes:
       return b ? a.map((x, k) => x + (b[k]! - x) * s * s * (3 - 2 * s)) : a;
     });
   });
-  if (worst.over) motion.notes.push(`In the clip ${clip}, the eyes should look ${Math.round(worst.over)} degrees aside at ${+worst.at.toFixed(2)} s, and turn as far as they can. Turn the head there as well.`);
+  if (worst.over) motion.notes.push(`In the clip ${clip}, the eyes should look ${Math.round(worst.over)} degrees away from where the head faces, up, down or aside, at ${+worst.at.toFixed(2)} s, and turn as far as they can. Turn the head there as well.`);
   eyes.forEach((e, n) => {
     const had = tracks.findIndex((t) => t.part === e.node && t.what === "morphs");
     const before: Track | undefined = tracks[had];

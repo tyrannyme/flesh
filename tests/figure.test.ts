@@ -96,3 +96,26 @@ test("an arm that goes through the body in a clip is told, and one that hangs be
   assert.match(bad[0]!, /^In the clip down, (sleeve goes .* into body|body goes .* into sleeve) at/);
   assert.deepEqual(strays(model([0, 0, -75])).filter((s) => s.includes(" into ")), []);
 });
+
+test("a person of three heads has a big head, a low waist and arms clear of the body, and places of your own win", () => {
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
+  const b = person(1.2, { heads: 3, LeftHand: [0.5, 0.7, 0] });
+  near(b.Head.to[1] - b.Head.from[1], 0.4);
+  near(b.Spine.from[1], 1.2 * 0.45);
+  assert.deepEqual(b.LeftHand.from, [0.5, 0.7, 0]);
+  assert.deepEqual(b.RightHand.from, [-0.5, 0.7, 0]);
+  const same = person(1.7, { heads: 7.5 }), usual = person(1.7);
+  for (const name of Object.keys(usual) as (keyof typeof usual)[]) same[name].from.forEach((x, a) => assert.ok(Math.abs(x - usual[name].from[a]!) < 1e-3, name));
+  assert.throws(() => person(1.2, { heads: 1 }), /3 heads tall/);
+});
+
+test("an elbow that pokes out of its sleeve is told, and the hand at the open end is not", () => {
+  const bones = person(1.7);
+  const sleeve = tube(Array.from({ length: 12 }, (_, k): Point => [0.12 + 0.048 * k, 1.36, 0]), 0.055, 16, { hollow: 0.008 }).follow(["LeftUpperArm", "LeftLowerArm"]);
+  const model = (from: number) => {
+    const arm = tube(Array.from({ length: 10 }, (_, k): Point => [from + ((0.8 - from) * k) / 9, 1.36, 0]), 0.03, 12).follow(["LeftLowerArm", "LeftHand"]);
+    return moving({ sleeve, arm }, { bones, clips: { bend: { LeftLowerArm: { 0: {}, 1: { turn: [0, -95, 0] } }, LeftHand: { 0: {}, 1: { turn: [0, -30, 0] } } } } });
+  };
+  assert.match(strays(model(0.2)).join(), /arm comes .* out through sleeve/);
+  assert.doesNotMatch(strays(model(0.47)).join(), /out through/);
+});

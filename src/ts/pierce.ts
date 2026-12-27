@@ -3,8 +3,8 @@ import { call, op, WEIGHT } from "./kernel.ts";
 import { join, type Point, type Shape } from "./shape.ts";
 
 type Named = { name: string; shape: Shape }[];
-/** What went into what, how far, at which of the moments, and where. */
-interface Deep { a: string; b: string; by: number; k: number; at: Point }
+/** What went into what, or out through what covered it, how far, at which of the moments, and where. */
+interface Deep { a: string; b: string; out: boolean; by: number; k: number; at: Point }
 
 /** Finds what goes through what while bones move a figure: gives the function that looks at the moments of a clip. */
 export function piercing(motion: Moving, rest: Named, size: number): (moments: Named[]) => Deep[] {
@@ -39,7 +39,13 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
   };
   // A limb may press into what it hangs on.
   const may = groups.flatMap((g) => groups.map((h) => (g.bone && h.bone && apart(g.bone, h.bone) >= 2 ? 1 : 0)));
-  if (!may.includes(1)) return () => [];
+  // A limb wears what bends with the same bone, as a sleeve does. That bone hangs on another that moves one of them, too: a leg and the
+  // trunk it hangs on share the trunk's bone, and neither wears the other.
+  const held = (part: string) => groups.filter((g) => g.part === part).map((g) => g.bone);
+  const worn = (g: { part: string; bone: string }, by: string) =>
+    g.part !== by && held(by).includes(g.bone) && [...held(g.part), ...held(by)].some((above) => above && g.bone.startsWith(`${above}.`));
+  const wears = groups.flatMap((g) => groups.map((h) => (worn(g, h.part) ? 1 : 0)));
+  if (!may.includes(1) && !wears.includes(1)) return () => [];
   const { mesh } = join(...rest.map((p) => p.shape));
   return (moments) => {
     const places = moments.flatMap((now) => now.map((p) => p.shape.mesh.co));
@@ -48,16 +54,17 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
     const numbers = new Float64Array(all.length + 2);
     numbers.set([size * 0.012, size * 0.06]);
     numbers.set(all, 2);
-    const { f, i } = call(op.pierced, numbers, [groups.length, moments.length, of.length, ...of, ...may], [{ ...mesh, layers: [] }]);
+    const { f, i } = call(op.pierced, numbers, [groups.length, moments.length, of.length, ...of, ...wears, ...may], [{ ...mesh, layers: [] }]);
     const found = new Map<string, Deep>();
-    for (let k = 0; k < i.length / 3; k++) {
-      const [g, h] = [groups[i[k * 3]!]!, groups[i[k * 3 + 1]!]!];
+    for (let k = 0; k < i.length / 4; k++) {
+      const [g, h] = [groups[i[k * 4 + 1]!]!, groups[i[k * 4 + 2]!]!];
       const same = g.part === h.part;
       const last = (path: string) => path.slice(path.lastIndexOf(".") + 1);
       const [a, b] = [`${g.part}${same ? ` at ${last(g.bone)}` : ""}`, same ? `itself at ${last(h.bone)}` : h.part];
-      const key = [g.part, h.part].sort().join("\n");
+      const out = i[k * 4] === 1;
+      const key = [String(out), ...[g.part, h.part].sort()].join("\n");
       const by = f[k * 4]!;
-      if (by > (found.get(key)?.by ?? 0)) found.set(key, { a, b, by, k: i[k * 3 + 2]!, at: [f[k * 4 + 1]!, f[k * 4 + 2]!, f[k * 4 + 3]!] });
+      if (by > (found.get(key)?.by ?? 0)) found.set(key, { a, b, out, by, k: i[k * 4 + 3]!, at: [f[k * 4 + 1]!, f[k * 4 + 2]!, f[k * 4 + 3]!] });
     }
     return [...found.values()].sort((x, y) => y.by - x.by);
   };

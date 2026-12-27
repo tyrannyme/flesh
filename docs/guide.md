@@ -16,11 +16,10 @@ export default finish({ seat, legs, back }, 0.4);
 the back and from above. It prints the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.**
 
-Parts that all stand apart are a kit. Its picture shows each piece on its own, from the front and then from the back.
+Parts that all stand apart are a kit: its picture shows each piece from the front and the back.
 
 A `!` is a fault that shows in a game: a piece that hangs in the air, two surfaces in one place, a shell that is inside out.
-Each says where. Mend it, unless it is meant. A model without faults is sound, not finished: then look at it, as the last point of
-this guide says.
+Each says where. Mend it, unless it is meant. Without faults it is sound, not finished: look at it, as the last point of this guide says.
 
 For a closer look, `flesh chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
 does the same for a place: x, y, z and how many metres across. Say `--close` once for each place you want to see, and one run
@@ -261,7 +260,7 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   robes, beards and hair, or they stick to what is beside them. `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say.
 - `eyes.morph("blink", ([x, y, z]) => [x, 1.4 + (y - 1.4) * 0.1, z])` gives a shape another form, for a clip to turn on from 0 to 1.
 - `look: "LeftHand"` in a clip turns every `eye` to a bone or a part, wherever it goes, or to a place `[x, y, z]`. `look: { 0: "cup", 3: "ahead" }` says it for
-  each second. Eyes that follow what the hands do bring a figure to life. They reach 40 degrees to each side: the head does the rest.
+  each second. They reach 40 degrees to each side: the head does the rest.
 - For a walk or a run, give each bone a list of poses and the clip its `seconds`. The list is spread evenly over them, and in a loop the first
   pose follows the last: `run: { loop: true, seconds: 0.7, thighL: [-35, -5, 30, 5].map((x) => ({ turn: [x, 0, 0] })), … }`. The other leg
   has the same list, begun half way.
@@ -269,13 +268,13 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   It needs the clip's `seconds`. A `turn` can be a list, one after the other: `[[0, 0, -75], [-20, 0, 0]]` lowers an arm, then swings it forward.
 - Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
 - `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides.
-  Every run looks at moments of each clip, too, and says what sinks into the ground, what comes off the rest, and which limb or sleeve goes through another part.
+  Every run looks at moments of each clip, too, and says what sinks into the ground, what comes off the rest, which limb goes through another part, and which comes out through its own sleeve.
 
 ### People, and clips many figures share
 
 `person(1.7)` gives the 22 bones of a figure that tall, named as game engines name them, so one figure's clips play on another. Make the figure with
 its arms straight out to the sides, palms down, legs straight, looking to +Z. Put the bones where its joints are, the left side (+X) only, and
-build the body around them: `person(1, { Neck: [0, 0.6, 0], Head: [0, 0.63, 0], … })`. The names are Hips, Spine, Chest, Neck, Head and HeadTop,
+build the body around them: `person(1, { Neck: [0, 0.6, 0], Head: [0, 0.63, 0], … })`. `heads: 3` among them is a cartoon's proportions. The names are Hips, Spine, Chest, Neck, Head and HeadTop,
 and with Left before them Shoulder, UpperArm, LowerArm, Hand, HandTip, UpperLeg, LowerLeg, Foot, Toes and ToesTip. A bone Root carries them all.
 
 **Nobody forgives a hand on backwards.** Thumbs are in front of a hanging arm and on top of one held out. Say which way a palm faces and let `reach` do the
@@ -289,8 +288,7 @@ why: "the neck snaps round" } } } }`, or `unnatural: { LeftHand: "sewn on backwa
 whole figure. The rest is still checked, and the build lists what was declared. Never use it to get past the error: mend the pose.
 
 `reach(bones, "LeftFoot", place, { poses })` bends the limb so that the foot or hand is at `place`, whatever its length. `poses` says what the
-bones above do then. So clips written once, from the figure's own bones, fit every figure and keep its feet on the ground. Put them in a file
-that all figures import:
+bones above do then. So clips written once fit every figure. Put them in a file that all of them import:
 
 ```ts
 import { reach, type Body } from "flesh";
@@ -301,7 +299,7 @@ export const moves = (bones: Body) => {
   const leg = bones.LeftUpperLeg.from[1] - bones.LeftFoot.from[1];
   const step = (side: "Left" | "Right", t: number, Hips: { move: [number, number, number] }) => {
     const [x, y, z] = bones[`${side}Foot`].from;
-    const up = Math.max(0, Math.sin((2 * t - 1) * Math.PI)); // back on the ground for half the time, forward through the air for the other
+    const up = Math.max(0, Math.sin((2 * t - 1) * Math.PI)); // on the ground for half the time
     const ahead = leg * 0.3 * (t < 0.5 ? 1 - 4 * t : -Math.cos((2 * t - 1) * Math.PI));
     return reach(bones, `${side}Foot`, [x, y + leg * 0.12 * up, z + ahead], { poses: { Hips }, turn: [18 * up, 0, 0] });
   };
@@ -318,19 +316,36 @@ export const moves = (bones: Body) => {
 Then in each figure: `const bones = person(1.2);` and `export default moving({ body, … }, { bones, clips: moves(bones) })`. A flipped shape
 still follows the bone it did, so write `shoe.flip().follow("RightFoot")`. Creatures share their clips the same way, with bones of your own.
 
-A robed figure, short: folds that open toward the hem, a sleeve that hangs, a beard in locks, eyes that watch a hand.
+### Figures worth looking at
+
+What gave earlier figures away, and what to do instead:
+
+- **Small head, thin limbs.** A cartoon is about 3 heads tall: `person(1.2, { heads: 3 })` puts the joints there, with the waist at 45 in 100 and a hand half a head
+  long. A dwarf has 2.8 to 3.2 heads, a wizard 3.2 to 3.5. Places of your own go before it. Clear air between arms and body.
+- **A coarse, angular outline.** Few points, `smooth: 4`, and 32 to 44 sides on a robe, a head or a beard.
+- **Pieces that show.** One tube from the neck to the hem, one from the shoulder to the cuff, each with `.follow([bones])`. Grow nose, ears and
+  cheeks out of the head with `join` and `.move`. Only what is another material is another part.
+- **A crude face.** One feeling, said by brows, lids and mouth alike, that reads from across a room. Everything curves: a straight edge or an even row looks flat. `eye()` big and low on the head, with a
+  `lid`; brows thick in the middle and thin at the ends; a mouth is a thin line.
+- **Fingers like beans.** Fingers taper, differ in length and curl a little, out of one palm, with the thumb lower and to the front: `join` them, `.remesh`, `.relax`.
+- **Standing to attention.** Put the weight on one leg: `Hips: { move: [0.035, 0, 0], turn: [0, 6, 8] }` goes over the left foot and lifts that hip, `Spine: { turn: [0, 0, -6] }` and
+  `Chest: { turn: [0, 4, -9] }` tilt the shoulders the other way. The other foot goes ahead and out. Turn and tip the head toward what the hands do, and let
+  `look` take the eyes there. No two limbs do the same: one hand holds the pot, the other rests on the hip. Feet, and a robe's hem, stay down if they follow "Root", too.
+- **Too many small bits.** A robe, a belt and a beard are enough. What nobody would miss from across a room, leave out.
+- **No idea of its own.** Who is it, and what is it doing right now? A gardener who shows you his seedling, not a wizard with a staff.
+- **Gloss all over.** `.cloth()` and `.skin()` on nearly everything. Only the eyes shine.
+
+A robed one, short. `reach` then takes the hands somewhere, and `look: "LeftHand"` the eyes:
 
 ```ts
-const bones = person(1.2);
+const bones = person(1.2, { heads: 3 });
 const [arm, elbow, wrist] = [bones.LeftUpperArm.from, bones.LeftLowerArm.from, bones.LeftHand.from];
-const robe = tube([[0, 0.98, 0], [0, 0.8, 0], [0, 0.5, 0], [0, 0.02, 0]], [[0.06, 0.06], [0.12, 0.1], [0.14, 0.13], [0.28, 0.25]], 36,
-  { smooth: 4, hollow: 0.015, folds: { count: 9, depth: [0, 0, 0.05, 0.2] } }).follow(["Hips", "Spine", "Chest"]);
-const sleeve = tube([[0.05, arm[1], 0], arm, elbow, wrist], [[0.05, 0.05, 0.06], [0.06, 0.05, 0.07], [0.06, 0.05, 0.08], [0.07, 0.06, 0.16]], 20,
+const robe = tube([[0, 0.8, 0], [0, 0.72, 0], [0, 0.46, 0], [0, 0.02, 0]], [[0.07, 0.07], [0.13, 0.1], [0.14, 0.14], [0.29, 0.26]], 44,
+  { smooth: 4, hollow: 0.015, folds: { count: 11, depth: [0, 0, 0.03, 0.2] } }).follow(["Root", "Hips", "Spine", "Chest"]);
+const sleeve = tube([[0.05, arm[1], 0], arm, elbow, wrist], [[0.07, 0.06, 0.07], [0.07, 0.06, 0.08], [0.06, 0.05, 0.08], [0.07, 0.05, 0.15]], 20,
   { smooth: 4, hollow: 0.012 }).follow(["Chest", "LeftUpperArm", "LeftLowerArm"]);
-const beard = tube([[0, 1.04, 0.08], [0, 0.95, 0.1], [0, 0.8, 0.15]], [[0.09, 0.05], [0.09, 0.05], [0.006, 0.006]], 32,
-  { smooth: 4, up: [0, 0, 1], folds: { count: 8, depth: 0.25, sharp: true } }).follow(["Head", "Chest"]);
-const eyes = eye(0.03, { apart: 0.09, lid: "#d9a07a" }).at(0, 1.12, 0.1).follow("Head");
-// clips: { idle: { loop: true, seconds: 4, look: "LeftHand", pose: … } }
+const beard = tube([[0, 0.9, 0.05], [0, 0.8, 0.1], [0, 0.54, 0.18]], [[0.13, 0.11], [0.15, 0.1], [0.008, 0.008]], 36,
+  { smooth: 4, up: [0, 0, 1], folds: { count: 9, depth: 0.25, sharp: true } }).follow(["Head", "Chest"]);
 ```
 
 ### Places for a game
@@ -345,10 +360,8 @@ const eyes = eye(0.03, { apart: 0.09, lid: "#d9a07a" }).at(0, 1.12, 0.1).follow(
   then add detail.
 - **Draw it, don't measure it.** Most games want a cartoon that is one on purpose, not a real thing made smaller. Ask what makes this thing
   itself and make that far too big: the sails of a mill, the mouth of a cannon, the brows of an old owl. Then make fewer of the
-  rest, and thicker: six fat stones and not forty, four boards and not twelve. Let straight things lean, taper and bow. If the proportions
-  could be those of a photograph, go further.
+  rest, and thicker: six fat stones and not forty, four boards and not twelve. Let straight things lean, taper and bow.
 - **One idea of its own.** What does nobody else's have? A sign whose top edge rises like a loaf, a lamp that leans, a hat worn too low.
-  One such choice in the big forms does more than ten small details.
 - **No bare boxes.** Real things have soft edges: `.round()` nearly everything, by a tenth to a third of its thickness. A sharp edge
   is a choice.
 - **Parts go into each other.** Sink them a little. Nothing floats, nothing only touches, and nothing lies flush: two
@@ -356,28 +369,22 @@ const eyes = eye(0.03, { apart: 0.09, lid: "#d9a07a" }).at(0, 1.12, 0.1).follow(
 - **Three sizes of detail:** one or two big forms, some middle ones, a few small ones where the eye should land. Leave
   calm places between them.
 - **Show how it is made, once.** The few fittings that explain it: a hinge pin, a latch and its catch, a lip where a lid sits. Leave the
-  rest out. What competes with the main thing makes all of it look cheap.
+  rest out.
 - **Nobody should count the balls and boxes it began as.** Where pieces describe one form, make them one: a foot is a single soft
-  shape with two lines for its toes, not a ball with three balls on it. A muzzle, a cheek and a brow are pushed out of the head
-  with `.move`, or grown together with `.remesh`.
-- **One way of shading for the whole model.** Either forms are smooth, with crisp edges only where something was cut, folded or put together, or
-  all of it is in facets. Hair, a beard or leaves in facets on a smooth face look like two models. So leave `.flat()` out, but for a gem,
-  a blade, or a model that says `.flat()` everywhere. And give what is smooth sides enough: 12 for a finger or a lock of hair, 16 for an arm, 24 for a head.
-- **One amount of detail everywhere.** If the horn has petals and a rolled rim, the record has its grooves and the box its mouldings. A rich part
-  beside a bare one looks unfinished: go around the model once and bring the poorest part up to the rest.
+  shape with two lines for its toes, not a ball with three balls on it. Push forms out with `.move`, or grow them together with `.remesh`.
+- **One way of shading for the whole model.** Smooth, with crisp edges only where something was cut, folded or put together, or all of it in facets.
+  So leave `.flat()` out, but for a gem, a blade, or a model that says it everywhere. And give what is smooth sides enough: 12 for a finger or a lock of hair, 16 for an arm, 24 for a head.
+- **One amount of detail everywhere.** If the horn has petals and a rolled rim, the record has its grooves and the box its mouldings. Go around
+  the model once and bring the poorest part up to the rest.
 - **Quiet surfaces, chosen shine.** Say what each part is made of and `finish` it, then paint only what is special. Broad areas stay
   calm, and one or two small things shine: eyes, a buckle, a wet stone.
-- **A character lives in its face and its pose.** Choose one feeling, and let brows, lids and mouth all say it, so that it reads from across a
-  room. Everything in a face curves: a straight edge or an even row makes it flat. Big eyes low on the head: `eye()` has the iris, the glint and the lids. A mouth is a thin line on the surface. Cheeks, tufts and ears make an outline no ball has. Arms leave air between
-  them and the body, one of them does something, and the head or a hat sits a little askew.
 - **Fire is round and it lights things.** A few soft tongues that lean, each a `lathe` bent with `.move`, pale at the heart and orange at
-  the tips. Flat jagged plates look like cut paper. A glow lights nothing around it, so paint that light: mix `#ffa050` into the
+  the tips. A glow lights nothing around it, so paint that light: mix `#ffa050` into the
   sides of the stones, logs or iron that face the fire.
 - **Dark things keep their form.** Metal below about `#4a4e57` turns into a black hole, as does cloth below `#2a2a30`. Say "black" with a dark
   grey and its shine.
-- **Few colours, chosen for this model:** three to five that belong together, one of them for the accent. Darker toward the ground. The first ones
-  that come to mind, dark blue, teal, orange and gold, are on everybody's model: start from what the thing is, and where it lives.
-  Not grey, unless it is meant to be.
+- **Few colours, chosen for this model:** three to five that belong together, one of them for the accent. Darker toward the ground.
+  Dark blue, teal, orange and gold are on everybody's model: start from what the thing is, and where it lives.
 - **Spend triangles where they show.** 24 sides for what is round and near, 10 to 12 for what is small. Most props need
   500 to 5,000 triangles.
 - **Look twice.** First at all four pictures: what would a stranger say this is, and what looks wrong? Then, with `--close`, at the
@@ -387,4 +394,4 @@ const eyes = eye(0.03, { apart: 0.09, lid: "#d9a07a" }).at(0, 1.12, 0.1).follow(
   - Can the writing be read from across a room? Thin strokes, air between the letters, and a colour far from the ground.
   - Is everything the brief names there, and seen from the front?
 
-  Change what fails and look again. A look costs seconds, and most models get better in the third or fourth.
+  Change what fails and look again. Most models get better in the third or fourth look.

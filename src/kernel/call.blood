@@ -269,12 +269,13 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let moments = r.count()
             let n = r.count()
             let of = [x.to_u64() for x in r.ints(n)]
+            let wears = [x != 0 for x in r.ints(groups * groups)]
             let may = [x != 0 for x in r.ints(groups * groups)]
             let least = r.num()
             let beside = r.num()
             let moves = r.nums(moments * n * 3)
             let m = r.mesh()
-            pierced(m, moves, of, groups, may, least, beside, mut out)
+            pierced(m, moves, of, groups, wears, may, least, beside, mut out)
         }
         REMESH => {
             let step = r.num()

@@ -258,8 +258,12 @@ export function strays(motion: Moving): string[] {
       const { by, at, from } = worst(off);
       said.push(`In the clip ${name}, ${list([...off.keys()])} come${off.size > 1 ? "" : "s"} off ${from}, by ${n(by)} at ${+at.toFixed(2)} s.`);
     }
-    for (const { a, b, by, k, at } of through(moments).slice(0, 3))
-      said.push(`In the clip ${name}, ${a} goes ${n(by)} into ${b} at ${+((long * k) / LOOKS).toFixed(2)} s, around ${at.map((x) => metres(x, size)).join(", ")}. Hold the limb further off, or make one of them slimmer there.`);
+    for (const { a, b, out, by, k, at } of through(moments).slice(0, 3)) {
+      const [when, where] = [+((long * k) / LOOKS).toFixed(2), at.map((x) => metres(x, size)).join(", ")];
+      said.push(out
+        ? `In the clip ${name}, ${a} comes ${n(by)} out through ${b} at ${when} s, around ${where}. Give both the same bones with .follow([…]), make ${a} slimmer there, or leave out what nobody sees.`
+        : `In the clip ${name}, ${a} goes ${n(by)} into ${b} at ${when} s, around ${where}. Hold the limb further off, or make one of them slimmer there.`);
+    }
   }
   return said;
 }
