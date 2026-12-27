@@ -349,10 +349,19 @@ priv fn Mesh.across(m: Mesh) -> f64 {
     sum
 }
 
+/// How far two colours are apart where one of the surface's edges is a line that somebody drew. Added up over red, green and blue.
+const DRAWN: f64 = 0.15
+
+@inline(always) priv fn V3.unlike(a: V3, b: V3) -> bool { (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs() > DRAWN }
+
 /// Which chart each face is in. Charts grow from the largest face that has none, and what can be seen stays apart from what can't.
+/// Where the colour or the material jumps from one face to the next, a chart ends: that line then runs along the edge, sharp at any
+/// distance, and not along the pixels.
 @overflow(wrap) priv fn charts(m: Mesh, flat: [V3], shown: [f64]) -> Vec<u64> {
     let twin = m.twins()
     let owner = m.owners()
+    let ink = spread_out(m, COLOR, owner, v3(1.0, 1.0, 1.0))
+    let made = m.find(MATERIAL)
     let big = [m.area2(f).length() for f in 0..m.faces()]
     let order = Vec.with_capacity<u64>(m.faces())
     for f in 0..m.faces() { order.push(f) }
@@ -373,6 +382,9 @@ priv fn Mesh.across(m: Mesh) -> f64 {
                 if twin[c] == NONE { continue }
                 let g = owner[twin[c]]
                 if chart[g] != NONE || flat[g].dot(flat[seed]) < WITH || (shown[g] > UNSEEN) != (shown[seed] > UNSEEN) { continue }
+                let (d, t) = (if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }, twin[c])
+                if ink[c].unlike(ink[if t + 1 == m.starts[g + 1] { m.starts[g] } else { t + 1 }]) || ink[d].unlike(ink[t]) { continue }
+                if made is .Some(l) { if m.layers[l].data[f] != m.layers[l].data[g] { continue } }
                 chart[g] = count
                 queue.push(g)
             }
