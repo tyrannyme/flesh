@@ -252,6 +252,9 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 - Every point follows the bones near it. A limb needs a few rings of points around each joint to bend. `sword.follow("handR")` holds
   a part stiffly to one bone, and `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say.
 - `eyes.morph("blink", ([x, y, z]) => [x, 1.4 + (y - 1.4) * 0.1, z])` gives a shape another form, for a clip to turn on from 0 to 1.
+- For a walk or a run, give each bone a list of poses and the clip its `seconds`. The list is spread evenly over them, and in a loop the first
+  pose follows the last: `run: { loop: true, seconds: 0.7, thighL: [-35, -5, 30, 5].map((x) => ({ turn: [x, 0, 0] })), … }`. The other leg
+  has the same list, begun half way.
 - Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
 - `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides.
   Every run looks at moments of each clip, too, and says what sinks into the ground and what comes off the rest.

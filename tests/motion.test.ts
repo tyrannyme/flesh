@@ -6,7 +6,7 @@ import test from "node:test";
 import { glb, type Part } from "../src/ts/glb.ts";
 import { load, NORMAL, WEIGHT } from "../src/ts/kernel.ts";
 import { moving, type Moving } from "../src/ts/motion.ts";
-import { ball, box, join, rod, tube, type Shape } from "../src/ts/shape.ts";
+import { ball, box, join, rod, tube, type Point, type Shape } from "../src/ts/shape.ts";
 import { morphs, read } from "../src/ts/read.ts";
 import { strays } from "../src/ts/check.ts";
 import { finish } from "../src/ts/finish.ts";
@@ -83,7 +83,8 @@ test("what can't move says why, and what to write", () => {
   const no = (make: () => unknown, ...words: RegExp[]) => assert.throws(make, (e: Error) => (words.forEach((w) => assert.match(e.message, w)), true));
   no(() => moving({ loop: leg }), /part can't be named "loop"/);
   no(() => moving({ leg }, { bones: { loop: { from: [0, 0, 0], to: [0, 1, 0] } } }), /bone can't be named "loop"/);
-  no(() => moving({ hip: leg }, { bones }), /"hip" is both a part and a bone/);
+  no(() => moving({ leg }, { bones, clips: { go: { knee: [{}, { turn: [9, 0, 0] }] } } }), /list of poses.*seconds: 0\.8, knee/);
+  no(() => moving({ leg }, { bones, clips: { go: { seconds: -1, knee: { 0: {} } } } }), /seconds in the clip go is -1/);
   no(() => moving({ leg, moon: ball(0.1).up(9) }, { bones }), /moon reaches .* m away from every bone/, /moon\.follow\("hip"\)/);
   no(() => moving({ leg: leg.follow("ankle") }, { bones }), /leg follows "ankle", which is no bone/, /hip, knee/);
   no(() => moving({ leg }, { bones, clips: { go: { loop: true, ...kick } } }), /loops, but knee ends in another pose/);
@@ -136,4 +137,22 @@ test("a finished file's faces look the way they are turned, however a clip or a 
       near(ways.subarray(c * 3, c * 3 + 3), n.map((x) => x / Math.hypot(...n)), 1e-4);
     }
   }
+});
+
+test("a list of poses is spread over the clip, and a time may be written with any number of zeros", () => {
+  const leg = limb();
+  const go = (knee: object) => moving({ leg }, { bones, clips: { go: { loop: true, seconds: 0.8, knee } as never } }).clips[0]!.tracks;
+  const [a, b]: [Point, Point] = [[10, 0, 0], [50, 0, 0]];
+  const keys = go({ 0: { turn: a }, 0.4: { turn: b }, 0.8: { turn: a } });
+  assert.deepEqual(go([{ turn: a }, { turn: b }]), keys);
+  assert.deepEqual(go({ "0.000": { turn: a }, "0.40": { turn: b }, "0.800": { turn: a } }), keys);
+});
+
+test("a part may have the name of a bone: turns are the bone's, and morphs the part's", () => {
+  const hip = limb().morph("fat", ([x, y, z]) => [x * 2, y, z * 2]);
+  const made = moving({ hip }, { bones, clips: { go: { hip: { 0: {}, 1: { turn: [20, 0, 0] } } }, swell: { hip: { 0: {}, 1: { fat: 1 } } } } });
+  const names = (p: typeof made.parts): string[] => p.flatMap((x) => [x.name, ...names(x.parts)]);
+  assert.deepEqual(names(made.parts).sort(), ["hip", "hip mesh", "knee"]);
+  assert.equal(made.clips[0]!.tracks[0]!.part, "hip");
+  assert.equal(made.clips[1]!.tracks[0]!.part, "hip mesh");
 });

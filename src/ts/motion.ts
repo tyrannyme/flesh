@@ -23,7 +23,8 @@ export interface Pose {
 }
 /** Seconds, and the pose at each. */
 export type Keys = { [seconds: number]: Pose };
-export type Moves = { [thing: string]: Keys | boolean | undefined; loop?: boolean; ease?: boolean };
+/** A list is spread evenly over the `seconds` of the clip. In one that loops, the first pose follows the last. */
+export type Moves = { [thing: string]: Keys | readonly Pose[] | boolean | number | undefined; loop?: boolean; ease?: boolean; seconds?: number };
 
 const sin = maths("sin");
 const cos = maths("cos");
@@ -31,7 +32,7 @@ const RAD = Math.PI / 180;
 /** Moments in a second at which a curve is written down. */
 const RATE = 30;
 /** Words with a meaning of their own, so nothing that moves can have them as its name. */
-const TAKEN = ["loop", "ease"];
+const TAKEN = ["loop", "ease", "seconds"];
 const REST = { move: [0, 0, 0], turn: [0, 0, 0], scale: [1, 1, 1] } as const;
 
 /** A model that moves. */
@@ -202,7 +203,6 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
     Object.entries(from).map(([name, x]) => {
       const path = above + name;
       if (TAKEN.includes(name)) throw new Error(`moving: a part can't be named "${name}", because a clip has its own ${name}. Give it another name.`);
-      if (joints.some((j) => j.name === name)) throw new Error(`moving: "${name}" is both a part and a bone, so a clip couldn't tell them apart. Rename the bone.`);
       if (x instanceof Shape) {
         shapes.set(path, x);
         return { name, shape: new Shape({ ...x.mesh, layers: unpacked(x).bare }, x.origin), parts: [] };
@@ -233,6 +233,8 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
     if (all.length) layers.push({ id: MORPH, on: 0, width: all.length * 3, mixes: true, data: Float64Array.from({ length: n * all.length * 3 }, (_, i) => all[Math.floor(i / 3) % all.length]![Math.floor(i / 3 / all.length) * 3 + (i % 3)]!) });
     return { shape: new Shape({ ...s.mesh, layers }).at(-away[0], -away[1], -away[2]), ...(all.length ? { morphs: [...morphs.keys()] } : {}) };
   };
+  // In the file, a part named as a bone says that it is the part.
+  const called = (name: string) => (joints.some((j) => j.name === name) ? `${name} mesh` : name);
   const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const went = new Map<string, string>();
   const place = (path: string, above: Point, name: string): Part => {
@@ -243,12 +245,13 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
   const tree = (from: Part[], above: Point, script: string, file: string): Part[] =>
     from.flatMap((p): Part[] => {
       const path = script + p.name;
-      const to = file + p.name;
+      const own = called(p.name);
+      const to = file + own;
       if (p.shape) {
         const hung = held.get(path);
         if (hung && !hung.weights) return [];
         went.set(path, to);
-        return [hung ? { name: p.name, ...shape(path, [0, 0, 0]), skeleton: "skeleton", parts: [] } : place(path, above, p.name)];
+        return [hung ? { name: own, ...shape(path, [0, 0, 0]), skeleton: "skeleton", parts: [] } : place(path, above, own)];
       }
       // A group turns where its first part does.
       const first = [...shapes].find(([s]) => s.startsWith(`${path}.`));
@@ -256,7 +259,7 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
       went.set(path, to);
       things.get(path)!.rest = minus(here, above);
       const inside = tree(p.parts, here, `${path}.`, `${to}.`);
-      return inside.length ? [{ name: p.name, place: { at: minus(here, above) }, parts: inside }] : [];
+      return inside.length ? [{ name: own, place: { at: minus(here, above) }, parts: inside }] : [];
     });
   const file = tree(made, [0, 0, 0], "", "");
   const roots = joints.filter((j) => j.on < 0);
@@ -275,7 +278,7 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {} }: { bones
           const name = p.slice(p.lastIndexOf(".") + 1);
           // Two hands may each hold a "sword", and one hand two things of one name.
           const same = [...held].filter(([q, h]) => q !== p && !h.weights && h.bone === k && q.slice(q.lastIndexOf(".") + 1) === name).length;
-          const own = same ? p.replaceAll(".", " ") : name;
+          const own = same ? p.replaceAll(".", " ") : called(name);
           went.set(p, `${path}${j.name}.${own}`);
           return place(p, j.from, own);
         }),
@@ -372,23 +375,33 @@ interface Does { thing: Thing; at: number[]; poses: Pose[] }
 /** What a clip says, checked: which things it moves, and their keys in order. */
 function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints: Joint[], shapes: Map<string, Shape>): Does[] {
   if (!moves || typeof moves !== "object") throw new Error(`moving: the clip ${clip} is ${JSON.stringify(moves)}. Write ${clip}: { arm: { 0: {}, 0.5: { turn: [0, 0, 60] } } }.`);
-  for (const k of TAKEN) if (moves[k] !== undefined && typeof moves[k] !== "boolean") throw new Error(`moving: ${k} in the clip ${clip} is ${JSON.stringify(moves[k])}. It must be true or false.`);
+  const { seconds, loop = false } = moves;
+  if (seconds !== undefined && !(typeof seconds === "number" && seconds > 0 && Number.isFinite(seconds))) throw new Error(`moving: seconds in the clip ${clip} is ${JSON.stringify(seconds)}. Say how long the clip takes, as in seconds: 0.8.`);
+  for (const k of TAKEN) if (k !== "seconds" && moves[k] !== undefined && typeof moves[k] !== "boolean") throw new Error(`moving: ${k} in the clip ${clip} is ${JSON.stringify(moves[k])}. It must be true or false.`);
   const joint = new Map(joints.map((j): [string, Thing] => [j.name, { path: j.name, morphs: [], still: undefined, rest: j.on < 0 ? j.from : (j.from.map((x, a) => x - joints[j.on]!.from[a]!) as unknown as Point), bone: true }]));
   const found = new Set<Thing>();
   return Object.entries(moves).filter(([k]) => !TAKEN.includes(k)).map(([name, keys]) => {
     const same = [...things.values()].filter((t) => t.path.endsWith(`.${name}`));
     if (!joint.has(name) && !things.has(name) && same.length > 1) throw new Error(`moving: the clip ${clip} moves "${name}", but ${same.length} parts have that name. Say which: ${list(same.map((t) => `"${t.path}"`))}.`);
-    const thing = joint.get(name) ?? things.get(name) ?? same[0];
+    // A part may be named as the bone that moves it. A morph is the part's then, and all else the bone's.
+    const both = joint.has(name) && things.get(name);
+    const words = both && typeof keys === "object" ? Object.values(keys).flatMap((p) => Object.keys(p ?? {})) : [];
+    const thing = both && words.length && words.every((w) => both.morphs.includes(w)) ? both : joint.get(name) ?? things.get(name) ?? same[0];
     if (!thing) throw new Error(`moving: the clip ${clip} moves "${name}", which is no part${joints.length ? " and no bone" : ""}. ${joints.length ? `The bones are ${list(joint.keys())}. ` : ""}The parts are ${list(things.keys())}.`);
     if (found.has(thing)) throw new Error(`moving: the clip ${clip} moves ${thing.path} twice, under two names. Put its keys together.`);
     found.add(thing);
     if (!keys || typeof keys !== "object") throw new Error(`moving: ${name} in the clip ${clip} is ${JSON.stringify(keys)}. Give it seconds and poses, as in ${name}: { 0: {}, 0.5: { turn: [0, 0, 60] } }.`);
-    const at = Object.keys(keys).map(Number);
+    if (Array.isArray(keys) && seconds === undefined) throw new Error(`moving: ${name} in the clip ${clip} is a list of poses, spread evenly over the clip. Say how long that takes: ${clip}: { seconds: 0.8, ${name}: [ … ] }. Or give each its second: { 0: {}, 0.4: { turn: [0, 0, 60] } }.`);
+    if (Array.isArray(keys) && keys.length < 2) throw new Error(`moving: ${name} in the clip ${clip} is a list of ${keys.length ? "one pose" : "no poses"}. Give it two or more.`);
     const wrong = Object.keys(keys).find((k) => !(Number(k) >= 0) || !Number.isFinite(Number(k)));
     if (wrong !== undefined) throw new Error(`moving: ${name} in the clip ${clip} has "${wrong}" where a time in seconds belongs. Write ${name}: { 0: {}, 0.5: { turn: [0, 0, 60] } }.`);
-    if (!at.length) throw new Error(`moving: ${name} in the clip ${clip} has no keys. Give it some, or leave it out.`);
-    at.sort((a, b) => a - b);
-    const poses = at.map((t) => (keys as Keys)[t]!);
+    const pairs = Array.isArray(keys)
+      ? [...keys, ...(loop ? [keys[0]] : [])].map((p, k, all) => [(seconds! * k) / (all.length - 1), p as Pose] as const)
+      : Object.entries(keys as Keys).map(([t, p]) => [Number(t), p] as const);
+    if (!pairs.length) throw new Error(`moving: ${name} in the clip ${clip} has no keys. Give it some, or leave it out.`);
+    pairs.sort((a, b) => a[0] - b[0]);
+    const at = pairs.map(([t]) => t);
+    const poses = pairs.map(([, p]) => p);
     poses.forEach((pose, i) => {
       const where = `${name} at ${at[i]} s in the clip ${clip}`;
       if (!pose || typeof pose !== "object") throw new Error(`moving: ${where} is ${JSON.stringify(pose)}. Write a pose, such as { turn: [0, 0, 60] }, or {} for how it was made.`);
@@ -411,7 +424,7 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
 /** A clip as tracks. */
 function written(name: string, moves: Moves, does: Does[], went: (t: Thing) => string): Clip {
   const { loop = false, ease = true } = moves;
-  const end = Math.max(0, ...does.flatMap((d) => d.at));
+  const end = Math.max(moves.seconds ?? 0, ...does.flatMap((d) => d.at));
   const tracks: Track[] = [];
   for (const { thing, at: keys, poses } of does) {
     const at = [...keys];
