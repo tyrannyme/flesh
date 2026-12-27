@@ -1,0 +1,73 @@
+// A script that is in no file, as a program that keeps its models elsewhere runs one: each in a process of its own.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { png } from "../src/ts/png.ts";
+
+type Answer = { glb?: string; report?: { notes: string[] }; printed: string; modules: string[]; wrong?: string };
+
+/** What a job gives, or what it says is wrong. Bytes go in and out as base64. */
+function run(job: { script: string; modules?: Record<string, string>; palette?: Record<string, string>; picture?: Uint8Array; model?: string }): Answer {
+  const program = `
+    const { job } = await import(${JSON.stringify(new URL("../src/ts/job.ts", import.meta.url).href)});
+    const { picture, model, ...rest } = ${JSON.stringify({ ...job, picture: job.picture && Buffer.from(job.picture).toString("base64") })};
+    const bytes = (text) => new Uint8Array(Buffer.from(text, "base64"));
+    const out = process.stdout, end = process.exit.bind(process);
+    const answer = await job({ name: "crate", ...rest, ...(picture && { references: { sheet: bytes(picture) } }), ...(model && { model: bytes(model) }) })
+      .then((done) => ({ ...done, glb: done.glb && Buffer.from(done.glb).toString("base64") }), (error) => ({ wrong: error.message, printed: error.printed, modules: [] }));
+    out.write(JSON.stringify(answer), () => end(0));`;
+  const { stdout, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", program], { encoding: "utf8", maxBuffer: 1 << 26 });
+  assert.ok(stdout, stderr);
+  return JSON.parse(stdout) as Answer;
+}
+
+const kit = `import { box, type Shape } from "flesh";
+/** A crate of any size. */
+export const crate = (size: number): Shape => {
+  if (size > 2) throw new Error("A crate is 2 m at most.");
+  return box(size, size, size).round(0.02);
+};`;
+
+test("a script builds from the modules, the colours and the pictures it is given, and the model can be asked about", () => {
+  const picture = png({ width: 2, height: 1, rgb: Uint8Array.of(255, 0, 0, 0, 0, 255) });
+  const made = run({
+    modules: { crates: kit, unused: "export const no = 1;" },
+    palette: { Reed: "#7fa650" },
+    picture,
+    script: `import { crate } from "./crates.ts";
+import { palette, references } from "pack";
+console.log("reed", palette.Reed, references.sheet.at(0.9, 0.5));
+export default { body: crate(1).up(0.5).color(palette.Reed), lid: crate(0.4).up(1.19).color(references.sheet.at(0, 0)!) };`,
+  });
+  assert.equal(made.wrong, undefined);
+  assert.equal(made.printed, "reed #7fa650 #0000ff");
+  assert.deepEqual(made.modules, ["crates"]);
+  assert.deepEqual(made.report!.notes, []);
+  const asked = run({ model: made.glb!, script: `import model, { parts } from "model";\nconsole.log(Object.keys(model), model.lid);\nconsole.log(parts[0].closed);` });
+  assert.equal(asked.printed, "[ 'body', 'lid' ] Shape { size: [0.4, 0.4, 0.4], low: [-0.2, 0.99, -0.2], high: [0.2, 1.39, 0.2] }\ntrue");
+  assert.equal(asked.glb, undefined);
+});
+
+test("a mistake names its line, in the script and in the module, and says what to write", () => {
+  const wrong = (script: string, more = {}) => run({ script, ...more }).wrong!;
+  assert.match(wrong(`import { cylinder } from "flesh";\n\nexport default cylinder(1, 2);`), /^Line 1: There is no cylinder\. Write drum\(/);
+  assert.match(wrong(`import { box } from "flesh";\nconst a: number = 1;\nexport default box(a, 1, 1).bevel(0.1);`), /^Line 3: There is no bevel\. Write \.round/);
+  assert.match(wrong(`import { box } from "flesh";\nexport default { a: box(1, 1, 1) `), /^Line 2: .*\n  2 \| export default/);
+  assert.match(wrong(`import { box } from "flesh";\nconst a = 1;\nconst a = 2;\nexport default box(a, 1, 1);`), /^Line 3: Identifier 'a' has already been declared/);
+  assert.match(wrong(`import { crate } from "crates";\n\nexport default crate(3);`, { modules: { crates: kit } }), /^Module crates, line 4: A crate is 2 m at most\.[^]*called from line 3 of the script/);
+  assert.match(wrong(`import { palette } from "pack";\nconsole.log(palette.Red);`, { palette: { Reed: "#7fa650" } }), /^Line 2: There is no colour "Red" in palette\. There is Reed\./);
+  assert.match(wrong(`import { box } from "flesh";\nbox(1, 1, 1);`), /exports nothing/);
+});
+
+test("a script reaches no file, no network, no clock and no other program", () => {
+  for (const [script, says] of [
+    [`import fs from "node:fs";\nexport default 1;`, /can't import "node:fs"\. It can import "flesh" and "pack"/],
+    [`export default await import("/etc/hostname");`, /can't import "\/etc\/hostname"/],
+    [`export default await new Function("return import('node:fs')")();`, /can't import "node:fs"|dynamic import/],
+    [`import { text } from "flesh";\nexport default text("A", 1, 1, { font: "/etc/hostname" });`, /^Line 2: text: this script is not in a folder/],
+    [`export default new Date().getTime();`, /^Line 1: The date of today gives something else on every run/],
+  ] as const)
+    assert.match(run({ script }).wrong ?? "nothing is wrong", says);
+  const { printed } = run({ script: `import { box } from "flesh";\nconst all = globalThis as any;\nconsole.log(["process", "fetch", "WebSocket", "performance", "crypto", "require"].filter((name) => all[name] !== undefined), new Function("return typeof process")());\nexport default box(1, 1, 1).up(0.5);` });
+  assert.equal(printed, "[] undefined");
+});

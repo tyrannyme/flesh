@@ -1,0 +1,232 @@
+import { registerHooks, stripTypeScriptTypes } from "node:module";
+import { format, inspect } from "node:util";
+import { check, flat, metres, strays, type Report } from "./check.ts";
+import { glb, type Part } from "./glb.ts";
+import { explain } from "./help.ts";
+import { Moving } from "./motion.ts";
+import { unpng } from "./png.ts";
+import { open, read } from "./read.ts";
+import { steady } from "./run.ts";
+import { partsOf } from "./script.ts";
+import { Shape } from "./shape.ts";
+import { beside } from "./text.ts";
+
+/** A script from a program that keeps its models somewhere else than in files. */
+export interface Job {
+  /** What the model is called in its file. */
+  name: string;
+  /** TypeScript. */
+  script: string;
+  /** What it may import besides flesh: TypeScript by name, written as "crates" or "./crates.ts". */
+  modules?: Record<string, string>;
+  /** Colours by name, which it imports from "pack". */
+  palette?: Record<string, string>;
+  /** PNG pictures by name, which it imports from "pack". */
+  references?: Record<string, Uint8Array>;
+  /** A finished GLB to ask about. The script imports it from "model", and exports nothing. */
+  model?: Uint8Array;
+}
+
+export interface Done {
+  /** None for a question. */
+  glb?: Uint8Array;
+  report?: Report;
+  /** What it said with console.log, the last 4,000 characters. */
+  printed: string;
+  /** The modules it used, straight or through another. */
+  modules: string[];
+}
+
+/** What went wrong in a script: `message` says where and what to write instead. */
+export class Wrong extends Error {
+  readonly printed: string;
+  constructor(message: string, printed: string) {
+    super(message);
+    this.printed = printed;
+  }
+}
+
+/** A picture to take colours from. */
+class Picture {
+  readonly width: number;
+  readonly height: number;
+  #rgba: Uint8Array;
+  constructor(file: Uint8Array) {
+    const { width, height, rgba } = unpng(file);
+    this.width = width;
+    this.height = height;
+    this.#rgba = rgba;
+  }
+  /** The colour at a place, from 0, 0 at the bottom left to 1, 1 at the top right. Nothing where the picture is clear. */
+  at(across: number, up: number): string | undefined {
+    const place = (part: number, count: number) => Math.min(count - 1, Math.max(0, Math.floor(part * count)));
+    const k = (place(1 - up, this.height) * this.width + place(across, this.width)) * 4;
+    if (!(across >= 0 && across <= 1 && up >= 0 && up <= 1) || this.#rgba[k + 3]! < 128) return undefined;
+    return `#${[0, 1, 2].map((c) => this.#rgba[k + c]!.toString(16).padStart(2, "0")).join("")}`;
+  }
+}
+
+const words = new URL("./index.ts", import.meta.url).href;
+const engine = new URL("./", import.meta.url).href;
+const here = import.meta.url;
+/** The addresses of what is not in a file. */
+const own = "flesh-job:";
+const most = 4000;
+
+let now: Job | undefined;
+let used = new Set<string>();
+let said = "";
+/** What "pack" and "model" give. Read by the two modules below, and by nothing a script can reach. */
+export const given: { pack: object; model: Record<string, unknown> } = { pack: {}, model: {} };
+
+const list = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
+
+/** Where an import of a script leads. It is one of a few things, and never a file. */
+function leads(name: string): string {
+  if (name === "flesh") return words;
+  if (name === "pack") return `${own}pack`;
+  if (name === "model") {
+    if (now!.model) return `${own}model`;
+    throw new Error('Only a question about a saved model can import "model". A script that builds one has to make every part itself.');
+  }
+  const plain = name.replace(/^\.\//, "").replace(/\.[jt]s$/, "");
+  if (Object.hasOwn(now!.modules ?? {}, plain)) {
+    used.add(plain);
+    return `${own}module/${plain}.ts`;
+  }
+  const modules = Object.keys(now!.modules ?? {}).sort();
+  throw new Error(`A script can't import ${JSON.stringify(name)}. It can import ${list(["flesh", "pack", ...modules].map((m) => JSON.stringify(m)))}${modules.length ? "" : ", as there are no modules yet"}. Files, the network and Node are out of reach.`);
+}
+
+registerHooks({
+  resolve(name, context, next) {
+    if (!now || context.parentURL?.startsWith(engine)) return name.startsWith(own) ? { url: name, shortCircuit: true } : next(name, context);
+    if (context.parentURL === `${own}pack` || context.parentURL === `${own}model`) return { url: here, shortCircuit: true };
+    return { url: leads(name), shortCircuit: true };
+  },
+  load(url, context, next) {
+    if (!url.startsWith(own)) return next(url, context);
+    const what = url.slice(own.length);
+    const names = Object.keys(given.model).filter((n) => n !== "default");
+    const source =
+      what === "pack" ? `import { given } from "job"; export const { palette, references } = given.pack;`
+      : what === "model" ? `import { given } from "job"; export default given.model.default; export const { ${names.join(", ")} } = given.model;`
+      : plain(url, what === "script.ts" ? now!.script : now!.modules![what.slice(7, -3)]!);
+    return { format: "module", source, shortCircuit: true };
+  },
+});
+
+/** TypeScript without its types, every word where it was. */
+function plain(url: string, code: string): string {
+  try {
+    return stripTypeScriptTypes(code);
+  } catch (error) {
+    // Node writes the line above the message, after the name of a file there isn't.
+    const line = /^[^\n]*:(\d+)\n/.exec((error as Error).stack ?? "")?.[1];
+    throw Object.assign(error as Error, line && { where: `${url}:${line}` });
+  }
+}
+
+/** Where a name is declared for the second time, which the error itself doesn't say. */
+function twice(error: Error, job: Job): string {
+  const name = /^Identifier '([\w$]+)' has already been declared/.exec(error.message)?.[1];
+  if (!name) return "";
+  const again = new RegExp(`^\\s*(?:export\\s+)?(?:const|let|var|function|class)\\s+${name.replaceAll("$", "\\$")}\\b|^\\s*import\\b.*\\b${name.replaceAll("$", "\\$")}\\b`);
+  for (const [at, code] of [["script", job.script], ...Object.entries(job.modules ?? {}).map(([module, text]) => [`module/${module}`, text])] as const) {
+    const found = code.split("\n").flatMap((text, k) => (again.test(text) ? [k + 1] : []));
+    if (found.length > 1) return `${own}${at}.ts:${found[1]}`;
+  }
+  return "";
+}
+
+/** Leaves a script nothing but the language and the engine: no files, no network, no other programs, and no clock. */
+function shut(): void {
+  // Node's own code keeps what it needs of these.
+  for (const name of ["process", "fetch", "WebSocket", "EventSource", "Request", "Response", "XMLHttpRequest", "BroadcastChannel", "navigator", "localStorage", "sessionStorage", "crypto", "Crypto", "performance", "require", "module", "gc", "Worker"]) {
+    delete (globalThis as Record<string, unknown>)[name];
+    if (name in globalThis) Object.defineProperty(globalThis, name, { value: undefined });
+  }
+}
+
+/** Every shape of a finished model by the name of its part, and what is in the file besides. */
+function asked(file: Uint8Array): Record<string, unknown> {
+  const parts = read(file);
+  const { clips, skeletons } = open(file);
+  const long = (c: (typeof clips)[number]) => Math.max(0, ...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0));
+  return {
+    default: Object.fromEntries(flat(parts).map((p) => [p.name, p.shape])),
+    parts: check(parts).parts,
+    clips: clips.map((c) => ({ name: c.name, loop: c.loop, seconds: +long(c).toFixed(4), moves: [...new Set(c.tracks.map((t) => t.part))] })),
+    bones: skeletons.flatMap((s) => s.bones),
+  };
+}
+
+const print = (...values: unknown[]) => {
+  // A script in a loop can say more than there is room for.
+  said = `${said}${format(...values)}\n`.slice(-most * 2);
+};
+const printed = () => {
+  const all = said.trimEnd();
+  return all.length > most ? `…${all.slice(1 - most)}` : all;
+};
+
+/** What went wrong and where: the line of the script, and that of the module it called when it went wrong there. */
+function wrong(error: Error, job: Job): string {
+  const places = [...`${(error as { where?: string }).where ?? twice(error, job)}\n${error.stack ?? ""}`.matchAll(/flesh-job:(script|module\/(\w+))\.ts:(\d+)/g)].map(([, , module, line]) => ({ module, line: Number(line) }));
+  const [first] = places;
+  const what = explain(error).replaceAll(/flesh-job:(?:module\/)?(\w+)\.ts/g, "$1");
+  if (!first) return what;
+  const text = ((first.module ? job.modules?.[first.module] : job.script) ?? "").split("\n")[first.line - 1]?.trim() ?? "";
+  const from = first.module && places.find((p) => !p.module);
+  return `${first.module ? `Module ${first.module}, line ${first.line}` : `Line ${first.line}`}: ${what}${text && `\n  ${first.line} | ${text.slice(0, 160)}`}${from ? `\n  called from line ${from.line} of the script` : ""}`;
+}
+
+/**
+ * Runs a script that is not in a file. For a process of its own, and once in it: it takes away what a script has no need of, and
+ * whoever started it ends it when it takes too long.
+ */
+export async function job(what: Job): Promise<Done> {
+  if (now) throw new Error("A process runs one job. Start another for the next one.");
+  const { palette = {}, references = {}, model } = what;
+  Object.defineProperty(Shape.prototype, inspect.custom, {
+    value(this: Shape) {
+      const { low, high } = this.bounds;
+      const by = (p: readonly number[]) => p.map((x) => metres(x, Math.max(...this.size))).join(", ");
+      return `Shape { size: [${by(this.size)}], low: [${by(low)}], high: [${by(high)}] }`;
+    },
+  });
+  given.pack = {
+    palette: named("palette", "colour", palette),
+    references: named("references", "picture", Object.fromEntries(Object.entries(references).map(([name, file]) => [name, new Picture(file)]))),
+  };
+  if (model) given.model = asked(model);
+  beside(undefined);
+  steady();
+  now = what;
+  shut();
+  for (const say of ["log", "info", "warn", "error", "debug", "dir", "table", "trace"] as const) console[say] = print;
+  try {
+    const made = ((await import(`${own}script.ts`)) as { default?: unknown }).default;
+    const answer = { printed: printed(), modules: [...used].sort() };
+    if (model) return answer;
+    const parts: Part[] = partsOf(made, what.name);
+    const { bytes } = made instanceof Moving ? glb(what.name, made.parts, made) : glb(what.name, parts);
+    const report = check(parts);
+    if (made instanceof Moving) report.notes.push(...made.notes, ...strays(made));
+    return { ...answer, glb: bytes, report };
+  } catch (thrown) {
+    const error = thrown instanceof Error ? thrown : new Error(`The script threw ${format(thrown)}.`);
+    throw new Wrong(wrong(error, what), printed());
+  }
+}
+
+/** Things by name that say which names there are when a script asks for another. */
+function named<T>(what: string, kind: string, things: Record<string, T>): Record<string, T> {
+  return new Proxy(things, {
+    get(from, name) {
+      if (typeof name === "symbol" || Object.hasOwn(from, name) || name in Object.prototype || name === "toJSON" || name === "then") return Reflect.get(from, name) as T;
+      const names = Object.keys(from);
+      throw new Error(`There is no ${kind} ${JSON.stringify(name)} in ${what}. ${names.length ? `There is ${list(names)}.` : `This model was given no ${what}.`}`);
+    },
+  });
+}

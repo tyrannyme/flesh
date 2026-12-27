@@ -149,14 +149,15 @@ function open(bytes: Uint8Array, name: string): Face {
   };
 }
 
-let folder = ".";
-/** Fonts named in a script are looked for beside it. */
-export const beside = (dir: string): void => void (folder = dir);
+let folder: string | undefined = ".";
+/** Fonts named in a script are looked for beside it. A script that is in no folder has only the built-in one. */
+export const beside = (dir: string | undefined): void => void (folder = dir);
 const faces = new Map<string, Face>();
 /** Sets the font used when a script names none. A page has no files, so it brings the bytes. */
 export const face = (bytes: Uint8Array): void => void faces.set("", open(bytes, "the font"));
 function facing(font: string | undefined): Face {
-  const file = font === undefined ? "" : path.resolve(folder, font);
+  if (font !== undefined && folder === undefined) throw new Error(`text: this script is not in a folder, so it can't read ${font}. Leave the font out for the built-in one.`);
+  const file = font === undefined ? "" : path.resolve(folder!, font);
   let found = faces.get(file);
   if (!found) {
     if (file && !fs.existsSync(file)) throw new Error(`text: there is no font at ${font}. Give the path of a .ttf file, or leave it out for the built-in one.`);

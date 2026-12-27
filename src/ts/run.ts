@@ -23,7 +23,9 @@ registerHooks({
 /** Takes chance and time away from scripts, and gives them the engine's maths, which is the same everywhere. */
 export function steady(): void {
   Object.assign(Math, same());
-  Date.now = refuse("Date.now", "Write the date you mean.") as never;
+  const today = refuse("The date of today", "Write the date you mean.") as never;
+  globalThis.Date = new Proxy(Date, { construct: (date, given) => (given.length ? Reflect.construct(date, given) : (today as () => never)()), apply: today }) as DateConstructor;
+  Date.now = today;
 }
 
 /** Runs a script and gives the parts it exports. */
