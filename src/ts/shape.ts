@@ -187,7 +187,7 @@ function flatten<T extends Float64Array | Int32Array>(Kind: new (n: number) => T
 // A bone or a morph that a shape names travels as a layer of its own on its points, so it survives whatever is done to the shape,
 // and shapes that name different ones can be joined.
 /** A `chain` is several bones, by name with a line for each, that share the points between them. */
-type Carried = "bone" | "chain" | "morph" | "eye";
+type Carried = "bone" | "chain" | "morph" | "eye" | "hand";
 const named: { kind: Carried; name: string }[] = [];
 const FIRST = 1000;
 /** The bones or the morph that a layer is about, if it is about any. */
@@ -200,6 +200,15 @@ export function marked(shape: Shape, back: number, front: number): Shape {
   data[back] = 1, data[front] = 2;
   return new Shape({ ...shape.mesh, layers: [...shape.mesh.layers, { id: layerOf("eye", ""), on: 0, width: 1, mixes: true, data }] }, shape.origin);
 }
+/** Marks a hand: each of its points knows how far it is to some places, such as the wrist. So these go wherever the points go. */
+export function handed(shape: Shape, places: { [name: string]: Point }): Shape {
+  const { co } = shape.mesh;
+  const layers = Object.entries(places).map(([name, to]): Layer => ({ id: layerOf("hand", name), on: 0, width: 3, mixes: true, data: co.map((x, i) => to[i % 3]! - x) }));
+  layers.push({ id: layerOf("hand", ""), on: 0, width: 1, mixes: true, data: new Float64Array(co.length / 3).fill(1) });
+  return new Shape({ ...shape.mesh, layers: [...shape.mesh.layers.filter((l) => carried(l.id)?.kind !== "hand"), ...layers] }, shape.origin);
+}
+/** Whether a layer says for each point how far it is to another place. */
+const leads = (l: Layer) => l.width === 3 && ["morph", "hand"].includes(carried(l.id)?.kind ?? "");
 function layerOf(kind: Carried, name: string): number {
   const at = named.findIndex((n) => n.kind === kind && n.name === name);
   return FIRST + (at >= 0 ? at : named.push({ kind, name }) - 1);
@@ -300,7 +309,7 @@ export class Shape {
   }
   #morphs(f: (d: Point, i: number) => Point): Layer[] {
     return this.mesh.layers.map((l) => {
-      if (carried(l.id)?.kind !== "morph") return l;
+      if (!leads(l)) return l;
       const data = new Float64Array(l.data.length);
       for (let i = 0; i < data.length; i += 3) data.set(f([l.data[i]!, l.data[i + 1]!, l.data[i + 2]!], i), i);
       return { ...l, data };
@@ -586,6 +595,7 @@ export class Shape {
     const co = relaxed(mesh.co);
     // A morph ends at the relaxed form of where it went.
     const layers = mesh.layers.filter((l) => l.id !== NORMAL).map((l) => {
+      if (carried(l.id)?.kind === "hand" && l.width === 3) return { ...l, data: l.data.map((d, i) => d + mesh.co[i]! - co[i]!) };
       if (l.id !== MORPH && carried(l.id)?.kind !== "morph") return l;
       const data = new Float64Array(l.data.length);
       for (let k = 0; k < l.width; k += 3) {

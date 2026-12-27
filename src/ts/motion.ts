@@ -2,13 +2,16 @@ import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong }
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, type Aim } from "./look.ts";
 import type { Part, Place } from "./glb.ts";
-import { call, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
+import { call, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton, type Track } from "./rig.ts";
 import { carried, join, Shape, type Point } from "./shape.ts";
 import type { Parts } from "./finish.ts";
 import { Socket } from "./socket.ts";
-import { after, cross, degrees, length, plus, spun, STILL, turned, undo, type Turn } from "./spin.ts";
+import { after, cross, degrees, dot, length, plus, spun, STILL, turned, undo, unit, type Turn } from "./spin.ts";
+import { handsIn, type Hand } from "./hand.ts";
+
+const acos = maths("acos");
 
 /** A bone goes from one place to another and turns around the first. `on` is the bone it hangs on. */
 export interface Bone {
@@ -257,6 +260,7 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
     // Painted together, every part gets what any of them has, as zeros.
     else if (l.data.every((x) => !x)) continue;
     else if (c.kind === "eye") eye = l.data;
+    else if (c.kind === "hand") continue;
     else ({ bone: bones, chain: chains, morph: morphs })[c.kind].set(c.name, l.data);
   }
   return { bare, bones, chains, morphs, ...(eye && { eye }) };
@@ -417,7 +421,7 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural
       return { node: went.get(part[0]!)!, at: shapes.get(part[0]!)!.middle };
     });
   }
-  sound(out, joints, [{ says: unnatural }, ...Object.entries(clips).map(([clip, c]) => ({ clip, says: c.unnatural }))]);
+  sound(out, joints, worn(shapes, held, joints), [{ says: unnatural }, ...Object.entries(clips).map(([clip, c]) => ({ clip, says: c.unnatural }))]);
   return out;
 }
 
@@ -448,12 +452,51 @@ function meant(out: Moving, all: { clip?: string; says?: Unnatural }[]): Meant[]
   });
 }
 
+/** A hand made with `hand()`, the part it is in, and the bone that holds most of it. */
+interface Worn extends Hand { path: string; bone: number }
+function worn(shapes: Map<string, Shape>, held: Map<string, { bone: number; weights?: Float64Array }>, joints: Joint[]): Worn[] {
+  if (!joints.length) return [];
+  return [...shapes].flatMap(([path, s]) =>
+    handsIn(s).map(({ points, ...h }) => {
+      const { bone, weights } = held.get(path)!;
+      if (!weights) return { ...h, path, bone };
+      const share = joints.map((_, b) => points.reduce((sum, v) => sum + weights[v * joints.length + b]!, 0));
+      return { ...h, path, bone: share.indexOf(Math.max(...share)) };
+    }),
+  );
+}
+/** What is wrong with a hand that a bone holds, if anything: the other side's, or the wrong way round. */
+function misfit(h: Worn, { name, from, to, palm }: Joint, left: boolean): string | undefined {
+  const off = (a: Point, b: Point) => Math.round((acos(Math.min(1, Math.max(-1, dot(unit(a), unit(b))))) * 180) / Math.PI);
+  const side = left ? "left" : "right";
+  const [way, turn] = [off(h.fingers, plus(to, from, -1)), off(h.palm, palm!)];
+  if (h.side !== side) return `is a ${h.side} hand, and ${name} is on the ${side}: its thumb would be on the wrong side`;
+  if (way > 40) return `points its fingers ${way}° away from where ${name} goes`;
+  if (turn > 40) return `has its palm turned ${turn}° away from the palm of ${name}`;
+  return undefined;
+}
+
 /** Refuses a body that is bent as no body can be, as it was made or at a moment of a clip, unless the script declares it, and asks for
  * what it can't see. */
-function sound(out: Moving, joints: Joint[], says: { clip?: string; says?: Unnatural }[]): void {
+function sound(out: Moving, joints: Joint[], hands: Worn[], says: { clip?: string; says?: Unnatural }[]): void {
+  // A hand knows its palm, so a bone that doesn't takes it from there.
+  for (const h of hands) {
+    const j = joints[h.bone]!;
+    if (!j.palm && Math.abs(dot(h.palm, unit(plus(j.to, j.from, -1)))) < 0.7) j.palm = h.palm;
+  }
   const body = (out.body = anatomy(joints));
   const declared = meant(out, says);
   if (!body) return;
+  for (const h of hands) {
+    const arm = body.arms.find((a) => a.end === h.bone);
+    const j = joints[h.bone]!;
+    const side = arm?.left ? "left" : "right";
+    const wrong = arm && j.palm && misfit(h, j, arm.left);
+    if (!wrong) continue;
+    const by = declared.filter((d) => (d.bone === undefined || d.bone === j.name) && d.clip === undefined);
+    for (const d of by) d.worst ??= { bone: j.name, by: 1, says: wrong };
+    if (!by.length) throw new Error(`moving: the hand in ${h.path} ${wrong}. Write hand(bones, "${j.name}"), which puts it on that bone the right way round, or ${h.side === side ? "turn it as the bone lies" : `make it with hand(size, { side: "${side}" })`}.`);
+  }
   const names = joints.map((j) => j.name);
   const blind = body.arms.filter((a) => !joints[a.end]!.palm).map((a) => a.name);
   if (blind.length) out.notes.push(`Nobody can check that ${blind.join(" and ")} ${blind.length > 1 ? "are" : "is"} on the right way round. Say on the bone which way the palm faces as you made it, as in ${blind[0]}: { …, palm: [0, -1, 0] }, or use person().`);

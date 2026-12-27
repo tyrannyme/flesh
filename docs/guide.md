@@ -54,6 +54,7 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `ring(radius, thick, sides?)` | a ring lying flat. `radius` goes to the middle of the bar, and `thick` is all the way across it, twice what a `rod` or `tube` takes. `.tilt(90)` stands it up |
 | `tube(points, radius, sides?, { smooth, closed, up, outline, folds, hollow })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[[0.04, 0.01]]`, a list with one pair of `[across, up]` in it, makes it flat all along: straps, leaves. `up: [x, y, z]` says which way its flat side looks. An `outline` of `[x, y]` points makes a rail or a moulding. `[across, above, below]` lets it hang, as a wide sleeve does. The ends are closed and flat: let the last radius run small for a soft tip, or open the last one with `hollow: 0.012`, a wall that thick |
 | `eye(radius, { iris, lid, size, pupil, open, lean, look, apart })` | an eye that looks to +Z, to sink into a face by half: ball, iris, pupil, glints, and lids in the colour of the skin that close with its morph `blink`. `apart: 0.12` makes the pair. `open` is 1 startled, 0.7 awake, 0.4 sleepy; `lean` above 0 stern, below 0 worried |
+| `hand(bones, "LeftHand", { pose })`, `hand(size, { pose })` | a hand in one skin, right side and right way round: `"open"`, `"relaxed"`, `"fist"`, `"point"`, or `{ hold: radius }` around a staff. See Figures |
 | `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one |
 | `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
 | `star(points, radius, inner, depth)` | a star seen from the front |
@@ -379,13 +380,31 @@ What gave earlier figures away, and what to do instead:
   cheeks out of the head with `blend`. Only what is another material is another part.
 - **A crude face.** One feeling, said by brows, lids and mouth alike, that reads from across a room. Everything curves: a straight edge or an even row looks flat. `eye()` big and low on the head, with a
   `lid`; brows thick in the middle and thin at the ends; a mouth is a thin line.
-- **Fingers like beans.** Fingers taper, differ in length and curl a little, out of one palm, with the thumb lower and to the front: `blend` them, with a radius of half a finger's thickness, and `join` the fingers first, so they don't web.
+- **Fingers like beans, or a hand on backwards.** Don't build hands: `hand(bones, "RightHand", { pose })` makes one skin with a palm, a thumb and fingers that taper and
+  bend, on that bone, on the right side and the right way round. See below.
 - **Standing to attention.** Put the weight on one leg: `Hips: { move: [0.035, 0, 0], turn: [0, 6, 8] }` goes over the left foot and lifts that hip, `Spine: { turn: [0, 0, -6] }` and
   `Chest: { turn: [0, 4, -9] }` tilt the shoulders the other way. The other foot goes ahead and out. Turn and tip the head toward what the hands do, and let
   `look` take the eyes there. No two limbs do the same: one hand holds the pot, the other rests on the hip. Feet, and a robe's hem, stay down if they follow "Root", too.
 - **Too many small bits.** A robe, a belt and a beard are enough. What nobody would miss from across a room, leave out.
 - **No idea of its own.** Who is it, and what is it doing right now? A gardener who shows you his seedling, not a wizard with a staff.
 - **Gloss all over.** `.cloth()` and `.skin()` on nearly everything. Only the eyes shine.
+
+Hands. They end inside the sleeve, 8 hundredths of their size behind the wrist, and take `.skin()`, `.leather()` for gloves, and any colour:
+
+```ts
+const bones = person(1.2, { heads: 3 });
+const left = hand(bones, "LeftHand");                                   // relaxed: the fingers a little bent
+const right = hand(bones, "RightHand", { pose: { hold: 0.016 } });      // closed around a staff of that radius
+const { at, radius } = handOf(right)[0]!.hold!;                         // the middle of the staff. It runs along the thumb's side, here Z
+const staff = rod(1.3, radius).turn("x", 90).at(...at).wood().follow("RightHand");
+const hands = join(left, right).color("#e8b48c").skin();
+```
+
+- Poses are `"open"`, `"relaxed"`, `"fist"`, `"point"` and `{ hold: radius }`, up to four tenths of the hand's size. `fingers: 4` for a person who is no cartoon, `thick: 1.2` for a
+  dwarf, `size` for another length than the bone's.
+- Without bones, `hand(0.12)` is a left hand that long: the wrist at the origin, fingers to +X, palm down, thumb to +Z. `.flip()` makes the right one.
+- `handOf(shape)` says for each hand in it, wherever it went: `side`, `palm`, `fingers`, `thumb`, `wrist`, `size` and `hold`. The build refuses a left hand on a right arm, and one turned
+  more than 40 degrees away from its bone.
 
 A robed one, short. `reach` then takes the hands somewhere, and `look: "LeftHand"` the eyes:
 
