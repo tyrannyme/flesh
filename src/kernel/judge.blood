@@ -57,10 +57,12 @@ const FLICKER: f64 = 0.0005
 
     let hold = Vec.with_capacity<u64>(count)
     for k in 0..count { hold.push(k) }
-    for p in tree.pairs() {
-        let a = top_of(mut hold, of[p.a])
-        let b = top_of(mut hold, of[p.b])
-        if a != b && close(corners[p.a], corners[p.b], thin) { hold[b] = a }
+    // What two pieces have that hang together already is not looked into.
+    tree.each_pair() { (x: u64, y: u64, p: Pair) -> bool =>
+        let a = top_of(mut hold, x)
+        let b = top_of(mut hold, y)
+        if a != b && p.a != NONE && close(corners[p.a], corners[p.b], thin) { hold[b] = a }
+        a != b
     }
     let loose = loose_of(tree, corners, of, owner, tri, mut hold, piece_low, piece_high, low.y, touch)
 

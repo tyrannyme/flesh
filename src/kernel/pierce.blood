@@ -53,6 +53,10 @@ namespace flesh
             if end > 0.0 && beyond && within_flesh(hits, own[v], b) <= 0.0 { covers.push((v, b)) }
         }
     }
+    // The pieces that a point was inside of to begin with, for those that were asked.
+    let (first_least, first_most) = boxes_of(m, own)
+    let asked = Vec.filled<bool>(n, false)
+    let began = Vec.filled<Vec<u64>>(n, [])
     let far_out = Vec.filled<f64>(groups * groups, 0.0)
     let when_out = Vec.filled<u64>(groups * groups, 0)
     let place_out = Vec.filled<V3>(groups * groups, v3(0.0, 0.0, 0.0))
@@ -63,6 +67,7 @@ namespace flesh
         let tree = tree_of(now, tri, part)
         let corners = [[now.corner(tri[t * 3]), now.corner(tri[t * 3 + 1]), now.corner(tri[t * 3 + 2])] for t in 0..count]
         let out_of = ways_out(now)
+        let (least_of, most_of) = boxes_of(now, own)
         let not = Vec.filled<bool>(n, true)
         for (v, b) in covers {
             crossings(now, tri, tree, part, now.at(v), out_of[v].mul(-1.0), reach * 10.0, mut found, mut hits)
@@ -88,11 +93,13 @@ namespace flesh
             if !used[v] || out_of[v].length() <= 0.0 { continue }
             // Off its own skin.
             let p = now.at(v).add(out_of[v].mul(least * 0.05))
-            for b in holders(now, tri, tree, part, p, mut found) {
+            for b in holders(now, tri, tree, part, least_of, most_of, p, mut found) {
                 if !whole[b] { continue }
-                let was = false
-                for q in holders(m, tri, still, part, m.at(v), mut found) { if q == b && b != own[v] { was = true } }
-                if !was { inside.push((b, v)) }
+                if !asked[v] {
+                    asked[v] = true
+                    began[v] = holders(m, tri, still, part, first_least, first_most, m.at(v), mut found)
+                }
+                if b == own[v] || !began[v].contains(b) { inside.push((b, v)) }
             }
         }
         inside.sort_by { (x: (u64, u64), y: (u64, u64)) -> std.Ordering => if x.0 == y.0 { x.1.cmp(y.1) } else { x.0.cmp(y.0) } }
@@ -127,6 +134,18 @@ namespace flesh
             }
         }
     }
+}
+
+/// The box around each piece, by its number. `own` has the piece of every point, or `NONE`.
+@overflow(wrap) priv fn boxes_of(m: Mesh, own: [u64]) -> (Vec<V3>, Vec<V3>) {
+    let low = Vec.filled<V3>(m.verts(), v3(1.0e300, 1.0e300, 1.0e300))
+    let high = Vec.filled<V3>(m.verts(), v3(-1.0e300, -1.0e300, -1.0e300))
+    for v in 0..own.len() {
+        if own[v] == NONE { continue }
+        low[own[v]] = low[own[v]].least(m.at(v))
+        high[own[v]] = high[own[v]].most(m.at(v))
+    }
+    (low, high)
 }
 
 /// The way out of the skin at every point.
@@ -180,7 +199,7 @@ priv fn tree_of(m: Mesh, tri: [u64], part: [u64]) -> Boxes {
 }
 
 /// The pieces that a point is inside of: a line out of it leaves them once more than it enters.
-@overflow(wrap) priv fn holders(m: Mesh, tri: [u64], tree: Boxes, part: [u64], p: V3, mut found: Vec<u64>) -> Vec<u64> {
+@overflow(wrap) priv fn holders(m: Mesh, tri: [u64], tree: Boxes, part: [u64], least: [V3], most: [V3], p: V3, mut found: Vec<u64>) -> Vec<u64> {
     let out = Vec.new<u64>()
     if tree.nodes.len() == 0 { return out }
     // Nearly along X, so the box around the line is thin, and off it, so it runs along no edge.
@@ -188,7 +207,7 @@ priv fn tree_of(m: Mesh, tri: [u64], part: [u64]) -> Boxes {
     if far <= 0.0 { return out }
     let d = v3(1.0, 0.000371, 0.000613)
     let end = p.add(d.mul(far))
-    tree.touching(p, end, mut found)
+    tree.around(p, end, least, most, mut found)
     let seen: Vec<(u64, i64)> = []
     for t in found {
         let (det, at) = pass(m, tri, t, p, d)

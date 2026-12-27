@@ -125,9 +125,19 @@ priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64) -> u64 {
 pub struct Pair { a: u64, b: u64 }
 
 /// Every two boxes that touch, once.
-@overflow(wrap) pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
+pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
     let out = Vec.with_capacity<Pair>(b.low.len() * 8)
-    if b.nodes.len() == 0 { return out }
+    b.each_pair() { (_x: u64, _y: u64, p: Pair) -> bool =>
+        if p.a != NONE { out.push(p) }
+        true
+    }
+    out
+}
+
+/// Calls `go` with every two boxes that touch, once, and their parts. Before it looks into two parts it asks with a pair of `NONE`, and
+/// leaves them out if that gives false.
+@overflow(wrap) pub fn Boxes.each_pair(b: Boxes, go: (u64, u64, Pair) -> bool) {
+    if b.nodes.len() == 0 { return }
     let left: Vec<Pair> = [Pair { a: 0, b: 0 }]
     while left.len() > 0 {
         let p = left[left.len() - 1]
@@ -140,7 +150,7 @@ pub struct Pair { a: u64, b: u64 }
                     let s = b.order[i]
                     for k in (i + 1)..x.to {
                         let t = b.order[k]
-                        if meets(b.low[s], b.high[s], b.low[t], b.high[t]) && (b.part[s] == NONE || b.part[s] != b.part[t]) { out.push(Pair { a: s, b: t }) }
+                        if meets(b.low[s], b.high[s], b.low[t], b.high[t]) && (b.part[s] == NONE || b.part[s] != b.part[t]) { let _more = go(b.part[s], b.part[t], Pair { a: s, b: t }) }
                     }
                 }
             } else {
@@ -152,6 +162,7 @@ pub struct Pair { a: u64, b: u64 }
         }
         let y = b.nodes[p.b]
         if !meets(x.low, x.high, y.low, y.high) || (x.part != NONE && x.part == y.part) { continue }
+        if x.part != NONE && y.part != NONE && !go(x.part, y.part, Pair { a: NONE, b: NONE }) { continue }
         if x.right == 0 && y.right == 0 {
             for i in x.from..x.to {
                 let s = b.order[i]
@@ -160,7 +171,7 @@ pub struct Pair { a: u64, b: u64 }
                 if !meets(sl, sh, y.low, y.high) { continue }
                 for k in y.from..y.to {
                     let t = b.order[k]
-                    if meets(sl, sh, b.low[t], b.high[t]) && (b.part[s] == NONE || b.part[s] != b.part[t]) { out.push(Pair { a: s, b: t }) }
+                    if meets(sl, sh, b.low[t], b.high[t]) && (b.part[s] == NONE || b.part[s] != b.part[t]) { let _more = go(b.part[s], b.part[t], Pair { a: s, b: t }) }
                 }
             }
         } else if y.right == 0 || (x.right != 0 && x.to - x.from >= y.to - y.from) {
@@ -171,7 +182,6 @@ pub struct Pair { a: u64, b: u64 }
             left.push(Pair { a: p.a, b: y.right })
         }
     }
-    out
 }
 
 /// Every box that touches the one given.
@@ -192,6 +202,32 @@ pub struct Pair { a: u64, b: u64 }
         } else {
             left.push(x.right)
             left.push(at + 1)
+        }
+    }
+}
+
+/// The boxes that touch the one between `low` and `high`, but only those of parts whose own box holds `low`: a line that starts inside a
+/// part lies in its box there. `least` and `most` are the boxes of the parts.
+@overflow(wrap) pub fn Boxes.around(b: Boxes, low: V3, high: V3, least: [V3], most: [V3], mut out: Vec<u64>) {
+    out.clear()
+    if b.nodes.len() == 0 { return }
+    let left: [u64; 72] = [0u64; 72]
+    let n = 1u64
+    while n > 0 {
+        n -= 1
+        let at = left[n]
+        let x = b.nodes[at]
+        if !meets(x.low, x.high, low, high) { continue }
+        if x.part != NONE && !meets(least[x.part], most[x.part], low, low) { continue }
+        if x.right == 0 {
+            for i in x.from..x.to {
+                let s = b.order[i]
+                if meets(b.low[s], b.high[s], low, high) { out.push(s) }
+            }
+        } else {
+            left[n] = x.right
+            left[n + 1] = at + 1
+            n += 2
         }
     }
 }

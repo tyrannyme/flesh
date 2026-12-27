@@ -94,28 +94,30 @@ const HAS: [[u8; 16]; 2] = [[0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0], [0
 }
 
 /// Every four pixels as their average. Only painted ones count, so nothing from beside a piece gets into it.
-@overflow(wrap) @inline(never) priv fn halved(mut done: Vec<u8>, mut rgb: Vec<u8>, size: u64) {
-    let wide = size * 2
-    for y in 0..size {
-        for x in 0..size {
-            let from = y * 2 * wide + x * 2
-            let (r, g, b, n) = (0u32, 0u32, 0u32, 0u32)
-            for k in [from, from + 1, from + wide, from + wide + 1] {
-                if done[k] != 1u8 { continue }
-                r += rgb[k * 3].to_u32()
-                g += rgb[k * 3 + 1].to_u32()
-                b += rgb[k * 3 + 2].to_u32()
-                n += 1u32
-            }
-            // What is written lies before all that is still to be read.
-            let to = y * size + x
-            done[to] = if n > 0u32 { 1u8 } else { 0u8 }
-            if n == 0u32 { continue }
-            rgb[to * 3] = ((r + n / 2u32) / n).to_u8()
-            rgb[to * 3 + 1] = ((g + n / 2u32) / n).to_u8()
-            rgb[to * 3 + 2] = ((b + n / 2u32) / n).to_u8()
-        }
-    }
+@overflow(wrap) priv fn halved(mut done: Vec<u8>, mut rgb: Vec<u8>, size: u64) {
+    for y in 0..size { halved_row(mut done, mut rgb, size, y) }
     done.truncate(size * size)
     rgb.truncate(size * size * 3)
+}
+
+@overflow(wrap) @inline(never) priv fn halved_row(mut done: [u8], mut rgb: [u8], size: u64, y: u64) {
+    let wide = size * 2
+    for x in 0..size {
+        let from = y * 2 * wide + x * 2
+        let (r, g, b, n) = (0u32, 0u32, 0u32, 0u32)
+        for k in [from, from + 1, from + wide, from + wide + 1] {
+            if done[k] != 1u8 { continue }
+            r += rgb[k * 3].to_u32()
+            g += rgb[k * 3 + 1].to_u32()
+            b += rgb[k * 3 + 2].to_u32()
+            n += 1u32
+        }
+        // What is written lies before all that is still to be read.
+        let to = y * size + x
+        done[to] = if n > 0u32 { 1u8 } else { 0u8 }
+        if n == 0u32 { continue }
+        rgb[to * 3] = ((r + n / 2u32) / n).to_u8()
+        rgb[to * 3 + 1] = ((g + n / 2u32) / n).to_u8()
+        rgb[to * 3 + 2] = ((b + n / 2u32) / n).to_u8()
+    }
 }

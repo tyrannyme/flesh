@@ -1,0 +1,444 @@
+namespace flesh
+
+// What use does to a surface, for four places at a time: what it is made of, soft shade, grime, rubbed edges and tarnish. Four places
+// side by side share nearly everything, so this takes little longer than one of them would.
+
+/// Four places, ways or colours side by side.
+@derive(Copy)
+struct Fours { x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4> }
+
+/// What is under four pixels, as `Under` has it for one. `old` is where each lies in the picture it had.
+struct Below { p: Fours, n: Fours, c: Fours, old: [Laid; 4], edge: simd<f32, 4>, hollow: simd<f32, 4>, open: simd<f32, 4> }
+
+/// What four pixels are painted with.
+struct Inks { color: Fours, rough: simd<f32, 4>, metal: simd<f32, 4>, glow: Fours, high: simd<f32, 4> }
+
+@inline(always) pub fn all4(x: f64) -> simd<f32, 4> { std.simd.f32x4.splat(x.to_f32()) }
+@inline(always) pub fn fours(p: V3) -> Fours { Fours { x: all4(p.x), y: all4(p.y), z: all4(p.z) } }
+@inline(always) pub fn four_of(a: V3, b: V3, c: V3, d: V3) -> Fours {
+    Fours {
+        x: std.simd.f32x4.from_array([a.x.to_f32(), b.x.to_f32(), c.x.to_f32(), d.x.to_f32()]),
+        y: std.simd.f32x4.from_array([a.y.to_f32(), b.y.to_f32(), c.y.to_f32(), d.y.to_f32()]),
+        z: std.simd.f32x4.from_array([a.z.to_f32(), b.z.to_f32(), c.z.to_f32(), d.z.to_f32()]),
+    }
+}
+@inline(always) pub fn Fours.and(a: Fours, b: Fours) -> Fours { Fours { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline(always) pub fn Fours.each_by(a: Fours, t: simd<f32, 4>) -> Fours { Fours { x: a.x * t, y: a.y * t, z: a.z * t } }
+@inline(always) pub fn Fours.along(a: Fours, way: V3) -> simd<f32, 4> { a.x * all4(way.x) + a.y * all4(way.y) + a.z * all4(way.z) }
+@inline(always) pub fn Fours.one(a: Fours, k: u64) -> V3 { v3(std.simd.f32x4.lane(a.x, k).to_f64(), std.simd.f32x4.lane(a.y, k).to_f64(), std.simd.f32x4.lane(a.z, k).to_f64()) }
+
+@inline(always) pub fn most4(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(b < a, a, b) }
+@inline(always) pub fn least4(a: simd<f32, 4>, b: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(a < b, a, b) }
+@inline(always) pub fn kept4(x: simd<f32, 4>, low: f64, high: f64) -> simd<f32, 4> { least4(most4(x, all4(low)), all4(high)) }
+
+/// Cloudy chance from 0 to 1, in blotches about `size` across, as `noise` in scripts makes it. It is a sum of up to four parts, each
+/// finer than the last. For each part it keeps the corners of the last cell it was in, for places beside each other share them: `v` has
+/// for each part four corners by y and z, and then how much more the ones beside them along x have.
+struct Cloud { parts: u64, seed: u32, scale: [f32; 4], x: [f32; 4], y: [f32; 4], z: [f32; 4], part: [f32; 4], i: [f32; 4], j: [f32; 4], l: [f32; 4], v: Vec<f32> }
+
+@overflow(wrap) pub fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
+    let none: [f32; 4] = [0.0f32; 4]
+    let c = Cloud { parts: parts, seed: seed.to_u32() * 1274126177u32, scale: none, x: none, y: none, z: none, part: none, i: none, j: none, l: none, v: Vec.filled<f32>(32, 0.0f32) }
+    let scale = 1.0 / size
+    let part = 1.0f64
+    let sum = 0.0f64
+    for k in 0..parts {
+        c.scale[k] = scale.to_f32()
+        c.x[k] = (k.to_f64() * 17.3).to_f32()
+        c.y[k] = (k.to_f64() * 9.1).to_f32()
+        c.z[k] = (k.to_f64() * 5.7).to_f32()
+        c.part[k] = part.to_f32()
+        c.i[k] = 1.0e30f32
+        sum = sum + part
+        part = part / 2.0
+        scale = scale * 2.03
+    }
+    for k in 0..parts { c.part[k] = (c.part[k].to_f64() / sum).to_f32() }
+    c
+}
+
+/// A number from 0 to 1 for each corner of a grid, by its place times three primes and the seed.
+@overflow(wrap) @inline(always) pub fn grain(mixed: u32) -> f64 {
+    let h = (mixed ^ (mixed >> 13)) * 1103515245u32
+    h = (h ^ (h >> 16)) * 1540483477u32
+    (h ^ (h >> 15)).to_f64() / 4294967296.0
+}
+
+@inline(always) priv fn eased(t: simd<f32, 4>) -> simd<f32, 4> {
+    t * t * t * (t * (t * std.simd.f32x4.splat(6.0f32) - std.simd.f32x4.splat(15.0f32)) + std.simd.f32x4.splat(10.0f32))
+}
+
+/// Rounds down, for numbers up to four million on either side of 0.
+@inline(always) priv fn lower(x: simd<f32, 4>) -> simd<f32, 4> {
+    let much = std.simd.f32x4.splat(12582912.0f32)
+    let near = (x + much) - much
+    near - std.simd.f32x4.select(x < near, std.simd.f32x4.splat(1.0f32), std.simd.f32x4.splat(0.0f32))
+}
+
+/// `grain` for four at once.
+@overflow(wrap) @inline(always) priv fn grains(mixed: simd<u32, 4>) -> simd<f32, 4> {
+    let u = (mixed ^ (mixed >> std.simd.u32x4.splat(13u32))) * std.simd.u32x4.splat(1103515245u32)
+    let v = (u ^ (u >> std.simd.u32x4.splat(16u32))) * std.simd.u32x4.splat(1540483477u32)
+    std.simd.u32x4.to_f32(v ^ (v >> std.simd.u32x4.splat(15u32))) * std.simd.f32x4.splat(2.3283064365386963e-10f32)
+}
+
+/// Numbers from 0 to 1 for the corners of the cell that part `k` is in now.
+@overflow(wrap) @inline(never) priv fn Cloud.fill(mut c: Cloud, k: u64) {
+    let (i, j, l) = (c.i[k].to_i32().to_u32() * 374761393u32, c.j[k].to_i32().to_u32(), c.l[k].to_i32().to_u32())
+    let (y0, y1) = (j * 668265263u32, (j + 1u32) * 668265263u32)
+    let (z0, z1) = (l * 1440662683u32 ^ c.seed, (l + 1u32) * 1440662683u32 ^ c.seed)
+    let yz = std.simd.u32x4.from_array([y0 ^ z0, y1 ^ z0, y0 ^ z1, y1 ^ z1])
+    let near = grains(yz ^ std.simd.u32x4.splat(i))
+    std.simd.f32x4.store_slice(near, mut c.v, k * 8)
+    std.simd.f32x4.store_slice(grains(yz ^ std.simd.u32x4.splat(i + 374761393u32)) - near, mut c.v, k * 8 + 4)
+}
+
+/// Between eight corners: `e`, `f`, `g` and `h` by y and z, already blended along x.
+@inline(always) priv fn amid(e: simd<f32, 4>, f: simd<f32, 4>, g: simd<f32, 4>, h: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4>) -> simd<f32, 4> {
+    let near = e + (f - e) * y
+    near + (g + (h - g) * y - near) * z
+}
+
+/// Part of a cloud at four places that are not all in one cell.
+@overflow(wrap) @inline(never) priv fn scattered(seed: u32, i: simd<f32, 4>, j: simd<f32, 4>, l: simd<f32, 4>, x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4>) -> simd<f32, 4> {
+    let a = whole4(i) * std.simd.u32x4.splat(374761393u32)
+    let b = whole4(j) * std.simd.u32x4.splat(668265263u32)
+    let c = whole4(l) * std.simd.u32x4.splat(1440662683u32)
+    let s = std.simd.u32x4.splat(seed)
+    let (c0, c1) = (c ^ s, (c + std.simd.u32x4.splat(1440662683u32)) ^ s)
+    let (a1, b1) = (a + std.simd.u32x4.splat(374761393u32), b + std.simd.u32x4.splat(668265263u32))
+    let (p, q, r, t) = (grains(a ^ b ^ c0), grains(a ^ b1 ^ c0), grains(a ^ b ^ c1), grains(a ^ b1 ^ c1))
+    amid(p + (grains(a1 ^ b ^ c0) - p) * x, q + (grains(a1 ^ b1 ^ c0) - q) * x, r + (grains(a1 ^ b ^ c1) - r) * x, t + (grains(a1 ^ b1 ^ c1) - t) * x, y, z)
+}
+/// Whole numbers up to four million on either side of 0, where those below it wrap around.
+@overflow(wrap) @inline(always) priv fn whole4(x: simd<f32, 4>) -> simd<u32, 4> { std.simd.f32x4.to_u32(x + std.simd.f32x4.splat(8388608.0f32)) - std.simd.u32x4.splat(8388608u32) }
+
+@overflow(wrap) @inline(never) priv fn Cloud.at(mut c: Cloud, p: Fours) -> simd<f32, 4> {
+    let sum = all4(-0.5)
+    for k in 0..c.parts {
+        let scale = std.simd.f32x4.splat(c.scale[k])
+        let x = p.x * scale + std.simd.f32x4.splat(c.x[k])
+        let y = p.y * scale + std.simd.f32x4.splat(c.y[k])
+        let z = p.z * scale + std.simd.f32x4.splat(c.z[k])
+        let (i, j, l) = (lower(x), lower(y), lower(z))
+        let (fx, fy, fz) = (eased(x - i), eased(y - j), eased(z - l))
+        if !c.holds(k, i, j, l) {
+            c.i[k] = std.simd.f32x4.lane(i, 3)
+            c.j[k] = std.simd.f32x4.lane(j, 3)
+            c.l[k] = std.simd.f32x4.lane(l, 3)
+            c.fill(k)
+            if !c.holds(k, i, j, l) {
+                sum = sum + scattered(c.seed, i, j, l, fx, fy, fz) * std.simd.f32x4.splat(c.part[k])
+                continue
+            }
+        }
+        let v = c.v[(k * 8)..(k * 8 + 8)]
+        let e = std.simd.f32x4.splat(v[0]) + std.simd.f32x4.splat(v[4]) * fx
+        let f = std.simd.f32x4.splat(v[1]) + std.simd.f32x4.splat(v[5]) * fx
+        let g = std.simd.f32x4.splat(v[2]) + std.simd.f32x4.splat(v[6]) * fx
+        let h = std.simd.f32x4.splat(v[3]) + std.simd.f32x4.splat(v[7]) * fx
+        sum = sum + amid(e, f, g, h, fy, fz) * std.simd.f32x4.splat(c.part[k])
+    }
+    // Averages crowd the middle. This spreads them out again.
+    let t = kept4(sum * all4(1.6) + all4(0.5), 0.0, 1.0)
+    t * t * (all4(3.0) - all4(2.0) * t)
+}
+@inline(always) priv fn Cloud.holds(c: Cloud, k: u64, i: simd<f32, 4>, j: simd<f32, 4>, l: simd<f32, 4>) -> bool {
+    std.simd.boolx4.all((i == std.simd.f32x4.splat(c.i[k])) & (j == std.simd.f32x4.splat(c.j[k])) & (l == std.simd.f32x4.splat(c.l[k])))
+}
+
+/// From 0 where `x` is `from` or less to 1 where it is `to` or more, without a bend at either end.
+@inline(always) priv fn step(x: simd<f32, 4>, from: f64, to: f64) -> simd<f32, 4> {
+    let t = kept4((x - all4(from)) * all4(1.0 / (to - from)), 0.0, 1.0)
+    t * t * (all4(3.0) - all4(2.0) * t)
+}
+/// The same for one number.
+@inline(always) priv fn step_of(x: f64, from: f64, to: f64) -> f64 {
+    let t = lesser(greater((x - from) / (to - from), 0.0), 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+@inline(always) priv fn darker(c: Fours, by: V3, t: simd<f32, 4>) -> Fours {
+    let one = all4(1.0)
+    Fours { x: c.x * (one + all4(by.x - 1.0) * t), y: c.y * (one + all4(by.y - 1.0) * t), z: c.z * (one + all4(by.z - 1.0) * t) }
+}
+/// Shade on anything but metal: the same colour, deeper, as light does in a fold. Brown over skin or cream only looks dirty.
+@inline(always) priv fn deeper(c: Fours, t: simd<f32, 4>) -> Fours {
+    let top = all4(0.36) / most4(most4(c.x, c.y), most4(c.z, all4(1.0e-6)))
+    let one = all4(1.0)
+    let less = all4(0.88)
+    Fours { x: c.x * (one - (less - c.x * top) * t), y: c.y * (one - (less - c.y * top) * t), z: c.z * (one - (less - c.z * top) * t) }
+}
+@inline(always) priv fn either(m: simd<bool, 4>, a: Fours, b: Fours) -> Fours { Fours { x: std.simd.f32x4.select(m, a.x, b.x), y: std.simd.f32x4.select(m, a.y, b.y), z: std.simd.f32x4.select(m, a.z, b.z) } }
+
+/// What the surface has under four pixels before any wear.
+@overflow(wrap) priv fn Stuff.had(m: Stuff, tones: Tones, u: Below) -> Inks {
+    let ink = Inks { color: u.c, rough: all4(m.rough), metal: all4(m.metal), glow: fours(m.glow), high: all4(0.0) }
+    if m.image.wide > 0 {
+        let c = [m.image.light(tones, u.old[0]), m.image.light(tones, u.old[1]), m.image.light(tones, u.old[2]), m.image.light(tones, u.old[3])]
+        ink.color = times4(ink.color, four_of(c[0], c[1], c[2], c[3]))
+    }
+    if m.finish.wide > 0 {
+        let c = [m.finish.share(u.old[0]), m.finish.share(u.old[1]), m.finish.share(u.old[2]), m.finish.share(u.old[3])]
+        let four = four_of(c[0], c[1], c[2], c[3])
+        ink.rough = ink.rough * four.y
+        ink.metal = ink.metal * four.z
+    }
+    if m.shine.wide > 0 {
+        let c = [m.shine.light(tones, u.old[0]), m.shine.light(tones, u.old[1]), m.shine.light(tones, u.old[2]), m.shine.light(tones, u.old[3])]
+        ink.glow = times4(ink.glow, four_of(c[0], c[1], c[2], c[3]))
+    }
+    if m.bumps > 0 { ink.high = std.simd.f32x4.from_array([m.raised(u.old[0]), m.raised(u.old[1]), m.raised(u.old[2]), m.raised(u.old[3])]) }
+    ink
+}
+@inline(always) priv fn times4(a: Fours, b: Fours) -> Fours { Fours { x: a.x * b.x, y: a.y * b.y, z: a.z * b.z } }
+@inline(always) priv fn Old.light(o: Old, tones: Tones, at: Laid) -> V3 {
+    let (r, g, b) = o.at(at.u, at.v)
+    v3(tones.light[r], tones.light[g], tones.light[b])
+}
+@inline(always) priv fn Old.share(o: Old, at: Laid) -> V3 {
+    let (r, g, b) = o.at(at.u, at.v)
+    v3(r.to_f64() / 255.0, g.to_f64() / 255.0, b.to_f64() / 255.0)
+}
+/// How high the bumps it had stand at a place in its picture.
+@overflow(wrap) priv fn Stuff.raised(m: Stuff, at: Laid) -> f32 {
+    let last = m.bumps.to_f64() - 1.0
+    let x = at.u * m.bumps.to_f64() - 0.5
+    let y = (1.0 - at.v) * m.bumps.to_f64() - 0.5
+    let (i, j) = (std.f64.floor(x), std.f64.floor(y))
+    let (a, b) = (std.f64.clamp(i, 0.0, last).to_u64(), std.f64.clamp(i + 1.0, 0.0, last).to_u64())
+    let (up, down) = (std.f64.clamp(j, 0.0, last).to_u64() * m.bumps, std.f64.clamp(j + 1.0, 0.0, last).to_u64() * m.bumps)
+    let above = m.high[up + a] + (m.high[up + b] - m.high[up + a]) * (x - i)
+    (above + (m.high[down + a] + (m.high[down + b] - m.high[down + a]) * (x - i) - above) * (y - j)).to_f32()
+}
+
+/// Four places inside a piece, in metres: across it, through it and along it.
+@overflow(wrap) @inline(always) priv fn Own.places(o: Own, joints: [Joint], p: Fours) -> Fours {
+    if o.count > 0 { return four_of(o.place(joints, p.one(0)), o.place(joints, p.one(1)), o.place(joints, p.one(2)), o.place(joints, p.one(3))) }
+    let d = Fours { x: p.x - all4(o.mid.x), y: p.y - all4(o.mid.y), z: p.z - all4(o.mid.z) }
+    Fours { x: d.along(o.side), y: d.along(o.thin), z: d.along(o.long) }
+}
+
+/// Places inside a piece as a cloud is asked for them: moved by the chance of the piece, and in `by` steps a metre along each way.
+@inline(always) priv fn Own.moved(o: Own, at: Fours, by: V3) -> Fours {
+    let far = o.wide * 40.0 + 7.0
+    Fours { x: (at.x + all4(o.chance.x * far)) * all4(by.x), y: (at.y + all4(o.chance.y * far)) * all4(by.y), z: (at.z + all4(o.chance.z * far)) * all4(by.z) }
+}
+
+/// Fine lines along metal, as brushing and years of cloths leave them. A mirror has none.
+@overflow(wrap) @inline(never) priv fn Use.brushed(w: Use, mut clouds: [Cloud], own: Own, at: Fours, on: simd<bool, 4>, mut ink: Inks) {
+    let long = greater(w.big * 0.002, w.fine * 2.0)
+    let lines = clouds[4].at(own.moved(at, v3(1.0 / long, 1.0 / long, 0.06 / long))) * step(ink.rough, 0.08, 0.3)
+    ink.rough = std.simd.f32x4.select(on, ink.rough + (lines - all4(0.5)) * all4(0.03), ink.rough)
+    ink.high = std.simd.f32x4.select(on, ink.high - lines * all4(long * 0.004), ink.high)
+}
+
+/// What the surface is made of, seen close, on top of the colour it was given. It has this as new, too.
+@overflow(wrap) @inline(never) priv fn Use.grown(w: Use, mut clouds: [Cloud], kind: u64, own: Own, at: Fours, u: Below, mut ink: Inks) {
+    let color = ink.color
+    let one = all4(1.0)
+    let half = all4(0.5)
+    if kind == WOOD {
+        // Drawn as a carver would, to be read from across a room and still be calm: a few long lines, pressed in, that run along the
+        // piece and bend around a knot. They are rings around a heart that lies well to one side, so that none closes on a face:
+        // rings that do look like a map, not like wood.
+        let long = greater(std.f64.clamp(own.wide / 5.0, w.big * 0.0085, w.big * 0.035), w.fine * 7.0)
+        let by = 1.0 / long
+        let wander = clouds[5].at(own.moved(at, v3(0.22 * by, 0.22 * by, 0.075 * by)))
+        let knots: [f32; 4] = [0.0f32; 4]
+        let asides: [f32; 4] = [0.0f32; 4]
+        for k in 0..4u64 {
+            let (deep, aside) = own.knot(at.one(k), long)
+            knots[k] = deep.to_f32()
+            asides[k] = aside.to_f32()
+        }
+        let (knot, aside) = (std.simd.f32x4.from_array(knots), std.simd.f32x4.from_array(asides))
+        let x = at.x - aside + all4(own.wide * (1.1 + 0.6 * own.chance.x))
+        let y = at.y + all4(own.wide * (0.5 + 0.5 * own.chance.y))
+        let turns = std.simd.f32x4.sqrt(x * x + y * y) * all4(by) + wander * all4(1.3)
+        let ring = turns - lower(turns)
+        let line = one - least4(least4(ring, one - ring) * all4(long / greater(long * 0.09, w.fine * 0.9)), one)
+        let fibres = clouds[4].at(own.moved(at, v3(2.2 * by, 2.2 * by, 0.16 * by)))
+        let g = most4(line * (all4(0.75) + half * wander), knot * all4(0.75))
+        color = color.each_by(all4(1.06 + 0.13 * own.tone))
+        color = deeper(color, least4(all4(0.6) * g + all4(0.12) * ring * ring + all4(0.16) * fibres, all4(0.8)))
+        ink.rough = ink.rough + (g - all4(0.3)) * all4(0.14)
+        ink.high = ink.high - (g * all4(0.11) + fibres * all4(0.015)) * all4(long)
+    } else if kind == LEATHER {
+        let long = greater(w.big * 0.005, w.fine * 3.0)
+        let by = 1.0 / long
+        let pebble = clouds[5].at(own.moved(at, v3(by, by, by)))
+        // Only use creases it. As new it is smooth, whatever its size.
+        let used = step_of(w.amount, 0.25, 0.8)
+        let crease = if used > 0.0 { step(one - std.simd.f32x4.abs(all4(2.0) * clouds[4].at(own.moved(at, v3(0.2 * by, 0.2 * by, 0.2 * by))) - one), 0.9, 1.0) * all4(used) } else { all4(0.0) }
+        let broad = 10.0 / w.big
+        color = deeper(color, all4(0.1) * (one - pebble) + all4(0.2) * crease + all4(0.24) * clouds[6].at(own.moved(at, v3(broad, broad, broad))))
+        ink.rough = ink.rough + (half - pebble) * all4(0.1)
+        ink.high = ink.high + all4(long) * (all4(0.04) * pebble - all4(0.08) * crease)
+    } else if kind == CLOTH {
+        // Threads over and under each other, seen from the side that the surface faces. They are a hint
+        // and no more: drawn strong enough to count, they look like scales. That it has no shine is what tells it from rubber.
+        let long = greater(w.big * 0.0028, w.fine * 2.6)
+        let n = Fours { x: std.simd.f32x4.abs(u.n.along(own.side)), y: std.simd.f32x4.abs(u.n.along(own.thin)), z: std.simd.f32x4.abs(u.n.along(own.long)) }
+        let (mx, my, mz) = (n.x * n.x * n.x, n.y * n.y * n.y, n.z * n.z * n.z)
+        let by = all4(1.0 / long)
+        let (a, b, c) = (wave(at.x * by), wave(at.y * by), wave(at.z * by))
+        // On a small part of a large thing they would look like a net.
+        let fine = 0.4 * (1.0 - step_of(long, own.wide * 0.02, own.wide * 0.05))
+        let weave = half + all4(0.5 * fine) * (b * c * mx + a * c * my + a * b * mz) / most4(mx + my + mz, all4(1.0e-6))
+        let broad = 1.0 / (w.big * 0.11)
+        let slack = clouds[5].at(own.moved(at, v3(broad, broad, broad)))
+        color = deeper(color, all4(0.3) * (one - weave) + all4(0.22) * slack)
+        ink.rough = most4(ink.rough, all4(0.92))
+        ink.high = ink.high + all4(long * 0.12) * (weave - half) - all4(w.big * 0.004) * slack
+    } else if kind == STONE {
+        let long = greater(w.big * 0.012, w.fine * 3.0)
+        let by = 1.0 / long
+        let grit = clouds[4].at(own.moved(at, v3(by, by, by)))
+        let broad = clouds[5].at(own.moved(at, v3(0.14 * by, 0.14 * by, 0.14 * by)))
+        let pit = step(clouds[6].at(own.moved(at, v3(0.5 * by, 0.5 * by, 0.5 * by))), 0.8, 1.0)
+        // What tells one block from the next is its tone. Clouds and pits all over it would look like dirt.
+        color = color.each_by(all4(1.02 + 0.16 * own.tone) * (one + all4(0.09) * (grit - half)))
+        color = deeper(color, all4(0.07) * broad + all4(0.16) * pit)
+        ink.rough = ink.rough + (grit - half) * all4(0.12)
+        ink.high = ink.high + all4(long) * (all4(0.1) * grit + all4(0.25) * broad - all4(0.14) * pit)
+    } else if kind == GLAZE {
+        // It pools in hollows, where it is deeper, and runs thin over edges.
+        let by = 1.0 / (w.big * 0.07)
+        let broad = clouds[4].at(own.moved(at, v3(by, by, by)))
+        color = deeper(color, least4(half * step(u.hollow, 0.0, 0.5) + all4(0.22) * broad, all4(0.7))).each_by(one + all4(0.3) * step(u.edge, 0.15, 0.8))
+        ink.rough = ink.rough + (broad - half) * all4(0.08)
+        ink.high = ink.high + all4(w.big * 0.0007) * broad
+    } else if kind == BARK {
+        // Thick plates with furrows between them that run along the trunk, meet and part, and a crack across here and there. Its
+        // furrows and its want of shine are what tell a living trunk from a turned leg.
+        let long = greater(std.f64.clamp(own.wide / 3.5, w.big * 0.012, w.big * 0.06), w.fine * 7.0)
+        let by = 1.0 / long
+        let wander = clouds[5].at(own.moved(at, v3(0.5 * by, 0.5 * by, 0.22 * by)))
+        let many = greater(std.f64.floor(3.14159 * own.wide / long + 0.5), 5.0)
+        // Counted around the middle, a whole number of them, and each begins and ends somewhere.
+        let turns = std.simd.f32x4.from_array([own.around(at.one(0), many), own.around(at.one(1), many), own.around(at.one(2), many), own.around(at.one(3), many)]) + all4(1.7) * wander
+        let off = std.simd.f32x4.abs(turns - lower(turns) - half)
+        let lasts = step(clouds[6].at(own.moved(at, v3(0.7 * by, 0.7 * by, 0.13 * by))), 0.3, 0.5)
+        let g = (one - step(off, 0.03, 0.17)) * (all4(0.25) + all4(0.75) * lasts)
+        let plate = clouds[4].at(own.moved(at, v3(0.5 * by, 0.5 * by, 0.2 * by)))
+        color = color.each_by(all4(1.1 + 0.1 * own.tone) * (one + all4(0.3) * (plate - half)))
+        color = deeper(color, all4(0.72) * g)
+        ink.rough = most4(ink.rough, all4(0.9))
+        ink.high = ink.high - all4(long) * (all4(0.16) * g - all4(0.04) * plate)
+    } else if kind == FOLIAGE {
+        // No two leaves are one green. A leaf of its own has a rib and faint veins; a whole bush in one piece has none.
+        let warm = 0.5 + 0.5 * own.tone
+        color = times4(color, fours(v3(0.82 + 0.42 * warm, 0.86 + 0.26 * warm, 1.06 - 0.2 * warm)))
+        if own.wide < w.big * 0.2 && own.wide > w.fine * 8.0 {
+            let off = std.simd.f32x4.abs(at.x)
+            let rib = one - step(off, own.wide * 0.015, own.wide * 0.06)
+            let slant = (at.z - off * all4(0.9)) * all4(1.0 / (own.wide * 0.3))
+            let vein = one - step(std.simd.f32x4.abs(slant - lower(slant) - half), 0.03, 0.16)
+            let line = most4(rib, all4(0.45) * vein)
+            color = color.each_by(one + all4(0.22) * line)
+            ink.high = ink.high - all4(own.wide * 0.012) * line
+        }
+    } else if kind == SKIN {
+        let by = 20.0 / w.big
+        color = darker(color, v3(1.0, 0.72, 0.62), all4(0.12) * clouds[4].at(own.moved(at, v3(by, by, by))))
+    }
+    ink.color = color
+}
+
+/// How far around the long way of a piece a place lies, where `many` is all the way.
+priv fn Own.around(_o: Own, at: V3, many: f64) -> f32 { (std.f64.atan2(at.y, at.x) / TURN * many).to_f32() }
+
+/// From -1 to 1 and back, once every 2.
+@inline(always) priv fn wave(x: simd<f32, 4>) -> simd<f32, 4> {
+    let h = x * all4(0.5)
+    let u = std.simd.f32x4.abs((h - lower(h)) * all4(2.0) - all4(1.0)) * all4(2.0) - all4(1.0)
+    u * (all4(1.5) - all4(0.5) * u * u)
+}
+
+/// What a surface looks like after some use: what it is made of, soft shade, and then grime in corners and where parts meet, edges
+/// rubbed bare, dirt near the ground, and tarnish on metal. Glass and what glows stay clean, but
+/// wood with a glow in its cracks is still wood where it is dark.
+@overflow(wrap) @inline(never) pub fn Use.on(w: Use, mut clouds: [Cloud], m: Stuff, own: Own, bends: [Joint], tones: Tones, u: Below) -> Inks {
+    let ink = m.had(tones, u)
+    let glows = m.glow.x + m.glow.y + m.glow.z
+    let lamp = m.kind != WOOD && m.kind != LEATHER && m.kind != CLOTH && m.kind != STONE && m.kind != BARK && m.kind != FOLIAGE && glows > 0.0
+    if m.glass || lamp || (glows >= 0.3 && m.shine.wide == 0) { return ink }
+    let one = all4(1.0)
+    let none = all4(0.0)
+    let (clean_color, clean_rough, clean_metal, clean_high) = (ink.color, ink.rough, ink.metal, ink.high)
+    let metal = ink.metal
+    let is_metal = all4(0.5) < metal
+    let (some_metal, some_not) = (std.simd.boolx4.any(is_metal), !std.simd.boolx4.all(is_metal))
+    if some_metal || m.kind != 0 {
+        let at = own.places(bends, u.p)
+        if m.kind != 0 && some_not {
+            if some_metal {
+                let had = Inks { color: ink.color, rough: ink.rough, metal: metal, glow: ink.glow, high: ink.high }
+                w.grown(mut clouds, m.kind, own, at, u, mut had)
+                ink.color = either(is_metal, ink.color, had.color)
+                ink.rough = std.simd.f32x4.select(is_metal, ink.rough, had.rough)
+                ink.high = std.simd.f32x4.select(is_metal, ink.high, had.high)
+            } else { w.grown(mut clouds, m.kind, own, at, u, mut ink) }
+        }
+        if some_metal { w.brushed(mut clouds, own, at, is_metal, mut ink) }
+    }
+    let old = step_of(w.amount, 0.45, 0.95)
+    // On plain paint chance shows only once it is old: before that it reads as blotches, and as edges bitten into scallops.
+    let even = if m.kind == 0 { std.simd.f32x4.select(is_metal, none, all4(0.85 * (1.0 - old))) } else { none }
+    // No cloud is asked where it changes nothing.
+    let hollow = step(u.hollow, 0.0, 0.4)
+    let near = all4(0.7) * step(all4(0.45) - u.open, 0.0, 0.4) + all4(0.5) * step(all4(w.tall * 0.16 + w.low) - u.p.y, 0.0, w.tall * 0.16)
+    let wide = all4(0.5)
+    if (some_not && (m.kind != 0 || old > 0.0)) || std.simd.boolx4.any(none < near) { wide = clouds[0].at(u.p) * (one - even) + all4(0.5) * even }
+    let fine = all4(0.5)
+    if some_not || std.simd.boolx4.any(none < u.hollow) || std.simd.boolx4.any(none < u.edge) { fine = clouds[1].at(u.p) * (one - even) + all4(0.5) * even }
+    let holds = if m.kind == SKIN { 0.12 } else if m.kind == GLAZE || m.kind == FOLIAGE { 0.4 } else { 1.0 }
+    let much = all4(0.6) + all4(0.8) * fine
+    let grime = least4(hollow * much + near * wide, one) * all4(w.strong * holds)
+    let rubbed = if m.kind == SKIN { none } else { step(u.edge * much, 0.25, 0.85) * all4(w.strong) }
+    // Something new has soft shade, too.
+    let shade = step(one - u.open, 0.15, 0.9) * all4(0.5 + 0.5 * w.strong)
+    let (color, rough) = (ink.color, ink.rough)
+    if some_not {
+        // Paint and plastic are wiped clean. What is raw takes stains.
+        let stains = (if m.kind == 0 { 0.08 * old } else if m.kind == STONE || m.kind == BARK { 0.1 } else { 0.22 }) * w.strong * holds
+        if stains > 0.0 { color = deeper(color, step(wide, 0.35, 0.9) * all4(stains)) }
+        // Lighter, and still its own colour. Leather gets a shine there.
+        let lift = one + all4(0.55) * rubbed
+        color = Fours { x: color.x * lift + all4(0.012) * rubbed, y: color.y * lift + all4(0.01) * rubbed, z: color.z * lift + all4(0.008) * rubbed }
+        rough = rough + (fine - all4(0.5)) * all4(0.12 * step_of(w.strong, 0.15, 0.6) * holds) - rubbed * all4(if m.kind == LEATHER { 0.15 } else { 0.0 })
+        color = if m.kind == SKIN { darker(color, v3(0.86, 0.56, 0.48), shade * all4(0.4)) } else { deeper(color, shade * all4(0.3)) }
+        color = darker(deeper(color, least4(grime * all4(1.1), one)), v3(0.3, 0.25, 0.2), grime * grime * all4(0.45))
+    }
+    if some_metal {
+        // What sells metal is a long clean reflection, broken where hands and weather got to it: tarnish is dull more than dark.
+        // It comes and goes without an edge, and until a thing is old it takes the shine and leaves the colour: patches read as dirt.
+        let tarnish = step(clouds[2].at(u.p), 0.4 - 0.3 * w.amount, 1.2 - 0.3 * w.amount) * (one - rubbed) * all4(w.strong)
+        let c = ink.color
+        let grey = c.x * all4(0.3) + c.y * all4(0.59) + c.z * all4(0.11)
+        let faded = tarnish * all4(0.3 * old)
+        c = Fours { x: c.x + (grey - c.x) * faded, y: c.y + (grey - c.y) * faded, z: c.z + (grey - c.z) * faded }
+        c = darker(c, v3(0.42, 0.4, 0.37), tarnish * all4(0.06 + 0.3 * old)).each_by(one + all4(0.22) * rubbed)
+        // Metal has no soft light of its own to lose, so its shade is painted. On the rest the picture of how open a place is does
+        // most of it.
+        c = darker(darker(c, v3(0.4, 0.34, 0.3), shade * all4(0.45)), v3(0.16, 0.14, 0.12), grime * all4(0.82))
+        // Dents and pits: how light plays on something handled, more than what anyone sees of them.
+        let dents = clouds[3].at(u.p) * all4(w.big * w.strong * 0.0005)
+        color = either(is_metal, c, color)
+        rough = std.simd.f32x4.select(is_metal, (ink.rough + tarnish * all4(0.1)) * (one - all4(0.38) * rubbed), rough)
+        ink.high = std.simd.f32x4.select(is_metal, ink.high + dents, ink.high)
+    }
+    ink.color = color
+    ink.rough = kept4(rough + (all4(0.8) - rough) * grime * all4(0.85), 0.05, 1.0)
+    ink.metal = metal * (one - all4(0.5) * grime)
+    if glows > 0.0 {
+        // What glows stays clean.
+        let t = step(ink.glow.x + ink.glow.y + ink.glow.z, 0.0, 0.3)
+        let less = one - t
+        ink.color = Fours { x: ink.color.x * less + clean_color.x * t, y: ink.color.y * less + clean_color.y * t, z: ink.color.z * less + clean_color.z * t }
+        ink.rough = ink.rough * less + clean_rough * t
+        ink.metal = ink.metal * less + clean_metal * t
+        ink.high = ink.high * less + clean_high * t
+    }
+    ink
+}

@@ -24,15 +24,39 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
     v3(q.dot(s.x) * s.scale + half, q.dot(s.y) * s.scale + half, q.dot(s.z))
 }
 
+/// The part from `low` to `high` where `at + x * step` is 0 or more. `per` is one over `step`.
+@inline(always) priv fn narrowed(low: f64, high: f64, at: f64, step: f64, per: f64) -> (f64, f64) {
+    if step > 0.0 { (greater(low, 0.0 - at * per), high) } else if step < 0.0 { (low, lesser(high, 0.0 - at * per)) } else if at < 0.0 { (low, low - 1.0) } else { (low, high) }
+}
+
+/// Keeps the nearer of a row of depths and those of a slope, which starts at `z` and rises by `by` each step.
+@overflow(wrap) @inline(always) priv fn nearer(mut depth: [f32], z: f64, by: f64) {
+    let n = depth.len()
+    let k = 0u64
+    let four = std.simd.f32x4.from_array([0.0f32, by.to_f32(), (by * 2.0).to_f32(), (by * 3.0).to_f32()])
+    while k + 4 <= n {
+        let here = std.simd.f32x4.splat((z + k.to_f64() * by).to_f32()) + four
+        let had = std.simd.f32x4.load_slice(depth, k)
+        std.simd.f32x4.store_slice(std.simd.f32x4.select(had < here, here, had), mut depth, k)
+        k += 4
+    }
+    while k < n {
+        let here = (z + k.to_f64() * by).to_f32()
+        if here > depth[k] { depth[k] = here }
+        k += 1
+    }
+}
+
 /// Keeps the nearest depth of a triangle at the middle of each square it covers.
-@overflow(wrap) @inline(never) priv fn cover(mut depth: [f32], from: u64, size: u64, a: V3, b: V3, c: V3) {
-    let edge = size.to_f64()
-    let y0 = std.f64.clamp(std.f64.ceil(lesser(a.y, lesser(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
-    let y1 = std.f64.clamp(std.f64.ceil(greater(a.y, greater(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
-    if y0 >= y1 { return }
-    let x0 = std.f64.clamp(std.f64.ceil(lesser(a.x, lesser(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
-    let x1 = std.f64.clamp(std.f64.ceil(greater(a.x, greater(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
-    if x0 >= x1 { return }
+@overflow(wrap) @inline(never) priv fn cover(mut depth: [f32], from: u64, size: u64, at: Landed, bt: Landed, ct: Landed) {
+    let edge = size.to_i32()
+    let (y0, y1) = (std.num.max(std.num.min(at.y, std.num.min(bt.y, ct.y)), 0i32), std.num.min(std.num.max(at.y, std.num.max(bt.y, ct.y)), edge))
+    let (x0, x1) = (std.num.max(std.num.min(at.x, std.num.min(bt.x, ct.x)), 0i32), std.num.min(std.num.max(at.x, std.num.max(bt.x, ct.x)), edge))
+    if y0 >= y1 || x0 >= x1 { return }
+    cover_box(mut depth, from, size, at.p, bt.p, ct.p, x0.to_u64(), x1.to_u64(), y0.to_u64(), y1.to_u64())
+}
+
+@overflow(wrap) @inline(always) priv fn cover_box(mut depth: [f32], from: u64, size: u64, a: V3, b: V3, c: V3, x0: u64, x1: u64, y0: u64, y1: u64) {
     let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     if area.abs() < 1.0e-12 { return }
     let k = 1.0 / area
@@ -41,6 +65,10 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
     let vx = (a.y - b.y) * k
     let vy = (b.x - a.x) * k
     let gx = ux * (b.z - a.z) + vx * (c.z - a.z)
+    let broad = x1 - x0 > 8
+    // Where along a row each side is crossed, as shares of a step.
+    let per = v3(0.0, 0.0, 0.0)
+    if broad { per = v3(1.0 / ux, 1.0 / vx, 0.0 - 1.0 / (ux + vx)) }
     for y in y0..y1 {
         let py = y.to_f64() + 0.5 - a.y
         let px = x0.to_f64() + 0.5 - a.x
@@ -48,11 +76,22 @@ priv fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shad
         let v = px * vx + py * vy
         let z = a.z + u * (b.z - a.z) + v * (c.z - a.z)
         let row = from + y * size
+        if broad {
+            let n = (x1 - x0).to_f64()
+            let (low, high) = narrowed(0.0, n, u, ux, per.x)
+            let (low, high) = narrowed(low, high, v, vx, per.y)
+            let (low, high) = narrowed(low, high, 1.0 - u - v, 0.0 - ux - vx, per.z)
+            let first = std.f64.ceil(low)
+            let last = lesser(std.f64.floor(high) + 1.0, n)
+            if first < last { nearer(mut depth[(row + x0 + first.to_u64())..(row + x0 + last.to_u64())], z + first * gx, gx) }
+            continue
+        }
         for x in x0..x1 {
-            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
-                let zz = z.to_f32()
-                if zz > depth[row + x] { depth[row + x] = zz }
-            }
+            // Whether it is inside can't be foretold, so nothing waits for it.
+            let had = depth[row + x]
+            let zz = z.to_f32()
+            let here = if lesser(lesser(u, v), 1.0 - u - v) >= 0.0 { zz } else { -1.0e30f32 }
+            depth[row + x] = if here > had { here } else { had }
             u = u + ux
             v = v + vx
             z = z + gx
@@ -98,6 +137,8 @@ struct Tri { a: V3, ab: V3, ac: V3, na: V3, nb: V3, nc: V3, ca: V3, cb: V3, cc: 
 
 /// The way the surface faces where a normal map leans it: red toward where u grows, green toward where v grows, blue straight out.
 priv fn Tri.bent(t: Tri, n: V3, map: V3) -> V3 {
+    // Nearly straight out, as most of a surface without grain is.
+    if (map.x - 0.502).abs() < 0.0025 && (map.y - 0.502).abs() < 0.0025 { return n }
     let (u1, v1, u2, v2) = (t.uv[2] - t.uv[0], t.uv[3] - t.uv[1], t.uv[4] - t.uv[0], t.uv[5] - t.uv[1])
     let turn = if u1 * v2 - u2 * v1 < 0.0 { -1.0 } else { 1.0 }
     let along = t.ab.mul(v2 * turn).sub(t.ac.mul(v1 * turn))
@@ -193,7 +234,13 @@ pub fn Holes.none() -> Holes { Holes { of: [], uv: [], pictures: [] } }
 
 /// Bytes that came four to a number.
 @overflow(wrap) @inline(never) priv fn unpack(words: [i32], mut to: [u8]) {
-    for k in 0..words.len() {
+    let four = words.len() / 4 * 4
+    let k = 0u64
+    while k < four {
+        std.simd.i32x4.store(std.simd.i32x4.load_slice(words, k), mut to, k * 4)
+        k += 4
+    }
+    for k in four..words.len() {
         let w = words[k].to_u32()
         to[k * 4] = w.to_u8()
         to[k * 4 + 1] = (w >> 8).to_u8()
@@ -361,7 +408,7 @@ pub struct Landed { p: V3, x: i32, y: i32 }
         let (a, b, c) = (at[m.corners[tri[t * 3]]], at[m.corners[tri[t * 3 + 1]]], at[m.corners[tri[t * 3 + 2]]])
         // Most triangles are so small on the map that they lie between the middles of its squares.
         if a.x == b.x && a.x == c.x || a.y == b.y && a.y == c.y { continue }
-        if holes.of.len() > 0 && holes.of[t] != NONE { cover_cut(mut depth, start, size, a.p, b.p, c.p, holes.uv[t], holes.pictures[holes.of[t]]) } else { cover(mut depth, start, size, a.p, b.p, c.p) }
+        if holes.of.len() > 0 && holes.of[t] != NONE { cover_cut(mut depth, start, size, a.p, b.p, c.p, holes.uv[t], holes.pictures[holes.of[t]]) } else { cover(mut depth, start, size, a, b, c) }
     }
 }
 
@@ -849,7 +896,7 @@ priv fn tones() -> Vec<f64> {
         let pa = sun.of(t.a)
         let pb = sun.of(b)
         let pc = sun.of(c)
-        if looks[t.look].cut { cover_cut(mut sun.depth, 0, SUN, pa, pb, pc, t.uv, pictures[looks[t.look].picture - 1].solid) } else { cover(mut sun.depth, 0, SUN, pa, pb, pc) }
+        if looks[t.look].cut { cover_cut(mut sun.depth, 0, SUN, pa, pb, pc, t.uv, pictures[looks[t.look].picture - 1].solid) } else { cover(mut sun.depth, 0, SUN, landed(pa), landed(pb), landed(pc)) }
         let cell = CELL.to_f64()
         let x0 = greater(lesser(pa.x, lesser(pb.x, pc.x)) - 4.0, 0.0) / cell
         let x1 = (greater(pa.x, greater(pb.x, pc.x)) + 4.0) / cell
@@ -1267,6 +1314,14 @@ struct Steps { ux: simd<f64, 2>, uy: simd<f64, 2>, vx: simd<f64, 2>, vy: simd<f6
     Steps { ux: x * std.simd.f64x2.splat(ux), uy: y * std.simd.f64x2.splat(uy), vx: x * std.simd.f64x2.splat(vx), vy: y * std.simd.f64x2.splat(vy), gx: x * std.simd.f64x2.splat(gx), gy: y * std.simd.f64x2.splat(gy) }
 }
 
+/// How near two samples of a pixel are, where they lie inside: nearer is larger, and nothing seen is as far as 0. Outside it is -1.
+@inline(always) priv fn Steps.near(o: Steps, u: simd<f64, 2>, v: simd<f64, 2>, z: simd<f64, 2>) -> simd<f64, 2> {
+    let su = u + o.ux + o.uy
+    let sv = v + o.vx + o.vy
+    let zero = std.simd.f64x2.splat(0.0)
+    std.simd.f64x2.select((zero <= su) & (zero <= sv) & (su + sv <= std.simd.f64x2.splat(1.0)), z + o.gx + o.gy, std.simd.f64x2.splat(-1.0))
+}
+
 /// The same for a triangle whose picture cuts it out, one sample at a time.
 @overflow(wrap) @inline(never) priv fn mark_cut(mut depth: [f32], mut seen: [u32], size: u64, a: V3, b: V3, c: V3, id: u32, uv: [f64; 6], p: Solid) {
     let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
@@ -1315,6 +1370,18 @@ struct Steps { ux: simd<f64, 2>, uy: simd<f64, 2>, vx: simd<f64, 2>, vy: simd<f6
     let gy = uy * (b.z - a.z) + vy * (c.z - a.z)
     let edges: [(V3, V3); 3] = [(a, b), (b, c), (c, a)]
     let steps = [Steps.of(0, ux, uy, vx, vy, gx, gy), Steps.of(2, ux, uy, vx, vy, gx, gy)]
+    // From which `u` and `v` at its corner on a whole pixel is inside.
+    let least_u = greater(0.0 - lesser(ux, 0.0) - lesser(uy, 0.0), 0.0)
+    let least_v = greater(0.0 - lesser(vx, 0.0) - lesser(vy, 0.0), 0.0)
+    let most_w = 1.0 - greater(ux + vx, 0.0) - greater(uy + vy, 0.0)
+    let slopes = std.simd.f32x4.from_array([(DX[0] * gx + DY[0] * gy).to_f32(), (DX[1] * gx + DY[1] * gy).to_f32(), (DX[2] * gx + DY[2] * gy).to_f32(), (DX[3] * gx + DY[3] * gy).to_f32()])
+    let ids = std.simd.u32x4.splat(id)
+    // How far each side goes across for each row.
+    let runs: [f64; 3] = [0.0, 0.0, 0.0]
+    for e in 0..3u64 {
+        let (p, q) = edges[e]
+        if (q.y - p.y).abs() >= 1.0e-9 { runs[e] = (q.x - p.x) / (q.y - p.y) }
+    }
     for y in y0..y1 {
         // The part of the row between the triangle's sides.
         let top = y.to_f64()
@@ -1325,7 +1392,7 @@ struct Steps { ux: simd<f64, 2>, uy: simd<f64, 2>, vx: simd<f64, 2>, vy: simd<f6
             let l = greater(lesser(p.y, q.y), top)
             let h = lesser(greater(p.y, q.y), top + 1.0)
             if l > h { continue }
-            let run = if (q.y - p.y).abs() < 1.0e-9 { 0.0 } else { (q.x - p.x) / (q.y - p.y) }
+            let run = runs[e]
             let xl = if run == 0.0 { p.x } else { p.x + (l - p.y) * run }
             let xh = if run == 0.0 { q.x } else { p.x + (h - p.y) * run }
             left = lesser(left, lesser(xl, xh))
@@ -1341,22 +1408,22 @@ struct Steps { ux: simd<f64, 2>, uy: simd<f64, 2>, vx: simd<f64, 2>, vy: simd<f6
             let v = std.simd.f64x2.splat(px * vx + py * vy)
             let z = std.simd.f64x2.splat(a.z + px * gx + py * gy)
             let at = (y * size + x) * 4
-            for pair in 0..2u64 {
-                let o = steps[pair]
-                let su = u + o.ux + o.uy
-                let sv = v + o.vx + o.vy
-                // Nearer is larger, and nothing seen is as far as 0.
-                let out = std.simd.f64x2.splat(-1.0)
-                let zero = std.simd.f64x2.splat(0.0)
-                let zz = std.simd.f64x2.select(zero <= su, std.simd.f64x2.select(zero <= sv, std.simd.f64x2.select(su + sv <= std.simd.f64x2.splat(1.0), z + o.gx + o.gy, out), out), out)
-                for q in 0..2u64 {
-                    let near = std.simd.f64x2.lane(zz, q).to_f32()
-                    if near > depth[at + pair * 2 + q] {
-                        depth[at + pair * 2 + q] = near
-                        seen[at + pair * 2 + q] = id
-                    }
-                }
+            let (u0, v0) = (px * ux + py * uy, px * vx + py * vy)
+            if u0 >= least_u && v0 >= least_v && u0 + v0 <= most_w {
+                // All four lie inside.
+                let here = std.simd.f32x4.splat((a.z + px * gx + py * gy).to_f32()) + slopes
+                let had = std.simd.f32x4.load_slice(depth, at)
+                let on = had < here
+                std.simd.f32x4.store_slice(std.simd.f32x4.select(on, here, had), mut depth, at)
+                std.simd.u32x4.store_slice(std.simd.u32x4.select(on, ids, std.simd.u32x4.load_slice(seen, at)), mut seen, at)
+                continue
             }
+            let (first, last) = (steps[0].near(u, v, z), steps[1].near(u, v, z))
+            let here = std.simd.f32x4.from_array([std.simd.f64x2.lane(first, 0).to_f32(), std.simd.f64x2.lane(first, 1).to_f32(), std.simd.f64x2.lane(last, 0).to_f32(), std.simd.f64x2.lane(last, 1).to_f32()])
+            let had = std.simd.f32x4.load_slice(depth, at)
+            let on = had < here
+            std.simd.f32x4.store_slice(std.simd.f32x4.select(on, here, had), mut depth, at)
+            std.simd.u32x4.store_slice(std.simd.u32x4.select(on, ids, std.simd.u32x4.load_slice(seen, at)), mut seen, at)
         }
     }
 }

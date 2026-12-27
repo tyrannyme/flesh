@@ -62,7 +62,7 @@ struct Lies { u: f64, v: f64, sx: f64, sy: f64, qx: f64, qy: f64 }
     (px * l.sx + py * l.sy, px * l.qx + py * l.qy)
 }
 /// The same for a pixel by its number in the picture.
-@overflow(wrap) @inline(always) priv fn Lies.under(l: Lies, k: u32, size: u64) -> (f64, f64) {
+@overflow(wrap) @inline(always) pub fn Lies.under(l: Lies, k: u32, size: u64) -> (f64, f64) {
     let wide = size.to_u32()
     let y = k / wide
     l.at((k - y * wide).to_u64(), y.to_u64())
@@ -78,7 +78,7 @@ struct Lies { u: f64, v: f64, sx: f64, sy: f64, qx: f64, qy: f64 }
 @derive(Copy)
 struct Three { a: V3, b: V3, c: V3 }
 @inline(always) priv fn three(a: V3, b: V3, c: V3) -> Three { Three { a: a, b: b.sub(a), c: c.sub(a) } }
-@inline(always) priv fn Three.at(t: Three, s: f64, q: f64) -> V3 { v3(t.a.x + t.b.x * s + t.c.x * q, t.a.y + t.b.y * s + t.c.y * q, t.a.z + t.b.z * s + t.c.z * q) }
+@inline(always) pub fn Three.at(t: Three, s: f64, q: f64) -> V3 { v3(t.a.x + t.b.x * s + t.c.x * q, t.a.y + t.b.y * s + t.c.y * q, t.a.z + t.b.z * s + t.c.z * q) }
 
 /// All that changes evenly over a triangle. Pixels beside each other mostly lie on one, so it is made once for all of them.
 @derive(Copy)
