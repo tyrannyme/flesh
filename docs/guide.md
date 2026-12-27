@@ -12,8 +12,8 @@ const back = box(0.46, 0.46, 0.04).round(0.018).tilt(-8).on(seat, 0.01).back(0.2
 export default finish({ seat, legs, back }, 0.4);
 ```
 
-`flesh chair.ts` writes `chair.glb` and `chair.png`: the model from the front, the side, the back and above. It prints
-the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
+`flesh chair.ts` writes `chair.glb` and `chair.png`: the model from the front and a little to one side, from the right, from
+the back and from above. It prints the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.**
 
 Parts that all stand apart are a kit. Its picture shows each piece on its own, from the front and then from the back.
@@ -34,8 +34,9 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
   one leg and two moved copies.
 - Export the parts by name. Names become the parts of the file, and `{ arm: { hand, sleeve } }` puts parts inside a part.
   Give a part of its own to whatever a game moves, hides or swaps. Everything else can be joined.
-- `.pivot(x, y, z)` says where a game or a clip turns a part: a lid at its hinge. It moves nothing in the script. Without it, that is
-  where the part was made. To pose a part in the script, use `.turn(axis, degrees, about)`: `join(sleeve, hand).turn("z", 25, shoulder)`.
+- `.pivot(x, y, z)` says where a game or a clip turns a part: a lid at its hinge. It moves nothing in the script. Without it, a
+  part turns around the origin it was made on, which moved along with it: for a box, its middle. So a lid or a handle needs a `.pivot`,
+  and a wheel doesn't. The printed line of each part says where it `turns at`. To pose a part in the script, use `.turn(axis, degrees, about)`: `join(sleeve, hand).turn("z", 25, shoulder)`.
 - The same script always gives the same file. `Math.random` is refused: `const chance = random(7)`, then `chance()` gives
   numbers from 0 to 1.
 
@@ -49,8 +50,8 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `cone(radius, height, top?, sides?)` | a cone, or a bucket with a `top` radius |
 | `rod(length, radius, sides?)` | an upright bar |
 | `rod(from, to, radius, sides?)` | a bar between two points |
-| `ring(radius, thick, sides?)` | a ring lying flat. `.tilt(90)` stands it up |
-| `tube(points, radius, sides?, { smooth, closed, up, outline })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[across, up]` pairs make it flat: straps, leaves. An `outline` of `[x, y]` points makes a rail or a moulding |
+| `ring(radius, thick, sides?)` | a ring lying flat. `radius` goes to the middle of the bar, and `thick` is all the way across it, twice what a `rod` or `tube` takes. `.tilt(90)` stands it up |
+| `tube(points, radius, sides?, { smooth, closed, up, outline })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[across, up]` pairs make it flat: straps, leaves. An `outline` of `[x, y]` points makes a rail or a moulding. The ends are closed and flat: let the last radius run small for a soft tip |
 | `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one |
 | `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
 | `star(points, radius, inner, depth)` | a star seen from the front |
@@ -64,6 +65,8 @@ they don't match. Which way around they go doesn't matter. The ends are closed; 
 sail, and `{ closed: true }` joins the last ring to the first, for a tyre.
 
 ```ts
+import { curve, loft, type Point } from "flesh";
+
 const rib = (z: number, wide: number, keel: number, side: number): Point[] =>
   curve([[-wide, side, z], [-wide * 0.7, keel + 0.1, z], [0, keel, z], [wide * 0.7, keel + 0.1, z], [wide, side, z]], 3);
 const hull = loft([ // a boat, solid
@@ -85,7 +88,7 @@ smooth line through a few points, for the outline of a `plate`, a `lathe` or a `
 | `.tilt(degrees)`, `.spin(degrees)`, `.lean(degrees)` | the top toward the front, around Y counter-clockwise from above, the top to the right |
 | `.turn(axis, degrees, about?)` | around `"x"`, `"y"`, `"z"` or any `[x, y, z]`, through the origin or through the point `about`: `arm.turn("z", 25, shoulder)` |
 | `spot.onto(cap, [x, y], out?)` | laid on the surface of `cap` where you see `x`, `y` from the front, and bent to follow it: spots, eyes, badges, patches, buttons. `[x, y, z]` is the place nearest to that point, for the back and the top. Make it around the origin with its front to +Z |
-| `belly.near([x, y], out?)` | that point of its surface, `out` above it. A list of points gives a list: `tube(belly.near(points), 0.01)` is a strap |
+| `belly.near([x, y], out?)` | that point of its surface, `out` above it: `[x, y]` as you see it from the front, `[x, y, z]` the nearest place. A list of points gives a list: `tube(belly.near(points), 0.01)` is a strap. Draw with `[x, y]`, as a line held away from the surface shrinks on its way to the nearest place |
 | `.scale(x, y?, z?)` | bigger or smaller |
 
 Turning and scaling happen around the origin, not around the shape. So **turn first, move after**: `.lean(20).up(1)`.
@@ -96,20 +99,20 @@ Turning and scaling happen around the origin, not around the shape. So **turn fi
 `.mirror("x")` keeps it and adds its mirror image: build the right side once. `.flip("x")` is the mirror image alone, for a left arm
 that is a part of its own. `.corners(width, depth)` puts four at the
 corners of a rectangle. `.around(count)` makes a ring around the Y axis: move it out first. `.row(count, [x, y, z])` is a
-row with that step. `join(a, b, …)` puts shapes together as one. `each(parts, (shape, name) => …)` changes every part.
+row with that step, centred on where the shape was: `.row(3, [2, 0, 0])` puts them at -2, 0 and 2. `join(a, b, …)` puts shapes together as one. `each(parts, (shape, name) => …)` changes every part.
 
 ## Form
 
 | Write | Get |
 | --- | --- |
-| `.round(radius, steps?)` | soft edges, wherever faces meet at more than 40 degrees |
+| `.round(radius, steps?)` | soft edges, wherever faces meet at more than 40 degrees. Where there is no room for the radius, less |
 | `.chamfer(width)` | cut edges |
 | `a.cut(b, …)` | a without b: holes, slots, a hollow. Let b stick out, so no thin skin is left |
 | `a.union(b, …)` | one closed solid, without the walls inside |
 | `a.keep(b, …)` | only where both are |
 | `.taper(top)` | narrower toward the top, to that share of its width |
-| `.twist(degrees)` | the top turned. Needs rings along its height |
-| `.move(([x, y, z]) => [x, y, z])` | any bend you can write |
+| `.twist(degrees)` | the top turned. Needs rings along its height: `box(1, 2, 1).subdivide(3, 1).twist(90)` |
+| `.move(([x, y, z]) => [x, y, z])` | any bend you can write. To shift a shape, `.at` or `.up` |
 | `.subdivide(times?, sharp?)` | a soft body from a few coarse rings or a pushed box, a little smaller. `([x, y, z]) => (y < 0 ? 1 : 0)` keeps the edges there sharp, 0.5 half. `.subdivide(2, 1)` keeps them all: the same form, with points to bend |
 | `.remesh(size)` | one new skin of even squares: overlapping parts grow together. Do it before pictures |
 | `.relax(times?)` | bumps evened out. Needs many points, as `.remesh` gives |
@@ -168,7 +171,7 @@ export default finish({ body, door, glass, handle }, 0.4);
 `finish` paints the whole model in one picture: the grain of every part, soft shade where little light comes, and wear. The number is
 how much wear: 0 is new, 0.3 looked after, 0.5 used, 0.8 old. Wear is grime in corners and where parts meet, edges rubbed lighter, dirt near
 the ground, and dull spots on metal. Glass and what glows stay clean. `{ size: 512 }` makes a smaller picture for a small prop,
-and `{ seed: 3 }` moves the blotches. It comes last, after colour and paint. Leave it out only where the brief wants flat colour,
+and `{ seed: 3 }` moves the blotches. It comes after all colour and paint, and only `moving` goes around it. Leave it out only where the brief wants flat colour,
 such as a sign.
 
 All parts share that one picture, so what `.paint(f, 1024)` drew on one part is drawn again with the pixels that part gets. Where small
@@ -194,8 +197,7 @@ grain, scratches, stitches, hammered steel. A thousandth of the model's size is 
 `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
 (1 out in the open, 0 deep inside), `rough` and `metal`. `mix(a, b, amount)` blends two
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1. `here.material.name` says what is being painted, and
-`paint(model, f, 1024)` paints all the parts of a model in one picture. Join what belongs together first, colour its parts, and
-paint once: one picture for a whole prop is best. Keep it quiet: broad, soft changes read better in a game than speckles.
+`paint(model, f, 1024)` paints all the parts of a model in one picture. Keep it quiet: broad, soft changes read better in a game than speckles.
 Paint a marking with a hard switch, `y > 0.3 ? "#e8762c" : "#fff4e0"`: its edge is smoothed for you, and a blend of your own only blurs
 it. What stands out or cuts in is a shape, laid on with `.onto()`: the cuts in a loaf, a badge.
 
@@ -207,7 +209,18 @@ Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens al
 
 ## Moving
 
-`moving` gives a model bones, and clips that a game plays by name. Colour, paint and `finish` come first.
+`moving` gives a model clips that a game plays by name. Colour, paint and `finish` come first. A clip moves parts:
+
+```ts
+const lid = box(1, 0.1, 0.7).on(chest, 0.01).pivot(0, 0.5, -0.33); // its hinge, a little in from the back
+
+export default moving(finish({ chest, lid }, 0.3), {
+  clips: { open: { lid: { 0: {}, 0.8: { turn: [-100, 0, 0] } } } }, // at each second, how far it is from how it was made
+});
+```
+
+`turn` is in degrees around x, y and z. Around x, more than 0 takes the top toward the front, around y it is counter-clockwise from
+above, and around z the top goes to the left. What bends needs bones:
 
 ```ts
 export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wand: wand.follow("handR") }, 0.3), {
@@ -217,7 +230,7 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
     handR: { to: [0.46, 0.58, 0], on: "upperR" },                      // starts where upperR ends
   },
   clips: {
-    wave: { // at each second, how far it is from how it was made
+    wave: {
       upperR: { 0: {}, 0.4: { turn: [0, 0, 100] }, 1.6: { turn: [0, 0, 100] }, 2: {} },
       handR: { 0.4: {}, 0.7: { turn: [0, 0, 50] }, 1: {}, 1.3: { turn: [0, 0, 50] }, 1.6: {} },
       eyes: { 0.9: {}, 1: { blink: 1 }, 1.1: {} },
@@ -227,8 +240,7 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 });
 ```
 
-- A pose has `move` (metres), `turn` (degrees around x, y and z) and `scale`. A bone turns around its `from`, and takes what hangs
-  on it along. Without bones, clips move parts: a lid turns around its `.pivot`.
+- A pose has `move` (metres), `turn` and `scale`. A bone turns around its `from`, and takes what hangs on it along.
 - Every point follows the bones near it. A limb needs a few rings of points around each joint to bend. `sword.follow("handR")` holds
   a part stiffly to one bone, and `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say.
 - `eyes.morph("blink", ([x, y, z]) => [x, 1.4 + (y - 1.4) * 0.1, z])` gives a shape another form, for a clip to turn on from 0 to 1.
@@ -242,10 +254,10 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   then add detail. Push proportions a little further than life.
 - **One idea of its own.** What does nobody else's have? A sign whose top edge rises like a loaf, a lamp that leans, a hat worn too low.
   One such choice in the big forms does more than ten small details.
-- **No bare boxes.** Real things have soft edges: `.round()` nearly everything, by 2 to 8% of its thickness. A sharp edge
+- **No bare boxes.** Real things have soft edges: `.round()` nearly everything, by a tenth to a third of its thickness. A sharp edge
   is a choice.
 - **Parts go into each other.** Sink them a little. Nothing floats, nothing only touches, and nothing lies flush: two
-  surfaces in one plane flicker in a game. Let one stand out or sit back by about a 400th of the model's size, 5 mm on a chair.
+  surfaces in one plane flicker in a game. Let one stand out or sit back by about a 400th of the model's size, 3 mm on a chair.
 - **Three sizes of detail:** one or two big forms, some middle ones, a few small ones where the eye should land. Leave
   calm places between them.
 - **Show how it is made, once.** The few fittings that explain it: a hinge pin, a latch and its catch, a lip where a lid sits. Leave the

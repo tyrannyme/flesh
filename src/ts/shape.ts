@@ -131,6 +131,7 @@ export function linear(color: Color): readonly [number, number, number, number] 
 }
 
 function need(call: string, name: string, x: number, least = -Infinity): number {
+  if (Array.isArray(x)) throw new Error(`${call}: ${name} is a list. Write the numbers one by one: .${call}(${x.join(", ")}).`);
   if (typeof x !== "number" || !Number.isFinite(x)) throw new Error(`${call}: ${name} is ${x}. It must be a number.`);
   if (x < least) throw new Error(`${call}: ${name} is ${x}. It must be ${least === 0 ? "0 or more" : `at least ${least}`}.`);
   return x;
@@ -211,6 +212,7 @@ export class Shape {
 
   /** Every point through `f`. The shape keeps its faces. */
   move(f: (p: Point) => Point): Shape {
+    if (typeof f !== "function") throw new Error("move: it takes a function of a point, to bend a shape: .move(([x, y, z]) => [x, y + x * x, z]). To shift all of it, write .at(0, 1, 0), or .up(1).");
     const { co } = this.mesh;
     const next = new Float64Array(co.length);
     for (let i = 0; i < co.length; i += 3) {
@@ -287,18 +289,20 @@ export class Shape {
   /** Stands it on the ground. */
   stand = () => this.up(-this.bounds.low[1]);
 
-  #beside(axis: 0 | 1 | 2, high: boolean, other: Shape, sink: number): Shape {
+  #beside(name: string, axis: 0 | 1 | 2, high: boolean, other: Shape, sink: number): Shape {
+    if (!(other instanceof Shape)) throw new Error(`${name}: it takes the shape to go against, as in lid.on(box). For a place, write .at(x, y, z).`);
+    need(name, "sink", sink);
     const to: [number, number, number] = [0, 1, 2].map((a) => other.middle[a]! - this.middle[a]!) as never;
     to[axis] = high ? other.bounds.high[axis] - this.bounds.low[axis] - sink : other.bounds.low[axis] - this.bounds.high[axis] + sink;
     return this.at(...to);
   }
   /** Rests it on top of another shape, over its middle. `sink` pushes it in, so no gap shows. */
-  on = (other: Shape, sink = 0) => this.#beside(1, true, other, sink);
-  under = (other: Shape, sink = 0) => this.#beside(1, false, other, sink);
-  rightOf = (other: Shape, sink = 0) => this.#beside(0, true, other, sink);
-  leftOf = (other: Shape, sink = 0) => this.#beside(0, false, other, sink);
-  inFrontOf = (other: Shape, sink = 0) => this.#beside(2, true, other, sink);
-  behind = (other: Shape, sink = 0) => this.#beside(2, false, other, sink);
+  on = (other: Shape, sink = 0) => this.#beside("on", 1, true, other, sink);
+  under = (other: Shape, sink = 0) => this.#beside("under", 1, false, other, sink);
+  rightOf = (other: Shape, sink = 0) => this.#beside("rightOf", 0, true, other, sink);
+  leftOf = (other: Shape, sink = 0) => this.#beside("leftOf", 0, false, other, sink);
+  inFrontOf = (other: Shape, sink = 0) => this.#beside("inFrontOf", 2, true, other, sink);
+  behind = (other: Shape, sink = 0) => this.#beside("behind", 2, false, other, sink);
 
   /** Lays it on the surface of another shape, bent to follow it: a spot on a dome, an eye on a face, a badge, a patch, a buckle.
    * Make it around the origin with its front to +Z. What is at the origin goes to `place`: `[x, y]` is what you see there from the
@@ -359,6 +363,7 @@ export class Shape {
   lean = (degrees: number) => this.turn("z", -degrees);
 
   scale(x: number, y = x, z = x): Shape {
+    need("scale", "x", x), need("scale", "y", y), need("scale", "z", z);
     if (!x || !y || !z) throw new Error(`scale(${x}, ${y}, ${z}) would flatten the shape. Every number must be other than 0.`);
     return this.matrix([x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0]);
   }
@@ -395,6 +400,7 @@ export class Shape {
   /** `count` of it in a row centred where it is, `step` apart. */
   row(count: number, step: Point): Shape {
     need("row", "count", count, 1);
+    if (!Array.isArray(step) || step.length !== 3) throw new Error(`row: the step is ${JSON.stringify(step)}. Say how far apart they are as [x, y, z]: .row(${count}, [${typeof step === "number" ? step : 1}, 0, 0]).`);
     return join(
       ...Array.from({ length: count }, (_, i) => {
         const k = i - (count - 1) / 2;
@@ -576,6 +582,7 @@ export class Shape {
   }
   /** One colour, or a fade from the bottom to the top through several. */
   color(...colors: [Color, ...Color[]]): Shape {
+    if (this.mesh.starts.length > 1 && this.#made(0).shaded) throw new Error("color: this has its picture already, painted or finished, and a colour would only darken that. Colour it first, then paint it, and finish it last.");
     const stops = colors.map(linear);
     if (stops.length === 1) return this.#paint(() => stops[0]!);
     const { low } = this.bounds;

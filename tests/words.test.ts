@@ -6,6 +6,7 @@ import { glb } from "../src/ts/glb.ts";
 import { linear, type Shape } from "../src/ts/shape.ts";
 import { check, kitOf } from "../src/ts/check.ts";
 import { pieces } from "../src/ts/picture.ts";
+import { explain } from "../src/ts/help.ts";
 import { partsOf } from "../src/ts/script.ts";
 
 test("a curve goes through its points, and a smooth tube keeps its thickness", () => {
@@ -96,4 +97,16 @@ test("a material nobody named is called by what it is", () => {
   assert.equal(name(s.color("#b5402a")), "Paint");
   assert.equal(name(s.metal()), "Metal");
   assert.equal(name(finish(s.color("#b5402a"))), "Paint");
+});
+
+test("a wrong guess says what to write instead, and never passes in silence", () => {
+  const s = box(1, 1, 1) as any;
+  assert.throws(() => s.scale([1, 2, 1]), /\.scale\(1, 2, 1\)/);
+  assert.throws(() => s.at([1, 2, 3]), /\.at\(1, 2, 3\)/);
+  assert.throws(() => s.row(3, 2), /\.row\(3, \[2, 0, 0\]\)/);
+  assert.throws(() => s.move(0, 1, 0), /\.at\(0, 1, 0\)/);
+  assert.throws(() => s.on([0, 1, 0]), /on: it takes the shape/);
+  assert.throws(() => finish(s.color("#8a5a34").wood()).color("#ff0000"), /Colour it first/);
+  assert.match(explain(new SyntaxError("The requested module 'flesh' does not provide an export named 'union'")), /a\.union\(b\)/);
+  assert.match(explain(new SyntaxError("The requested module 'flesh' does not provide an export named 'sphere'")), /ball\(radius\)/);
 });

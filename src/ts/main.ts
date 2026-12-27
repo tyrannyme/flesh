@@ -13,6 +13,11 @@ for (const flag of ["--only", "--at", "--from", "--beside"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
+const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help");
+if (stray) {
+  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside and --facts. For another view, --from front,left,above.`);
+  process.exit(1);
+}
 const file = args.find((a) => !a.startsWith("-"));
 if (!file || args.includes("--help")) {
   console.log(`flesh: a script in, a model out.
