@@ -194,18 +194,19 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         ink.rough = ink.rough + (0.5 - pebble) * 0.1
         ink.high = ink.high + long * (0.04 * pebble - 0.08 * crease)
     } else if kind == CLOTH {
-        // Threads over and under each other, seen from the side that the surface faces.
-        let long = greater(w.big * 0.002, w.fine * 2.6)
+        // Threads over and under each other, seen from the side that the surface faces. They are a hint
+        // and no more: drawn strong enough to count, they look like scales. That it has no shine is what tells it from rubber.
+        let long = greater(w.big * 0.0028, w.fine * 2.6)
         let q = at.mul(1.0 / long)
         let n = v3(u.n.dot(own.side).abs(), u.n.dot(own.thin).abs(), u.n.dot(own.long).abs())
         let much = v3(n.x * n.x * n.x, n.y * n.y * n.y, n.z * n.z * n.z)
         let (a, b, c) = (wave(q.x), wave(q.y), wave(q.z))
-        // Where a picture is too coarse for threads as fine as cloth has, they would look like a net.
-        let fine = 1.0 - step(long, w.big * 0.001, w.big * 0.0024)
+        // On a small part of a large thing they would look like a net.
+        let fine = 0.4 * (1.0 - step(long, own.wide * 0.02, own.wide * 0.05))
         let weave = 0.5 + 0.5 * fine * (b * c * much.x + a * c * much.y + a * b * much.z) / greater(much.x + much.y + much.z, 1.0e-6)
         let slack = clouds[5].at(at.add(far).mul(1.0 / (w.big * 0.11)))
         color = deeper(color, 0.3 * (1.0 - weave) + 0.22 * slack)
-        ink.rough = greater(ink.rough, 0.75)
+        ink.rough = greater(ink.rough, 0.92)
         ink.high = ink.high + long * 0.12 * (weave - 0.5) - w.big * 0.004 * slack
     } else if kind == STONE {
         let long = greater(w.big * 0.012, w.fine * 3.0)
