@@ -65,6 +65,11 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   const said: string[] = [];
   const more = (list: string[], what: string) => said.push(...list.slice(0, 4), ...(list.length > 4 ? [`${list.length - 4} more ${what}.`] : []));
 
+  for (const { name } of all) {
+    const own = name.slice(name.lastIndexOf(".") + 1);
+    if (/^socket(_|$)/i.test(own)) said.push(`${name} is a shape, but games read a name that begins with socket as an empty place to put things. Call it something else, such as holder.`);
+  }
+
   const air: string[] = [];
   for (let k = 0; k < loose; k++) {
     const [pieces, of, near] = [r.int(), part(r.int()), r.int()];

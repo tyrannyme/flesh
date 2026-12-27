@@ -142,3 +142,8 @@ test("what a part is made of stays under its paint until it is finished", () => 
   assert.ok(tones(painted) > tones(box(0.2, 1, 0.05).color("#8a5a34")) * 2, `${tones(painted)}`);
   assert.equal(kinds[finish(painted, 0).mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!.kind, undefined);
 });
+
+test("a shape with a name that games read as a place is reported", () => {
+  const said = (name: string) => check(partsOf({ [name]: box(1, 1, 1) })).notes.filter((n) => /empty place/.test(n)).length;
+  assert.deepEqual(["socket", "socket_grip", "sockets", "holder"].map(said), [1, 1, 0, 0]);
+});
