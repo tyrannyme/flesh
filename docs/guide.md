@@ -401,7 +401,7 @@ What gave earlier figures away, and what to do instead:
   `Chest: { turn: [0, 4, -9] }` tilt the shoulders the other way. The other foot goes ahead and out. Turn and tip the head toward what the hands do, and let
   `look` take the eyes there. No two limbs do the same: one hand holds the pot, the other rests on the hip. Feet, and a robe's hem, stay down if they follow "Root", too.
 - **Too many small bits.** A robe, a belt and a beard are enough. What nobody would miss from across a room, leave out.
-- **No idea of its own.** Who is it, and what is it doing right now? `examples/gardener.ts` wears his flowerpot and waters the seedling on his own head.
+- **No idea of its own.** Who is it, and what is it doing right now? The gardener wears his flowerpot and waters the seedling on his own head: `flesh guide gardener` prints his whole script.
   Read it whole before your first figure: a head from `blend`, a can held by `hand` and `reach`, a face that changes in the clip, drops, a plant that wilts, in 14,600 triangles.
 - **Gloss all over.** `.cloth()` and `.skin()` on nearly everything. Only the eyes shine.
 

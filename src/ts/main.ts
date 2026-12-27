@@ -28,6 +28,7 @@ if (!file || args.includes("--help")) {
   flesh old.glb --facts  what CatKit's automatic checks need to know of a finished model, as JSON
   flesh guide        every word a script can use
   flesh guide moving how to move a Blender script
+  flesh guide chair  a script to learn from. There are chair, bevels and gardener, a figure that moves
 
   --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
                        say it again for each place you want to see: one run shows them all
@@ -39,12 +40,13 @@ if (!file || args.includes("--help")) {
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
 }
 if (file === "guide") {
-  const which = args[args.indexOf(file) + 1] ?? "guide";
-  if (which !== "guide" && which !== "moving") {
-    console.error(`There is no guide "${which}". There are two: flesh guide, and flesh guide moving.`);
+  const which = path.basename(args[args.indexOf(file) + 1] ?? "guide").replace(/\.(ts|md)$/, "");
+  const examples = fs.readdirSync(new URL("../../examples/", import.meta.url)).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3)).sort();
+  if (which !== "guide" && which !== "moving" && !examples.includes(which)) {
+    console.error(`There is no guide "${which}". There are flesh guide, flesh guide moving, and scripts to learn from: ${examples.map((e) => `flesh guide ${e}`).join(", ")}.`);
     process.exit(1);
   }
-  process.stdout.write(fs.readFileSync(new URL(`../../docs/${which}.md`, import.meta.url), "utf8"));
+  process.stdout.write(fs.readFileSync(new URL(examples.includes(which) ? `../../examples/${which}.ts` : `../../docs/${which}.md`, import.meta.url), "utf8"));
   process.exit(0);
 }
 if (args.includes("--facts")) {
