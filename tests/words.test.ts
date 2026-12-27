@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as words from "../src/ts/index.ts";
-import { ball, box, curve, drum, finish, loft, tube } from "../src/ts/index.ts";
+import { ball, box, curve, drum, finish, loft, mesh, tube } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { linear, type Shape } from "../src/ts/shape.ts";
 import { check, kitOf } from "../src/ts/check.ts";
@@ -109,4 +109,17 @@ test("a wrong guess says what to write instead, and never passes in silence", ()
   assert.throws(() => finish(s.color("#8a5a34").wood()).color("#ff0000"), /Colour it first/);
   assert.match(explain(new SyntaxError("The requested module 'flesh' does not provide an export named 'union'")), /a\.union\(b\)/);
   assert.match(explain(new SyntaxError("The requested module 'flesh' does not provide an export named 'sphere'")), /ball\(radius\)/);
+});
+
+test("every normal in a file is one long, even on a face with no area", () => {
+  // The last face is a line, and the one before it runs there and back.
+  const s = mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0], [2, 0, 0], [3, 0, 0], [4, 0, 0], [5, 0, 0]], [[0, 1, 2], [0, 1, 3], [4, 5, 6]]);
+  const { bytes } = glb("m", [{ name: "m", shape: s, parts: [] }]);
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  const start = 28 + view.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, start - 8)));
+  const { count, bufferView, byteOffset = 0 } = json.accessors[json.meshes[0].primitives[0].attributes.NORMAL];
+  const at = start + (json.bufferViews[bufferView].byteOffset ?? 0) + byteOffset;
+  assert.ok(count > 3);
+  for (let i = 0; i < count; i++) assert.ok(Math.abs(Math.hypot(...[0, 4, 8].map((k) => view.getFloat32(at + i * 12 + k, true))) - 1) < 1e-6);
 });
