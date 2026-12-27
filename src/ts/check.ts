@@ -250,9 +250,11 @@ function drawn(rest: { shape: Shape }[], moments: { shape: Shape }[][], size: nu
   });
 }
 
-/** What only goes wrong while a model moves: what sinks into the ground, what comes off the rest, and skin drawn out into points. */
+/** What only goes wrong while a model moves: what sinks into the ground, what comes off the rest, and skin drawn out into points.
+ * What a script calls loose is left out. */
 export function strays(motion: Moving): string[] {
-  const rest = flat(motion.still);
+  const bound = (all: { name: string; shape: Shape }[]) => all.filter(({ name }) => !motion.loose.some((l) => name === l || name.startsWith(`${l}.`)));
+  const rest = bound(flat(motion.still));
   const size = Math.hypot(...[0, 1, 2].map((a) => Math.max(...rest.map((p) => p.shape.bounds.high[a]!)) - Math.min(...rest.map((p) => p.shape.bounds.low[a]!))));
   const n = (x: number) => `${metres(x, size)} m`;
   const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(" and "));
@@ -266,7 +268,7 @@ export function strays(motion: Moving): string[] {
     const moments: { name: string; shape: Shape }[][] = [];
     for (let k = 0; k < LOOKS; k++) {
       const at = (long * k) / LOOKS;
-      const now = flat(motion.at(name, at));
+      const now = bound(flat(motion.at(name, at)));
       moments.push(now);
       now.forEach(({ name: part, shape }, i) => {
         const by = Math.min(0, rest[i]!.shape.bounds.low[1]) - shape.bounds.low[1];

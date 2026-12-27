@@ -173,6 +173,8 @@ export class Moving {
   }
   /** Where each part of the model is among the parts of the file. */
   went = new Map<string, string>();
+  /** The parts and groups that fly free on purpose. */
+  loose: readonly string[] = [];
 }
 
 /** A shape with its morphs on by these amounts. */
@@ -269,9 +271,9 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
 /**
  * Makes a model move: `moving({ body, arm }, { clips: { wave: { loop: true, arm: { 0: {}, 0.4: { turn: [0, 0, 60] }, 0.8: {} } } } })`.
  * A clip says for a part or a bone what it does at each second. With `bones`, parts bend: every point follows the bones near it,
- * unless its shape says otherwise with `follow`.
+ * unless its shape says otherwise with `follow`. `loose` names the parts that fly free on purpose, such as drops, sparks and what is thrown.
  */
-export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural }: { bones?: { [name: string]: Bone }; clips?: { [name: string]: Moves }; unnatural?: Unnatural } = {}): Moving {
+export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural, loose = [] }: { bones?: { [name: string]: Bone }; clips?: { [name: string]: Moves }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
   const parts: Parts = model instanceof Shape ? { model } : model;
   const joints = skeleton(bones);
@@ -421,6 +423,8 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural
       return { node: went.get(part[0]!)!, at: shapes.get(part[0]!)!.middle };
     });
   }
+  out.loose = [loose].flat();
+  for (const name of out.loose) if (!shapes.has(name) && !groups.has(name)) throw new Error(`moving: loose names "${name}", which is no part. The parts are ${list([...shapes.keys(), ...groups])}.`);
   sound(out, joints, worn(shapes, held, joints), [{ says: unnatural }, ...Object.entries(clips).map(([clip, c]) => ({ clip, says: c.unnatural }))]);
   return out;
 }

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { ball, blend, box, join, loft, material, mesh, plate, rock, star, type Point } from "../src/ts/index.ts";
+import { ball, blend, box, join, loft, material, mesh, plate, rock, rod, star, type Point } from "../src/ts/index.ts";
 import { carried, materials, type Shape } from "../src/ts/shape.ts";
 import { load, COLOR, MATERIAL, SHARP, UV } from "../src/ts/kernel.ts";
 
@@ -69,6 +69,16 @@ test("a morph of a relaxed shape goes to the relaxed form of where it went", () 
   const b = rock(1, 3).move(turn).relax(4).points;
   const d = layer(a, "lean");
   a.points.forEach((p, v) => p.forEach((x, k) => assert.ok(Math.abs(x + d[v * 3 + k]! - b[v]![k]!) < 1e-12)));
+});
+
+test("a morph takes the same shape placed in another way, and refuses another shape", () => {
+  const [stem, leaf] = [rod(0.4, 0.02).subdivide(2, 1), ball(0.1, 8)];
+  const up = join(stem, leaf.up(0.5));
+  const limp = join(stem.along([[0, 0, 0], [0.2, 0.1, 0], [0.3, -0.1, 0]]), leaf.at(0.3, -0.2, 0));
+  const d = layer(up.morph("limp", limp), "limp");
+  up.points.forEach((p, v) => p.forEach((x, k) => assert.ok(Math.abs(x + d[v * 3 + k]! - limp.points[v]![k]!) < 1e-12)));
+  assert.throws(() => up.morph("limp", join(leaf, stem)), /joined in another way. Make both from the same pieces/);
+  assert.throws(() => up.morph("limp", leaf), /the other shape has \d+ points/);
 });
 
 test("what can't be done is refused, with what to write instead", () => {

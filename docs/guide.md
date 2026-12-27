@@ -310,6 +310,10 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   robes, beards and hair, or they stick to what is beside them. `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say:
   that is for what the bones near it can't know, not for a body and its legs, where one wrong share pulls the belly out into points.
 - `eyes.morph("blink", ([x, y, z]) => [x, 1.4 + (y - 1.4) * 0.1, z])` gives a shape another form, for a clip to turn on from 0 to 1.
+  The form can be the same shape built again from the same pieces, bent in another way: `up.morph("limp", join(stem.along(low), leaf.along(rim)))`. Points go
+  there in straight lines, so what turns far, as a leaf does, shrinks on its way: give it a form in between.
+- What falls or flies, such as drops, sparks or a thrown ball: `moving({ …, drops }, { loose: "drops", clips })`, or the build says that it comes off. A drop has the morph `fall`, from small
+  inside the spout to long and under the ground, and jumps back where nobody sees it: `{ 1: {}, 1.36: { fall: 1 }, 1.361: {} }`. Three or four that start one after the other are a stream.
 - `look: "LeftHand"` in a clip turns every `eye` to a bone or a part, wherever it goes, or to a place `[x, y, z]`. `look: { 0: "cup", 3: "ahead" }` says it for
   each second. They reach 40 degrees to each side: the head does the rest.
 - For a walk or a run, give each bone a list of poses and the clip its `seconds`. The list is spread evenly over them, and in a loop the first
@@ -386,7 +390,8 @@ What gave earlier figures away, and what to do instead:
   `Chest: { turn: [0, 4, -9] }` tilt the shoulders the other way. The other foot goes ahead and out. Turn and tip the head toward what the hands do, and let
   `look` take the eyes there. No two limbs do the same: one hand holds the pot, the other rests on the hip. Feet, and a robe's hem, stay down if they follow "Root", too.
 - **Too many small bits.** A robe, a belt and a beard are enough. What nobody would miss from across a room, leave out.
-- **No idea of its own.** Who is it, and what is it doing right now? A gardener who shows you his seedling, not a wizard with a staff.
+- **No idea of its own.** Who is it, and what is it doing right now? `examples/gardener.ts` wears his flowerpot and waters the seedling on his own head.
+  Read it whole before your first figure: a head from `blend`, a can held by `hand` and `reach`, a face that changes in the clip, drops, a plant that wilts, in 14,600 triangles.
 - **Gloss all over.** `.cloth()` and `.skin()` on nearly everything. Only the eyes shine.
 
 Hands. They end inside the sleeve, 8 hundredths of their size behind the wrist, and take `.skin()`, `.leather()` for gloves, and any colour:

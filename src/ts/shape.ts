@@ -249,6 +249,8 @@ const NOT_A_PLACE = 3;
 /** On faces that a round edge is made of, which lean on the faces beside them. */
 const SOFT = 7;
 
+const alike = (a: ArrayLike<number>, b: ArrayLike<number>): boolean => a.length === b.length && Array.prototype.every.call(a, (x: number, k: number) => x === b[k]);
+
 /** A solid or a surface. Every method gives a new shape and leaves this one as it was. Metres, Y up, front to +Z. */
 export class Shape {
   #bounds: { low: Point; high: Point } | undefined;
@@ -350,13 +352,16 @@ export class Shape {
   }
 
   /** Another form it can take on, by name, for a clip to turn on and off: `face.morph("blink", (p) => [p[0], p[1] * 0.2, p[2]])`.
-   * `f` says where each point goes. */
-  morph(name: string, f: (p: Point) => Point): Shape {
+   * `f` says where each point goes, or is the same shape, built from the same pieces but placed or bent in another way. */
+  morph(name: string, f: ((p: Point) => Point) | Shape): Shape {
     if (["move", "turn", "scale", "loop", "ease"].includes(name)) throw new Error(`morph: "${name}" means something else in a clip. Give the morph another name.`);
     const id = layerOf("morph", name);
     const data = new Float64Array(this.mesh.co.length);
+    const there = f instanceof Shape ? f.points : undefined;
+    if (f instanceof Shape && !(alike(f.mesh.starts, this.mesh.starts) && alike(f.mesh.corners, this.mesh.corners)))
+      throw new Error(`morph ${name}: the other shape has ${there!.length} points and ${f.mesh.starts.length - 1} faces, and this one ${this.points.length} and ${this.mesh.starts.length - 1}${there!.length === this.points.length ? ", joined in another way" : ""}. Make both from the same pieces in the same order, and only place or bend them differently.`);
     this.points.forEach((p, v) => {
-      const to = f(p);
+      const to = there ? there[v]! : (f as (p: Point) => Point)(p);
       for (let a = 0; a < 3; a++) data[v * 3 + a] = need(`morph ${name}`, "xyz"[a]!, to?.[a]!) - p[a]!;
     });
     if (data.every((d) => d === 0)) throw new Error(`morph ${name}: it moves no point.`);
