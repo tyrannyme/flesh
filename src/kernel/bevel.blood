@@ -74,6 +74,14 @@ priv fn cut_edges(source: Mesh, width: f64, steps: u64, over: f64, soft: bool, s
             let before_ = m.pinched(m.triangles())
             folded.retain { v => !before_.contains(made.out.from_vert[v]) }
         }
+        // A sheet has no far side for a deep notch to run into, so that nothing else holds it back.
+        if square {
+            let slack = v3(least, least, least).mul(1.0e-5)
+            for v in 0..made.out.mesh.verts() {
+                let p = made.out.mesh.at(v)
+                if !meets(p, p, low.sub(slack), high.add(slack)) && room[made.from_ring[v]] > 0.0 { folded.push(v) }
+            }
+        }
         let through = bad.len() > 0
         if !through && turned.len() == 0 && folded.len() == 0 { bad = made.out.mesh.doubled(tris) }
         if bad.len() == 0 && turned.len() == 0 && folded.len() == 0 { return made.out.done() }
@@ -391,7 +399,8 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
             let qa = out.vert(here.add(shift[last].mul(w)), v)
             let qb = out.vert(here.add(shift[first].mul(w)), v)
             let dir = m.corner(after(m, owner, first)).sub(here).unit()
-            let row = arc(mut out, qa, qb, foot_between(out.mesh.at(qa), out.mesh.at(qb), here, dir, NOWHERE), steps, v, square)
+            // Both ends went along the sides of what the edge ends against, and so does a notch.
+            let row = arc(mut out, qa, qb, if square { here } else { foot_between(out.mesh.at(qa), out.mesh.at(qb), here, dir, NOWHERE) }, steps, v, square)
             becomes_start[last] = becomes.len()
             becomes_count[last] = 1
             becomes.push(qa)
@@ -466,7 +475,20 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
             } else {
                 let dir = m.corner(after(m, owner, first)).sub(here).unit()
                 let other = if cuts.len() == 2 && !open[r] { m.corner(after(m, owner, list[(cuts[1] + 1) % count])).sub(here).unit() } else { NOWHERE }
-                arc(mut out, qa, qb, foot_between(out.mesh.at(qa), out.mesh.at(qb), here, dir, other), steps, v, square)
+                let foot = foot_between(out.mesh.at(qa), out.mesh.at(qb), here, dir, other)
+                if square {
+                    // No farther along the edge than the two ends are together, or the notch goes out past a side that isn't cut.
+                    let head = (if k > 0 { cuts[k - 1] + 1 } else if open[r] { 0 } else { cuts[cuts.len() - 1] + 1 }) % count
+                    let tail = if k + 1 < cuts.len() { cuts[k + 1] } else if open[r] { count - 1 } else { cuts[0] }
+                    let (a, b) = (out.mesh.at(qa).sub(here), out.mesh.at(qb).sub(here))
+                    // With two cut edges it may be on the other one, seen from there.
+                    let there = foot.sub(here).dot(dir.sub(other)) < 0.0
+                    let way = if there { other } else { dir }
+                    let most = if there { part_along(m, g, list, head, i, way, a) + part_along(m, g, list, tail, (i + 1) % count, way, b) }
+                        else { part_along(m, g, list, i, head, way, a) + part_along(m, g, list, (i + 1) % count, tail, way, b) }
+                    if foot.sub(here).dot(way) > most { foot = here.add(way.mul(most)) }
+                }
+                arc(mut out, qa, qb, foot, steps, v, square)
             }
             let turned = row.clone()
             turned.reverse()
@@ -1002,6 +1024,27 @@ priv fn foot_between(a: V3, b: V3, here: V3, dir: V3, other: V3) -> V3 {
     let line = dir.sub(other).unit()
     let far = a.add(b).mul(0.5).sub(here).dot(line)
     here.add(if far > 0.0 { dir.mul(far) } else { other.mul(-far) })
+}
+
+/// How much of `p`, a place on the faces between the corners `from` and `to` of a ring, goes along `dir`, the cut edge beside `from`. The
+/// rest goes along the last edge level with that. Without end where those are half a turn apart or more.
+priv fn part_along(m: Mesh, g: Rings, list: [u64], from: u64, to: u64, dir: V3, p: V3) -> f64 {
+    let count = list.len()
+    // Round from the edge to its left, or to its right.
+    let left = m.corner(after(m, g.owner, list[from])).sub(m.corner(list[from])).unit().dot(dir) > 1.0 - 1.0e-12
+    let up = g.flat[g.owner[list[from]]]
+    let at = from
+    while at != to {
+        let next = (if left { at + 1 } else { at + count - 1 }) % count
+        if g.flat[g.owner[list[next]]].dot(up) < 0.9999 { break }
+        at = next
+    }
+    let c = list[at]
+    let side = m.corner(if left { before(m, g.owner, c) } else { after(m, g.owner, c) }).sub(m.corner(c)).unit()
+    let n = if left { dir.cross(side) } else { side.cross(dir) }
+    if n.dot(up) < 1.0e-6 { return std.f64.INFINITY }
+    let far = (if left { p.cross(side) } else { side.cross(p) }).dot(n) / n.dot(n)
+    std.f64.max(far, 0.0)
 }
 
 /// Points from `qa` to `qb` along a curve that leaves both faces without a kink, or into a square notch, both ends included. `foot` is
