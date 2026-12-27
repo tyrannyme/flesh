@@ -215,8 +215,8 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         let broad = clouds[5].at(q.mul(0.14))
         let pit = step(clouds[6].at(q.mul(0.5)), 0.8, 1.0)
         // What tells one block from the next is its tone. Clouds and pits all over it would look like dirt.
-        color = color.mul((1.02 + 0.16 * own.tone) * (1.0 + 0.12 * (grit - 0.5)))
-        color = deeper(color, 0.12 * broad + 0.2 * pit)
+        color = color.mul((1.02 + 0.16 * own.tone) * (1.0 + 0.09 * (grit - 0.5)))
+        color = deeper(color, 0.07 * broad + 0.16 * pit)
         ink.rough = ink.rough + (grit - 0.5) * 0.12
         ink.high = ink.high + long * (0.1 * grit + 0.25 * broad - 0.14 * pit)
     } else if kind == GLAZE {
@@ -225,6 +225,36 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         color = deeper(color, lesser(0.5 * step(u.hollow, 0.0, 0.5) + 0.22 * broad, 0.7)).mul(1.0 + 0.3 * step(u.edge, 0.15, 0.8))
         ink.rough = ink.rough + (broad - 0.5) * 0.08
         ink.high = ink.high + w.big * 0.0007 * broad
+    } else if kind == BARK {
+        // Thick plates with furrows between them that run along the trunk, meet and part, and a crack across here and there. Its
+        // furrows and its want of shine are what tell a living trunk from a turned leg.
+        let long = greater(std.f64.clamp(own.wide / 3.5, w.big * 0.012, w.big * 0.06), w.fine * 7.0)
+        let q = at.add(far).mul(1.0 / long)
+        let wander = clouds[5].at(v3(q.x * 0.5, q.y * 0.5, q.z * 0.22))
+        let many = greater(std.f64.floor(3.14159 * own.wide / long + 0.5), 5.0)
+        // Counted around the middle, a whole number of them, and each begins and ends somewhere.
+        let turns = std.f64.atan2(at.y, at.x) / TURN * many + 1.7 * wander
+        let off = (turns - std.f64.floor(turns) - 0.5).abs()
+        let lasts = step(clouds[6].at(v3(q.x * 0.7, q.y * 0.7, q.z * 0.13)), 0.3, 0.5)
+        let g = (1.0 - step(off, 0.03, 0.17)) * (0.25 + 0.75 * lasts)
+        let plate = clouds[4].at(v3(q.x * 0.5, q.y * 0.5, q.z * 0.2))
+        color = color.mul((1.1 + 0.1 * own.tone) * (1.0 + 0.3 * (plate - 0.5)))
+        color = deeper(color, 0.72 * g)
+        ink.rough = greater(ink.rough, 0.9)
+        ink.high = ink.high - long * (0.16 * g - 0.04 * plate)
+    } else if kind == FOLIAGE {
+        // No two leaves are one green. A leaf of its own has a rib and faint veins; a whole bush in one piece has none.
+        let warm = 0.5 + 0.5 * own.tone
+        color = v3(color.x * (0.82 + 0.42 * warm), color.y * (0.86 + 0.26 * warm), color.z * (1.06 - 0.2 * warm))
+        if own.wide < w.big * 0.2 && own.wide > w.fine * 8.0 {
+            let off = at.x.abs()
+            let rib = 1.0 - step(off, own.wide * 0.015, own.wide * 0.06)
+            let slant = (at.z - off * 0.9) / (own.wide * 0.3)
+            let vein = 1.0 - step((slant - std.f64.floor(slant) - 0.5).abs(), 0.03, 0.16)
+            let line = greater(rib, 0.45 * vein)
+            color = color.mul(1.0 + 0.22 * line)
+            ink.high = ink.high - own.wide * 0.012 * line
+        }
     } else if kind == SKIN {
         let broad = clouds[4].at(at.add(far).mul(1.0 / (w.big * 0.05)))
         color = darker(color, v3(1.0, 0.72, 0.62), 0.12 * broad)
@@ -245,14 +275,14 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
 @overflow(wrap) @inline(never) priv fn Use.on(w: Use, mut clouds: [Cloud], m: Stuff, own: Own, bends: [Joint], tones: Tones, u: Under) -> Ink {
     let ink = m.had(tones, u)
     let lit = ink.glow.x + ink.glow.y + ink.glow.z
-    let lamp = m.kind != WOOD && m.kind != LEATHER && m.kind != CLOTH && m.kind != STONE && (m.glow.x > 0.0 || m.glow.y > 0.0 || m.glow.z > 0.0)
+    let lamp = m.kind != WOOD && m.kind != LEATHER && m.kind != CLOTH && m.kind != STONE && m.kind != BARK && m.kind != FOLIAGE && (m.glow.x > 0.0 || m.glow.y > 0.0 || m.glow.z > 0.0)
     if m.glass || lamp || lit >= 0.3 { return ink }
     let clean = ink
     let metal = ink.metal
     if metal > 0.5 || m.kind != 0 { w.grown(mut clouds, m.kind, own, bends, u, mut ink) }
     let wide = clouds[0].at(u.p)
     let fine = clouds[1].at(u.p)
-    let holds = if m.kind == SKIN { 0.12 } else if m.kind == GLAZE { 0.4 } else { 1.0 }
+    let holds = if m.kind == SKIN { 0.12 } else if m.kind == GLAZE || m.kind == FOLIAGE { 0.4 } else { 1.0 }
     let grime = lesser(step(u.hollow, 0.0, 0.4) * (0.6 + 0.8 * fine) + 0.7 * step(0.45 - u.open, 0.0, 0.4) * wide + 0.5 * step(w.tall * 0.16 - (u.p.y - w.low), 0.0, w.tall * 0.16) * wide, 1.0) * w.strong * holds
     let rubbed = if m.kind == SKIN { 0.0 } else { step(u.edge * (0.6 + 0.8 * fine), 0.25, 0.85) * w.strong }
     let color = ink.color
@@ -274,7 +304,7 @@ priv fn Cloud.new(size: f64, seed: i32, parts: u64) -> Cloud {
         color = darker(darker(color, v3(0.4, 0.34, 0.3), shade * 0.45), v3(0.16, 0.14, 0.12), grime * 0.82)
     } else {
         // Paint and plastic are wiped clean. What is raw takes stains.
-        color = deeper(color, step(wide, 0.35, 0.9) * (if m.kind == 0 { 0.08 } else if m.kind == STONE { 0.1 } else { 0.22 }) * w.strong * holds)
+        color = deeper(color, step(wide, 0.35, 0.9) * (if m.kind == 0 { 0.08 } else if m.kind == STONE || m.kind == BARK { 0.1 } else { 0.22 }) * w.strong * holds)
         // Lighter, and still its own colour. Leather gets a shine there.
         let lift = 1.0 + 0.55 * rubbed
         color = v3(color.x * lift + 0.012 * rubbed, color.y * lift + 0.01 * rubbed, color.z * lift + 0.008 * rubbed)

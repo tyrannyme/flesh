@@ -160,10 +160,13 @@ Say it for every part, right after its colour. One word sets how it shines, and 
 | `.cloth()` | a weave, soft and without shine |
 | `.glaze()` | pottery, enamel, varnish, fruit, a wet mushroom: shiny, deeper in hollows |
 | `.skin()` | faces, fur and whatever is alive: soft, warm in the shade, never dirty. Keep shine for eyes and a wet nose: `.glaze()` |
+| `.bark()` | a living trunk, branch or root: furrows along it and no shine. `.wood()` is for what was sawn or carved |
+| `.leaf()` | leaves, grass, petals: soft, each piece a little warmer or cooler than the next, with a rib and faint veins |
 | none of them | plain: painted, plastic, bone, paper |
 
 A number says how rough it is: 0 is a mirror, 1 is chalk. `.metal(0.2)` is polished and `.metal(0.6)` cast iron; `.wood(0.35)` is
-varnished. `.of(material)` replaces everything, so say it before the colour and the word: `.of(oak).wood()`. Grain goes along the longest side of
+varnished. `.of(material)` replaces everything, so say it before the colour and the word: `.of(oak).wood()`. Each word has all the grain its surface
+needs. `noise` or a `bump` of your own on top of it, for beaten copper or old bark, shouts louder than the shape. Grain goes along the longest side of
 every piece, so build a plank wall from planks, and a stone wall from stones.
 
 ### Finish it

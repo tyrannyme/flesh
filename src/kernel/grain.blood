@@ -1,7 +1,7 @@
 namespace flesh
 
 // What a surface is made of, seen close: the rings and fibres of wood, the weave of cloth, the pebbles of leather, the grit of
-// stone. Every piece has a frame of its own, so that grain runs along each plank whichever way it was turned.
+// stone, the furrows of bark, the veins of a leaf. Every piece has a frame of its own, so that grain runs along each plank whichever way it was turned.
 
 pub const WOOD: u64 = 1
 pub const LEATHER: u64 = 2
@@ -9,7 +9,9 @@ pub const CLOTH: u64 = 3
 pub const STONE: u64 = 4
 pub const GLAZE: u64 = 5
 pub const SKIN: u64 = 6
-const KINDS: u64 = 7
+pub const BARK: u64 = 7
+pub const FOLIAGE: u64 = 8
+const KINDS: u64 = 9
 
 /// The frame of one piece: its middle, and its longest, middle and shortest way. `wide` is how far it goes the middle way,
 /// or for something bent, such as a hook, how wide its bar is.

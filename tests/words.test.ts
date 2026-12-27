@@ -147,3 +147,14 @@ test("a shape with a name that games read as a place is reported", () => {
   const said = (name: string) => check(partsOf({ [name]: box(1, 1, 1) })).notes.filter((n) => /empty place/.test(n)).length;
   assert.deepEqual(["socket", "socket_grip", "sockets", "holder"].map(said), [1, 1, 0, 0]);
 });
+
+test("bark and leaves are never metal, have no shine, and look unlike a plain shape once finished", () => {
+  const post = drum(0.2, 1, 16).color("#7d563c");
+  const bytes = (s: Shape) => Buffer.from(glb("m", partsOf(finish({ s }, 0, { size: 256 }))).bytes).toString("base64");
+  const plain = bytes(post.rough(0.92));
+  for (const made of [post.bark(), post.leaf(0.92)]) {
+    const m = kinds[made.mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!;
+    assert.deepEqual([m.metal, m.rough], [0, 0.92]);
+    assert.notEqual(bytes(made), plain);
+  }
+});

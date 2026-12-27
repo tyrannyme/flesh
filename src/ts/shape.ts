@@ -45,7 +45,7 @@ export interface Texture {
 }
 
 /** What `finish` knows how to make, in the order the kernel counts them. */
-const KINDS = ["wood", "leather", "cloth", "stone", "glaze", "skin"] as const;
+const KINDS = ["wood", "leather", "cloth", "stone", "glaze", "skin", "bark", "leaf"] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** What a surface is made of. */
@@ -1010,6 +1010,10 @@ export class Shape {
   glaze = (rough = 0.25) => this.#is("glaze", rough);
   /** Skin and what is alive. It stays clean. */
   skin = (rough = 0.72) => this.#is("skin", rough);
+  /** A living trunk, a branch or a root: plates with furrows along it, and no shine. */
+  bark = (rough = 0.92) => this.#is("bark", rough);
+  /** Leaves, grass and petals: soft, each piece a little warmer or cooler than the next, with a rib and faint veins. */
+  leaf = (rough = 0.8) => this.#is("leaf", rough);
   #is = (kind: Kind, rough: number) => this.#material({ kind, metal: 0, rough: share(kind, "rough", rough) });
   /** Gives off light. Strength 1 shows the colour as it is. Past 2 it burns out to white, unless the game darkens the scene. A list of colours fades from the bottom to the top. */
   glow(color: Color | readonly Color[], strength = 1): Shape {
