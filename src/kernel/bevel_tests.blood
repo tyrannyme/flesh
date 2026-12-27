@@ -199,6 +199,36 @@ test "an edge marked from one side only is cut whole" {
     assert (out.volume() - 1.0).abs() < 0.005 && out.volume() < 1.0
 }
 
+test "a cut goes along the one edge that bends, whatever lines its faces have" {
+    // A wedge whose top is two triangles that meet along a line from the tip. One long side of the top is not marked.
+    let m = Mesh.empty()
+    for z in [0.0f64, 1.0] { for p in [v3(0.0, 0.0, z), v3(10.0, -1.0, z), v3(10.0, 0.0, z), v3(10.0, 1.0, z)] { m.vert(p) } }
+    m.face([4, 5, 6])
+    m.face([4, 6, 7])
+    m.face([0, 3, 2, 1])
+    m.face([0, 1, 5, 4])
+    m.face([1, 2, 3, 7, 6, 5])
+    m.face([3, 0, 4, 7])
+    // The tip, and the other long side.
+    let hard = Vec.filled<f64>(m.corners.len(), 0.0)
+    let twin = m.twins()
+    let owner = m.owners()
+    for c in 0..hard.len() {
+        let ends = m.corners[c] * 8 + m.corners[after(m, owner, c)]
+        if ends != 4 && ends != 60 { continue }
+        hard[c] = 1.0
+        hard[twin[c]] = 1.0
+    }
+    m.layers = [Layer { id: SHARP, on: ON_CORNER, width: 1, mixes: false, data: move hard }]
+    let out = bevel(m, 0.05, 2, 180.0, true)
+    assert sound(out)
+    assert out.volume() > 9.9 && out.volume() < 10.0
+    for v in 0..out.verts() {
+        let p = out.at(v)
+        assert p.y.abs() <= p.x * 0.1 + 1.0e-9
+    }
+}
+
 test "a flap with nothing in it is not rounded" {
     // A box whose top goes on over one side, as a point with a second face right under it.
     let m = Mesh.empty()

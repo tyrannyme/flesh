@@ -759,9 +759,19 @@ priv fn aim(m: Mesh, owner: [u64], cut: [bool], list: [u64], open: bool, mut shi
         if head && tail {
             let na = inward(m, owner, a, true)
             let nb = inward(m, owner, b, false)
-            if to == from + 1 {
-                // One plain edge between: stay on it.
-                let along = m.corner(before(m, owner, a)).sub(here).unit()
+            // The plain edge between, if there is one. More don't count where the faces beside them are level.
+            let plain = if to == from + 1 { from } else { NONE }
+            let bends = 0u64
+            if to > from + 1 {
+                for i in from..to {
+                    if m.area2(owner[list[i % count]]).unit().dot(m.area2(owner[list[(i + 1) % count]]).unit()) >= 0.9999 { continue }
+                    bends += 1
+                    plain = if bends == 1 { i } else { NONE }
+                }
+            }
+            if plain != NONE {
+                // Stay on it.
+                let along = m.corner(before(m, owner, list[plain % count])).sub(here).unit()
                 let sa = along.dot(na)
                 let sb = along.dot(nb)
                 let reach = if sa > 0.05 && sb > 0.05 { (1.0 / sa + 1.0 / sb) / 2.0 } else if sa > 0.05 { 1.0 / sa } else if sb > 0.05 { 1.0 / sb } else { 1.0 }
