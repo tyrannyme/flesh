@@ -19,7 +19,8 @@ every time.**
 Parts that all stand apart are a kit. Its picture shows each piece on its own, from the front and then from the back.
 
 A `!` is a fault that shows in a game: a piece that hangs in the air, two surfaces in one place, a shell that is inside out.
-Each says where. The model is finished when none is left, or when it is meant.
+Each says where. Mend it, unless it is meant. A model without faults is sound, not finished: then look at it, as the last point of
+this guide says.
 
 For a closer look, `flesh chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
 does the same for a place: x, y, z and how many metres across. Say `--close` once for each place you want to see, and one run
@@ -275,4 +276,11 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   Not grey, unless it is meant to be.
 - **Spend triangles where they show.** 24 sides for what is round and near, 8 to 12 for what is small. Most props need
   500 to 5,000 triangles.
-- **Look at all four pictures.** Ask of each: what would a stranger say this is? What looks wrong?
+- **Look twice.** First at all four pictures: what would a stranger say this is, and what looks wrong? Then, with `--close`, at the
+  two or three things a player sees first, and at each place where parts meet:
+  - Does the main thing stand clear, with air around it, or does it melt into what is behind it? Turn it, move it or make it larger.
+  - Would you know each material without its colour? Wood, rope, cloth and iron differ in their edges and their surface.
+  - Can the writing be read from across a room? Thin strokes, air between the letters, and a colour far from the ground.
+  - Is everything the brief names there, and seen from the front?
+
+  Change what fails and look again. A look costs seconds, and most models get better in the third or fourth.
