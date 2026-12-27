@@ -273,7 +273,8 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   with `.move`, or grown together with `.remesh`.
 - **Quiet surfaces, chosen shine.** Say what each part is made of and `finish` it, then paint only what is special. Broad areas stay
   calm, and one or two small things shine: eyes, a buckle, a wet stone.
-- **A character lives in its face and its pose.** Big eyes low on the head, with an iris and a bright glint, and lids that follow the
+- **A character lives in its face and its pose.** Choose one feeling, and let brows, lids and mouth all say it, so that it reads from across a
+  room. Everything in a face curves: a straight edge or an even row makes it flat. Big eyes low on the head, with an iris and a bright glint, and lids that follow the
   eye. A mouth is a thin line on the surface. Cheeks, tufts and ears make an outline no ball has. Arms leave air between
   them and the body, one of them does something, and the head or a hat sits a little askew.
 - **Fire is round and it lights things.** A few soft tongues that lean, each a `lathe` bent with `.move`, pale at the heart and orange at
