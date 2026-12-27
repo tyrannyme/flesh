@@ -1,0 +1,186 @@
+namespace flesh
+
+// Many cards as one soft form: their light, and the shade between them.
+
+/// Sheets that pictures cut out, and which picture each triangle has.
+pub struct Cards { mesh: Mesh, holes: Holes }
+
+pub fn Cards.none() -> Cards { Cards { mesh: Mesh.empty(), holes: Holes.none() } }
+
+/// The pictures of some cards: the material that has each, and how solid its pixels are.
+pub struct Cutters { made: Vec<u64>, pictures: Vec<Solid> }
+
+/// How many pictures, and for each its width, its height, the material that has it, whether its pixels are hard, and how solid they
+/// are.
+pub fn Cutters.read(mut r: Reader) -> Cutters {
+    let c = Cutters { made: [], pictures: [] }
+    for _k in 0..r.count() {
+        let wide = r.count()
+        let high = r.count()
+        c.made.push(r.count())
+        let hard = r.int() != 0
+        c.pictures.push(Solid { wide: wide, hard: hard, much: r.bytes(wide * high) })
+    }
+    c
+}
+
+/// The sheets that these pictures cut out, which come next if there are any.
+pub fn Cards.read(move c: Cutters, mut r: Reader) -> Cards {
+    if c.made.len() == 0 { return Cards.none() }
+    let m = r.mesh()
+    let tri = m.triangles()
+    let owner = m.owners()
+    let holes = Holes { of: Vec.with_capacity<u64>(tri.len() / 3), uv: Vec.with_capacity<[f64; 6]>(tri.len() / 3), pictures: move c.pictures }
+    let mat = m.find(MATERIAL)
+    let uv = m.find(UV)
+    for t in 0..(tri.len() / 3) {
+        let of = NONE
+        if mat is .Some(l) { for k in 0..c.made.len() { if m.layers[l].data[owner[tri[t * 3]]].to_u64() == c.made[k] { of = k } } }
+        let flat: [f64; 6] = [0.0f64; 6]
+        if uv is .Some(l) {
+            for q in 0..3u64 {
+                flat[q * 2] = m.layers[l].data[tri[t * 3 + q] * 2]
+                flat[q * 2 + 1] = m.layers[l].data[tri[t * 3 + q] * 2 + 1]
+            }
+        }
+        holes.of.push(of)
+        holes.uv.push(flat)
+    }
+    Cards { mesh: move m, holes: move holes }
+}
+
+/// Light from everywhere at once around a model and its cards. `through` says which triangles of the model it passes.
+pub fn Cards.sky(c: Cards, m: Mesh, tri: [u64], through: [bool]) -> Sky {
+    let all = Mesh { co: m.co.clone(), starts: [0], corners: [m.corners[k] for k in tri], layers: [] }
+    let n = m.verts()
+    let more = c.mesh.triangles()
+    all.co.append_copy(c.mesh.co)
+    for k in more { all.corners.push(c.mesh.corners[k] + n) }
+    for t in 0..(all.corners.len() / 3) { all.starts.push(t * 3 + 3) }
+    let holes = Holes { of: Vec.filled<u64>(tri.len() / 3, NONE), uv: Vec.filled<[f64; 6]>(tri.len() / 3, [0.0f64; 6]), pictures: [Solid { wide: p.wide, hard: p.hard, much: p.much.clone() } for p in c.holes.pictures] }
+    holes.of.append_copy(c.holes.of)
+    holes.uv.append_copy(c.holes.uv)
+    let passes = through.to_vec()
+    for _t in 0..(more.len() / 3) { passes.push(false) }
+    Sky.around(all, all.triangles(), passes, holes)
+}
+
+/// Shades cards where they hang: takes them, then the rest of the model, and gives the colour that each corner of the cards is
+/// multiplied by. One card is not told from the next, only outside from inside, so that a crown is one form.
+@overflow(wrap) pub fn crown(mut r: Reader, mut out: Block) {
+    let cutters = Cutters.read(mut r)
+    let cards = Cards.read(move cutters, mut r)
+    let rest = r.mesh()
+    let tri = rest.triangles()
+    let sky = cards.sky(rest, tri, Vec.filled<bool>(tri.len() / 3, false))
+    let m = cards.mesh
+    let n = m.corners.len()
+    let normals = m.corner_normals()
+    let set = m.find(NORMAL).is_some()
+    let (low, high) = (m.at(0), m.at(0))
+    for k in 0..(rest.verts() + m.verts()) {
+        let p = if k < m.verts() { m.at(k) } else { rest.at(k - m.verts()) }
+        low = low.least(p)
+        high = high.most(p)
+    }
+    let big = high.sub(low).length()
+    let off = big * 0.006
+    let front = Asks.new(v3(0.0, 0.0, 0.0), off)
+    let back = Asks.new(v3(0.0, 0.0, 0.0), off)
+    for c in 0..n {
+        front.push(m.corner(c), normals[c])
+        back.push(m.corner(c), normals[c].mul(-1.0))
+    }
+    let open = [lesser(x.to_f64(), 1.0) for x in sky.each(front, off)]
+    // A card that is lit as itself is seen from its lighter side.
+    if !set {
+        let other = sky.each(back, off)
+        for c in 0..n { open[c] = greater(open[c], lesser(other[c].to_f64(), 1.0)) }
+    }
+    let reach = big * 0.07
+    let step = n / 4000 + 1
+    for c in 0..n {
+        let p = m.corner(c)
+        let (sum, all) = (open[c] * 0.5, 0.5f64)
+        let o = 0u64
+        while o < n {
+            let far = m.corner(o).sub(p).length() / reach
+            if far < 1.0 && normals[o].dot(normals[c]) > 0.0 || far < 1.0 && !set {
+                let w = 1.0 - far * far
+                sum = sum + open[o] * w
+                all = all + w
+            }
+            o += step
+        }
+        let t = std.f64.smoothstep(0.1, 0.95, 1.0 - sum / all)
+        // Shade among leaves is deeper and a little cooler.
+        for x in [1.0 - 0.62 * t, 1.0 - 0.52 * t, 1.0 - 0.46 * t] { out.f.push(x) }
+    }
+}
+
+/// Sheets that take the light as another shape does: at every corner the way that shape faces nearest to it, or without one, that of a
+/// soft egg around them all. Each sheet turns its front to the same side, since a game turns the light around on a back.
+@overflow(wrap) pub fn lit(m: Mesh, by: Mesh) -> Mesh {
+    let ways = Vec.with_capacity<V3>(m.verts())
+    if by.faces() == 0 {
+        let (low, high) = (m.at(0), m.at(0))
+        for v in 0..m.verts() {
+            low = low.least(m.at(v))
+            high = high.most(m.at(v))
+        }
+        let mid = low.add(high).mul(0.5)
+        let half = high.sub(low).mul(0.5)
+        let least = greater(half.length() * 0.05, 1.0e-9)
+        let r = v3(greater(half.x, least), greater(half.y, least), greater(half.z, least))
+        for v in 0..m.verts() {
+            let d = m.at(v).sub(mid)
+            let n = v3(d.x / (r.x * r.x), d.y / (r.y * r.y), d.z / (r.z * r.z)).unit()
+            ways.push(if n.length() > 0.5 { n } else { v3(0.0, 1.0, 0.0) })
+        }
+    } else {
+        let tri = by.triangles()
+        let normals = by.corner_normals()
+        let corners = [[by.corner(tri[t * 3]), by.corner(tri[t * 3 + 1]), by.corner(tri[t * 3 + 2])] for t in 0..(tri.len() / 3)]
+        let tree = Boxes.new([c[0].least(c[1]).least(c[2]) for c in corners], [c[0].most(c[1]).most(c[2]) for c in corners], Vec.filled<u64>(corners.len(), NONE))
+        for v in 0..m.verts() {
+            let n = v3(0.0, 1.0, 0.0)
+            if tree.nearest(corners, m.at(v), 1.0e300) is .Some(f) {
+                let part = shares(corners[f.tri], f.at)
+                n = normals[tri[f.tri * 3]].mul(part[0]).add(normals[tri[f.tri * 3 + 1]].mul(part[1])).add(normals[tri[f.tri * 3 + 2]].mul(part[2])).unit()
+            }
+            ways.push(n)
+        }
+    }
+    let piece = m.pieces()
+    let toward = Vec.filled<f64>(m.verts(), 0.0)
+    for f in 0..m.faces() {
+        let sum = v3(0.0, 0.0, 0.0)
+        for c in m.starts[f]..m.starts[f + 1] { sum = sum.add(ways[m.corners[c]]) }
+        toward[piece[f]] = toward[piece[f]] + m.area2(f).dot(sum)
+    }
+    let out = Mesh { co: m.co.clone(), starts: m.starts.clone(), corners: Vec.with_capacity<u64>(m.corners.len()), layers: [] }
+    // Which corner of `m` each corner was.
+    let was = Vec.with_capacity<u64>(m.corners.len())
+    for f in 0..m.faces() {
+        let (from, to) = (m.starts[f], m.starts[f + 1])
+        for c in from..to { was.push(if toward[piece[f]] < 0.0 { to - 1 - (c - from) } else { c }) }
+    }
+    let data = Vec.with_capacity<f64>(was.len() * 3)
+    for c in was {
+        out.corners.push(m.corners[c])
+        let n = ways[m.corners[c]]
+        for x in [n.x, n.y, n.z] { data.push(x) }
+    }
+    for l in m.layers {
+        if l.id == NORMAL { continue }
+        if l.on != ON_CORNER {
+            out.layers.push(l.clone())
+            continue
+        }
+        let moved = Vec.with_capacity<f64>(l.data.len())
+        for c in was { for k in 0..l.width { moved.push(l.data[c * l.width + k]) } }
+        out.layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: move moved })
+    }
+    out.layers.push(Layer { id: NORMAL, on: ON_CORNER, width: 3, mixes: false, data: move data })
+    out
+}

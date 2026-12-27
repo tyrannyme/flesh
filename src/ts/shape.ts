@@ -1,5 +1,5 @@
 import type { Parts } from "./finish.ts";
-import { opaque, png, thin, unpng, type Pixels } from "./png.ts";
+import { opaque, pixelsOf, png, thin, unpng, type Pixels } from "./png.ts";
 import { Socket } from "./socket.ts";
 import { call, COLOR, CREASE, MATERIAL, maths, MORPH, NORMAL, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
 
@@ -206,9 +206,26 @@ function layerOf(kind: Carried, name: string): number {
 }
 
 /** How much wear, in a picture of which size, and how large the model is and where it stands. */
-interface Use { amount: number; size?: number; seed: number; big: number; low: number; tall: number }
+interface Use { amount: number; size?: number; seed: number; big: number; low: number; tall: number; cards?: Shape }
 /** What `finish` does to all parts at once. Scripts say `finish`. */
 export let aged: (shape: Shape, use: Use) => Shape;
+/** Cards with the shade of where they hang, among each other and the rest of the model. `finish` asks for it. */
+export let crowned: (cards: Shape, rest?: Shape) => Shape;
+/** What games and checks know a material of cards by, before its own name. */
+const CARDS = "CatKit cards";
+/** Whether a material shows a picture with gaps on a sheet. Such a picture stays as it is, and is shared by all that has it. */
+export const cutOut = (m: Material): boolean => Boolean(m.cut && m.image);
+/** The gaps in the pictures of some cards, for the kernel. */
+function cutters(cards: Shape): Int32Array {
+  const used = [...new Set(cards.mesh.layers.find((l) => l.id === MATERIAL)!.data)];
+  return flatten(Int32Array, [[used.length], ...used.map((k) => {
+    const { image } = materials[k]!;
+    const { width, height, each, data } = pixelsOf(image!.png);
+    const solid = new Uint8Array(Math.ceil((width * height) / 4) * 4).fill(255);
+    if (each === 4) for (let p = 0; p < width * height; p++) solid[p] = data[p * 4 + 3]!;
+    return flatten(Int32Array, [[width, height, k, image!.hard ? 1 : 0], new Int32Array(solid.buffer)]);
+  })]);
+}
 
 /** What a boolean says of a shape that has no inside, or that can't be cut. */
 const OPEN = 1;
@@ -670,6 +687,66 @@ export class Shape {
   #layer(layer: Layer): Shape {
     return new Shape({ ...this.mesh, layers: [...this.mesh.layers.filter((l) => l.id !== layer.id), layer] }, this.origin);
   }
+  /** Draws its front into a picture with clear gaps, and gives a light sheet that shows it from both sides and bends as this did: a
+   * twig of modelled leaves as a card of a few triangles. It stands where this stood. Copies share the one picture, after `finish`
+   * too. `faces` are how many it has across and along. */
+  card({ name = "leaves", size = 512, faces = [2, 3] }: { name?: string; size?: number; faces?: readonly [across: number, along: number] } = {}): Shape {
+    if (![128, 256, 512, 1024, 2048].includes(size)) throw new Error(`card: a picture of ${size} pixels doesn't work everywhere. Use 256, 512 or 1024.`);
+    if (!Array.isArray(faces) || faces.length !== 2) throw new Error("card: faces are [across, along], as in { faces: [2, 3] }.");
+    const [across, up] = faces.map((n, k) => count("card", `faces ${k ? "along" : "across"}`, n, 1)) as [number, number];
+    const used = [...new Set(this.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])];
+    for (const k of used) {
+      const m = materials[k]!;
+      if (m.cut && m.image) throw new Error("card: this is a card already. Copies of it share its picture, so place it with .at and .turn.");
+      if (m.glass || m.glow.some((x) => x > 0)) throw new Error(`card: ${m.glass ? "glass" : "what glows"} can't be drawn on a card. Make that part a shape of its own.`);
+    }
+    const [w, h, deep] = this.size;
+    const long = Math.max(w, h);
+    if (!(Math.min(w, h) > 0) || Math.min(w, h) < deep * 0.15) throw new Error(`card: it draws what is seen from the front, and from there this is ${+w.toPrecision(2)} wide, ${+h.toPrecision(2)} high and ${+deep.toPrecision(2)} deep: nearly on edge. Turn its broad side to the front first: .${w < h ? "spin" : "tilt"}(90).card().`);
+    // As fine one way as the other, or finer.
+    const pixels = (x: number) => {
+      let n = size;
+      while (n > 64 && (n / 2) * 1.2 >= (x / long) * size) n /= 2;
+      return n;
+    };
+    const [wide, high] = [pixels(w), pixels(h)];
+    const drawn = this.#aged({ amount: 0, size: Math.min(size * 2, 2048), seed: 0, big: Math.hypot(...this.size), low: this.bounds.low[1], tall: h });
+    const kinds = Math.max(...drawn.mesh.layers.find((l) => l.id === MATERIAL)!.data) + 1;
+    const [first] = drawn.mesh.layers.find((l) => l.id === MATERIAL)!.data;
+    const { image, bumps } = materials[first!]!;
+    const { size: square, rgb } = painted.get(image!)!;
+    const raised = bumps && heights.get(bumps)!.high;
+    const inks = new Int32Array(square * square);
+    for (let k = 0; k < inks.length; k++) inks[k] = (rgb[k * 3]! << 16) | (rgb[k * 3 + 1]! << 8) | rgb[k * 3 + 2]!;
+    const r = call(op.card, flatten(Float64Array, [materials.slice(0, kinds).flatMap((m) => m.base), raised ?? []]), flatten(Int32Array, [[wide, high, across, up, square, raised ? 1 : 0, kinds], inks]), [drawn.mesh]);
+    const covered = r.num();
+    if (covered < 0.02) throw new Error("card: seen from the front there is next to nothing of this shape. Make its leaves larger or thicker, or turn it.");
+    if (covered > 0.9) throw new Error("card: this shape fills its whole picture, so there are no gaps to cut out. A plate() is lighter. For a card, leave air between the leaves.");
+    const n = wide * high;
+    const { rough } = materials[used[0]!]!;
+    const made: Material = {
+      name: `${CARDS}: ${name}`, base: [1, 1, 1], rough, metal: 0, glow: [0, 0, 0], glass: 0, double: true, cut: true,
+      image: { name, png: png({ width: wide, height: high, rgb: r.bytes.slice(0, n * 4) }) },
+      bumps: { name: `${name} bumps`, png: png({ width: wide, height: high, rgb: r.bytes.slice(n * 4) }) },
+    };
+    const mesh = r.mesh();
+    return new Shape(mesh, this.origin).#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(mesh.starts.length - 1).fill(store(made)) });
+  }
+  /** Lays it along a line, as it would have grown there: its bottom at the first point, its top at the last, and the rest in proportion.
+   * Make it upright around the Y axis. A leafy card arches or hangs like this, and it needs a few faces along to bend at. */
+  along(line: readonly Point[]): Shape {
+    if (!Array.isArray(line) || line.length < 2 || !line.every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) throw new Error("along: it takes a line of two places or more: twig.along([[0, 2, 0], [0, 2.1, 0.4], [0, 1.2, 0.6]]).");
+    if (line.some((p, k) => k > 0 && p.every((x: number, a: number) => x === line[k - 1]![a]))) throw new Error("along: the line has the same place twice in a row. Leave one out.");
+    if (!(this.size[1] > 0)) throw new Error("along: this shape has no height, so nothing of it goes along the line. Make it upright first.");
+    const points = line.length > 2 ? curve(line as readonly Point[], 6) : line;
+    return new Shape(call(op.led, points.flat(), [points.length], [this.mesh]).mesh(), line[0]!);
+  }
+  /** Gives sheets the light of a whole form, so that a crown of cards has one light side and one dark one: that of `form`, a ball
+   * around the crown for instance, or without one that of a soft egg around them all. Join the cards first. */
+  lit(form?: Shape): Shape {
+    if (form !== undefined && !(form instanceof Shape)) throw new Error("lit: it takes a shape whose light these cards get, as in crown.lit(ball(1.5).up(3)), or nothing.");
+    return new Shape(call(op.lit, [], [form ? 1 : 0], form ? [this.mesh, form.mesh] : [this.mesh]).mesh(), this.origin);
+  }
   /** One colour, or a fade from the bottom to the top through several. */
   color(...colors: [Color, ...Color[]]): Shape {
     if (this.mesh.starts.length > 1 && this.#made(0).shaded) throw new Error("color: this has its picture already, painted or finished, and a colour would only darken that. Colour it first, then paint it, and finish it last.");
@@ -769,6 +846,7 @@ export class Shape {
   #picture(f: (p: Point, here: Here) => Ink, { size, reach, hard }: { size: number; reach?: number; hard?: boolean }): Shape {
     sized(size);
     const before = this.mesh.layers.find((l) => l.id === MATERIAL);
+    if (before && [...new Set(before.data)].some((k) => cutOut(materials[k]!))) throw new Error("paint: a card has its picture already. Paint the twig before .card(), or tint a card with .color().");
     const old = this.#before();
     const ready = this.#paint((_, c) => c);
     const clear = [...new Set(ready.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [])].filter((k) => materials[k]!.glass > 0);
@@ -978,6 +1056,14 @@ export class Shape {
   }
   static {
     aged = (shape, use) => shape.#aged(use);
+    crowned = (cards, rest) => {
+      const { corners, layers } = cards.mesh;
+      const { f } = call(op.crown, [], cutters(cards), [cards.mesh, rest?.mesh ?? { co: new Float64Array(0), starts: Int32Array.of(0), corners: new Int32Array(0), layers: [] }]);
+      const had = layers.find((l) => l.id === COLOR);
+      const data = new Float64Array(corners.length * 4).fill(1);
+      for (let c = 0; c < corners.length; c++) for (let q = 0; q < 3; q++) data[c * 4 + q] = (had ? had.data[c * 4 + q]! : 1) * f[c * 3 + q]!;
+      return cards.#layer({ id: COLOR, on: 2, width: 4, mixes: true, data });
+    };
   }
   /** How large one picture for all of it must be, so that what was drawn on more than a little of it stays as sharp as it was: 1024 or 2048. */
   #sharp(): number {
@@ -1009,7 +1095,7 @@ export class Shape {
     }
     return fine > all * 0.05 ? 2048 : 1024;
   }
-  #aged({ amount, size = this.#sharp(), seed, big, low, tall }: Use): Shape {
+  #aged({ amount, size = this.#sharp(), seed, big, low, tall, cards }: Use): Shape {
     sized(size);
     const old = this.#before();
     const floats: ArrayLike<number>[] = [[big * 0.012, amount, big, low, tall]];
@@ -1030,7 +1116,8 @@ export class Shape {
     // Every corner's colour written down, on the materials as they were.
     const { mesh: inked } = this.#paint((_, c) => c);
     const layers = [...inked.layers.filter((l) => l.id !== MATERIAL), ...this.mesh.layers.filter((l) => l.id === MATERIAL)];
-    const r = call(op.worn, flatten(Float64Array, floats), flatten(Int32Array, ints), [{ ...inked, layers }]);
+    ints.push(cards ? cutters(cards) : [0]);
+    const r = call(op.worn, flatten(Float64Array, floats), flatten(Int32Array, ints), [{ ...inked, layers }, ...(cards ? [cards.mesh] : [])]);
     const mesh = r.mesh();
     const base = new Map([...old.keys()].map((k) => [k, [r.num(), r.num(), r.num()] as [number, number, number]]));
     return this.#hung(mesh, r, size, base, Math.max(1, ...[...old.keys()].flatMap((k) => materials[k]!.glow)), { done: true });

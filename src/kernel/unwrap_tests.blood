@@ -74,7 +74,7 @@ test "a part buried in another gets next to no room" {
 }
 
 test "the lines between the facets of a round body are no edges, and its rims are" {
-    let sheet = Sheet.of(lathe([0.0, 0.0, 0.3, 0.0, 0.3, 1.0, 0.0, 1.0], 12, false), 256, 0.03, false, 0, [])
+    let sheet = Sheet.of(lathe([0.0, 0.0, 0.3, 0.0, 0.3, 1.0, 0.0, 1.0], 12, false), 256, 0.03, false, 0, [], Cards.none())
     let most = 0.0f64
     let rim = 0.0f64
     for k in 0..(256 * 256u64) {
@@ -96,7 +96,7 @@ priv fn pieces_with(jump: f64) -> u64 {
     m.face([0u64, 2u64, 3u64, 1u64])
     m.face([2u64, 4u64, 5u64, 3u64])
     m.layers.push(Layer { id: COLOR, on: ON_FACE, width: 3, mixes: true, data: [0.5, 0.5, 0.5, 0.5 + jump, 0.5, 0.5] })
-    let sheet = Sheet.of(m, 64, 0.02, false, 0, [])
+    let sheet = Sheet.of(m, 64, 0.02, false, 0, [], Cards.none())
     let most = 0u64
     for k in sheet.chart { most = std.num.max(most, k.to_u64()) }
     most

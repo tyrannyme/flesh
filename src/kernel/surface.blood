@@ -33,6 +33,13 @@ pub fn Mesh.corner_normals(m: Mesh) -> Vec<V3> {
     if m.find(NORMAL) is .Some(l) {
         let set = Vec.with_capacity<V3>(m.corners.len())
         for c in 0..m.corners.len() { set.push(v3(m.layers[l].data[c * 3], m.layers[l].data[c * 3 + 1], m.layers[l].data[c * 3 + 2])) }
+        // Joined to a shape that has none, a corner says 0, 0, 0: it gets its own.
+        let own = Vec.new<V3>()
+        for c in 0..set.len() {
+            if set[c].x != 0.0 || set[c].y != 0.0 || set[c].z != 0.0 { continue }
+            if own.len() == 0 { own = m.normals_over(m.smooth_edges()) }
+            set[c] = own[c]
+        }
         return set
     }
     m.normals_over(m.smooth_edges())

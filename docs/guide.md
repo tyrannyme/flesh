@@ -122,6 +122,8 @@ row with that step, centred on where the shape was: `.row(3, [2, 0, 0])` puts th
 | `.remesh(size)` | one new skin of even squares: overlapping parts grow together. Do it before pictures |
 | `.relax(times?)` | bumps evened out. Needs many points, as `.remesh` gives |
 | `.simplify(triangles)` | the same form with at most so many triangles |
+| `twig.card({ size, faces, name })` | a twig of leaves as one light sheet with its picture on it, clear between the leaves: see Leaves |
+| `.along([[x, y, z], …])` | an upright shape laid along a line, bottom first, in proportion: a frond that arches, a branch that hangs |
 
 To round a cut edge, cut first.
 
@@ -129,6 +131,24 @@ Which way to put two forms together: `join` for parts that a maker would fix tog
 a game sees the inside, or before a `.round()` of the seam; `.remesh(size)`, then `.relax()` and `.simplify()`, where flesh, clay or snow
 flows from one into the other. A square of a third of the thinnest thing that must stay is right. `loft` where one body
 changes its cross-section.
+
+### Leaves
+
+Many small leaves, as on a tree, a bush, a fern or ivy, are cards: model one twig, growing up, and hang copies of its card.
+
+```ts
+const leaf = plate(curve([[0, 0], [0.045, 0.14], [0, 0.34], [-0.045, 0.14]], 4, { closed: true }), 0.004).color("#7fa646").leaf();
+const twig = join(rod([0, 0, 0], [0, 1, 0], 0.01).color("#7d8c42"), ...Array.from({ length: 12 }, (_, k) => leaf.lean(k % 2 ? 40 : -40).up(k * 0.085)));
+const card = twig.move(([x, y, z]) => [x, y, z - Math.abs(x) * 0.4]).card({ faces: [2, 5] }); // folded along its stem
+const hang = (out: number, top: number, end: number) => card.along([[0, top, 0], [0, top, out * 0.6], [0, end, out]]);
+const crown = join(hang(1, 2.1, 0.6).around(12), hang(0.8, 2.3, 1.2).around(9).spin(15), hang(0.5, 2.4, 1.8).around(6)).lit();
+```
+
+The card shows what the twig shows from the front, on both sides. A few big leaves with air between them read best. The fold keeps it from being
+a line from the side, and `faces`, across and along, are what it bends at. `.lit()` comes last, on all cards at once: it lights the crown as one soft form, or as the one
+you give, `.lit(ball(1.4).up(2))`. Put a plain dark ball inside where the sky shows through. All copies share one picture, after `finish` too.
+Where each leaf counts, as on a palm, a water lily or a flower, model it with `plate`. A calm tree far off, or one of plain
+rounded clumps, needs no leaves at all: a few balls grown together.
 
 ## Colour and material
 

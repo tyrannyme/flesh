@@ -358,7 +358,7 @@ fn judge_drape(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> str {
 fn judge_unwrap(mut d: Dice, m: flesh.Mesh) -> str {
     let size = [64u64, 128, 256][d.pick(3)]
     let less = if d.pick(4) == 0 { d.pick(2) } else { 2 }
-    let sheet = flesh.Sheet.of(m, size, About.of(m).big * 0.02, d.pick(2) == 1, less, [])
+    let sheet = flesh.Sheet.of(m, size, About.of(m).big * 0.02, d.pick(2) == 1, less, [], flesh.Cards.none())
     let out = sheet.mesh
     let why = unsound(out)
     if why.len() > 0 { return why }

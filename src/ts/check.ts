@@ -1,10 +1,11 @@
+import { cardNotes } from "./cards.ts";
 import { piercing } from "./pierce.ts";
 import { call, COLOR, MATERIAL, op, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
 import { pixelsOf } from "./png.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
-import { join, materials, type Point, type Shape } from "./shape.ts";
+import { cutOut, join, materials, type Point, type Shape } from "./shape.ts";
 
 export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
@@ -193,7 +194,9 @@ export function check(parts: Part[]): Report {
   const notes: string[] = [];
   const facts: { triangles: number; pieces: number; closed: boolean }[] = [];
   const n = (x: number) => `${metres(x, big)} m`;
-  if (Math.abs(low[1]!) > big * 0.005) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
+  // The clear rim of a card may go below the ground: nobody sees it.
+  const rim = all.some(({ shape }) => shape.bounds.low[1] === low[1] && shape.mesh.layers.find((l) => l.id === MATERIAL)?.data.some((k) => cutOut(materials[k]!)));
+  if (Math.abs(low[1]!) > big * (rim ? 0.02 : 0.005)) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
   for (const { shape } of all) {
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
@@ -204,7 +207,7 @@ export function check(parts: Part[]): Report {
       const gap = Math.min(...all.map(({ shape: other }, j) => (i === j ? Infinity : between(shape.bounds, other.bounds))));
       if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
     }
-  notes.push(...faults(all, n));
+  notes.push(...faults(all, n), ...cardNotes(all, Math.hypot(...size), n));
   const ideas: string[] = [];
   const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
   const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));

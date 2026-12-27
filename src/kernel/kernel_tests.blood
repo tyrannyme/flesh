@@ -90,7 +90,7 @@ test "a face whose outline crosses itself goes over little of itself, wherever i
 
 test "shade under a brim changes smoothly, without the squares of the sky's maps" {
     let brim = box(2.0, 0.1, 2.0)
-    let sky = Sky.around(brim, brim.triangles(), Vec.filled<bool>(12, false))
+    let sky = Sky.around(brim, brim.triangles(), Vec.filled<bool>(12, false), Holes.none())
     let last = 0.0
     let most = 0.0
     let first = 0.0

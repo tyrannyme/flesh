@@ -6,7 +6,8 @@ priv fn aged(m: Mesh, size: u64, amount: f64, metal: f64, had: bool) -> Block {
     for x in [0.02f64, amount, 1.0, -0.5, 1.0, 0.8, 0.6, 0.4, 0.5, metal, 0.0, 0.0, 0.0] { ask.f.push(x) }
     for k in [size.to_i32(), 1i32, 2, 3, 4, 5, 1, 0, 0, 0] { ask.i.push(k) }
     if had { for k in [1i32, 1, 16744448] { ask.i.push(k) } } else { for k in [0i32, 0] { ask.i.push(k) } }
-    for k in [0i32, 0, 0, 0, 0] { ask.i.push(k) }
+    // The last 0: no cards.
+    for k in [0i32, 0, 0, 0, 0, 0] { ask.i.push(k) }
     ask.mesh(m)
     let out = Block.new()
     worn(mut Reader { f: ask.f[0..ask.f.len()], i: ask.i[0..ask.i.len()], fat: 0, iat: 0 }, mut out)

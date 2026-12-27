@@ -1,7 +1,8 @@
 import { type Mesh } from "./kernel.ts";
 import { Moving } from "./motion.ts";
 import { Socket } from "./socket.ts";
-import { aged, join, Shape, type Here, type Ink, type Point } from "./shape.ts";
+import { MATERIAL } from "./kernel.ts";
+import { aged, crowned, cutOut, join, materials, Shape, type Here, type Ink, type Point } from "./shape.ts";
 
 /** Parts by name, as a script exports them. */
 export type Parts = { [name: string]: Shape | Socket | Parts };
@@ -12,8 +13,9 @@ export function paint<T extends Shape | Parts>(model: T, f: (p: Point, here: Her
   return whole(model, (all) => all.paint(f, size));
 }
 
-/** Does something to the surface of all shapes of a model at once, and takes them apart again. */
-function whole<T extends Shape | Parts>(model: T, change: (all: Shape) => Shape): T {
+/** Does something to the surface of all shapes of a model at once, and takes them apart again. Cards keep the picture that all copies
+ * share: they are only given to `change`, and to `shade`. */
+function whole<T extends Shape | Parts>(model: T, change: (all: Shape, cards?: Shape) => Shape, shade?: (cards: Shape, rest?: Shape) => Shape): T {
   const all: Shape[] = [];
   const walk = (x: Shape | Socket | Parts, name: string): void => {
     if (x instanceof Socket) return;
@@ -24,13 +26,32 @@ function whole<T extends Shape | Parts>(model: T, change: (all: Shape) => Shape)
   };
   walk(model, "");
   if (all.length === 0) throw new Error("paint: there is no shape in this model.");
-  const { mesh } = change(join(...all));
-  let face = 0;
-  const parts = all.map((s) => new Shape(faces(mesh, face, (face += s.mesh.starts.length - 1)), s.origin));
+  const split = all.map(apart);
+  const [solid, cut] = [split.flatMap((s) => s.rest ?? []), split.flatMap((s) => s.cards ?? [])];
+  const [rest, cards] = [solid.length ? join(...solid) : undefined, cut.length ? join(...cut) : undefined];
+  const done = rest && change(rest, cards);
+  const shaded = cards && shade ? shade(cards, rest) : cards;
+  const at = { rest: 0, cards: 0 };
+  const taken = (from: Shape | undefined, which: "rest" | "cards", had: Shape | undefined) => (from && had ? [new Shape(faces(from.mesh, at[which], (at[which] += had.mesh.starts.length - 1)))] : []);
+  const parts = all.map((s, k) => new Shape(join(...taken(done, "rest", split[k]!.rest), ...taken(shaded, "cards", split[k]!.cards)).mesh, s.origin));
   let next = 0;
   const put = (x: Shape | Socket | Parts): Shape | Socket | Parts =>
     x instanceof Socket ? x : x instanceof Shape ? parts[next++]! : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, put(v)]));
   return put(model) as T;
+}
+
+/** A shape as what has cards for its material, and the rest. */
+function apart(s: Shape): { rest?: Shape; cards?: Shape } {
+  const of = s.mesh.layers.find((l) => l.id === MATERIAL)?.data;
+  const cut = of && [...of].map((k) => cutOut(materials[k]!));
+  if (!cut?.includes(true)) return { rest: s };
+  if (!cut.includes(false)) return { cards: s };
+  const runs = (which: boolean) => cut.flatMap((c, f) => (c === which && cut[f - 1] !== which ? [f] : [])).map((from) => {
+    let to = from;
+    while (cut[to] === which) to++;
+    return new Shape(faces(s.mesh, from, to));
+  });
+  return { rest: join(...runs(false)), cards: join(...runs(true)) };
 }
 
 /** The faces from `from` up to `to` as a mesh of their own. */
@@ -83,5 +104,5 @@ export function finish<T extends Shape | Parts>(model: T, first: number | (Finis
   if (!(model instanceof Moving)) measure(model);
   const big = Math.hypot(...low.map((l, a) => high[a]! - l));
   const tall = high[1]! - low[1]!;
-  return whole(model, (all) => aged(all, { amount: wear, size, seed, big, low: low[1]!, tall }));
+  return whole(model, (all, cards) => aged(all, { amount: wear, size, seed, big, low: low[1]!, tall, cards }), crowned);
 }

@@ -113,6 +113,10 @@ const UNPNG: i32 = 53
 const THIN: i32 = 54
 const HAND_OVER: i32 = 55
 const PIERCED: i32 = 56
+const CARD: i32 = 57
+const CROWN: i32 = 58
+const LIT: i32 = 59
+const LED: i32 = 60
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -276,6 +280,18 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let moves = r.nums(moments * n * 3)
             let m = r.mesh()
             pierced(m, moves, of, groups, wears, may, least, beside, mut out)
+        }
+        CARD => card(mut r, mut out)
+        CROWN => crown(mut r, mut out)
+        LED => {
+            let points = r.count()
+            let line = [r.point() for _k in 0..points]
+            out.mesh(led(r.mesh(), line))
+        }
+        LIT => {
+            let given = r.int() != 0
+            let m = r.mesh()
+            out.mesh(if given { lit(m, r.mesh()) } else { lit(m, Mesh.empty()) })
         }
         REMESH => {
             let step = r.num()

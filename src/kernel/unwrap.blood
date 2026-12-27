@@ -44,7 +44,7 @@ pub struct Sheet {
 /// With `even`, a pixel is as large everywhere, seen or not. `less` leaves out what isn't asked for: 1 the way it faces
 /// and how much it bends, 2 also how open it is, which is then 1.
 @overflow(wrap) pub fn unwrap(m: Mesh, size: u64, reach: f64, even: bool, less: u64, clear: [u64], mut out: Block) {
-    let sheet = Sheet.of(m, size, reach, even, less, clear)
+    let sheet = Sheet.of(m, size, reach, even, less, clear, Cards.none())
     out.mesh(sheet.mesh)
     let count = 0u64
     for t in sheet.seen { if t != 0u32 { count += 1 } }
@@ -190,7 +190,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     clash
 }
 
-@overflow(wrap) pub fn Sheet.of(m: Mesh, size: u64, reach: f64, even: bool, less: u64, clear: [u64]) -> Sheet {
+@overflow(wrap) pub fn Sheet.of(m: Mesh, size: u64, reach: f64, even: bool, less: u64, clear: [u64], cards: Cards) -> Sheet {
     let flat = m.normals()
     let tri = m.triangles()
     let owner = m.owners()
@@ -198,7 +198,7 @@ priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     if m.find(MATERIAL) is .Some(l) {
         for t in 0..through.len() { for c in clear { if m.layers[l].data[owner[tri[t * 3]]].to_u64() == c { through[t] = true } } }
     }
-    let sky = Sky.around(m, tri, through)
+    let sky = if cards.mesh.faces() == 0 { Sky.around(m, tri, through, Holes.none()) } else { cards.sky(m, tri, through) }
     let off = m.across() * 0.006
     let shown = if even { Vec.filled<f64>(m.faces(), 1.0) } else { shown_of(m, tri, owner, flat, sky, off) }
     let chart_of = charts(m, flat, shown)

@@ -1,0 +1,43 @@
+namespace flesh
+
+/// A shape laid along a line: its bottom at the first point and its top at the last, so much larger or smaller all over. What was at
+/// x = 0 and z = 0 lies on the line.
+@overflow(wrap) pub fn led(sheet: Mesh, line: [V3]) -> Mesh {
+    let far: Vec<f64> = [0.0]
+    for k in 1..line.len() { far.push(far[k - 1] + line[k].sub(line[k - 1]).length()) }
+    let long = far[line.len() - 1]
+    let (low, top) = (1.0e300f64, -1.0e300f64)
+    for v in 0..sheet.verts() {
+        low = lesser(low, sheet.at(v).y)
+        top = greater(top, sheet.at(v).y)
+    }
+    let tall = greater(top - low, 1.0e-300)
+    let k = long / tall
+    let out = Mesh { co: sheet.co.clone(), starts: sheet.starts.clone(), corners: sheet.corners.clone(), layers: [l.clone() for l in sheet.layers if l.id != NORMAL] }
+    // The way across at each point of the line, turned no more than the line turns.
+    let ways = Vec.with_capacity<V3>(line.len())
+    let side = v3(1.0, 0.0, 0.0)
+    for i in 0..line.len() {
+        let t = line[std.num.min(i + 1, line.len() - 1)].sub(line[if i == 0 { 0 } else { i - 1 }]).unit()
+        let next = side.sub(t.mul(side.dot(t)))
+        side = if next.length() > 1.0e-3 { next.unit() } else { v3(0.0, 0.0, 1.0).sub(t.mul(t.z)).unit() }
+        ways.push(side)
+    }
+    for v in 0..out.verts() {
+        let q = sheet.at(v)
+        let s = (q.y - low) * k
+        let i = 0u64
+        while i + 2 < line.len() && far[i + 1] < s { i += 1 }
+        let f = (s - far[i]) / greater(far[i + 1] - far[i], 1.0e-300)
+        let x = ways[i].mul(1.0 - f).add(ways[i + 1].mul(f)).unit()
+        let before = line[i].sub(line[if i == 0 { 0 } else { i - 1 }]).unit()
+        let here = line[i + 1].sub(line[i]).unit()
+        let after = line[std.num.min(i + 2, line.len() - 1)].sub(line[i + 1]).unit()
+        let t = here.add(before.mul(0.5 * (1.0 - f))).add(after.mul(0.5 * f)).unit()
+        let to = line[i].add(line[i + 1].sub(line[i]).mul(f)).add(x.mul(q.x * k)).add(x.cross(t).unit().mul(q.z * k))
+        out.co[v * 3] = to.x
+        out.co[v * 3 + 1] = to.y
+        out.co[v * 3 + 2] = to.z
+    }
+    out
+}

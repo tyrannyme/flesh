@@ -9,7 +9,7 @@ priv const BREADTH: f64 = 0.28
 
 /// How much of the sky reaches each of `wide` by `wide` squares of the floor, `span` to each side of `mid`: 1 in the open.
 /// What hangs low over the floor shades it with a sharp edge, and what hangs high with a soft one, since no part of the sky is a point.
-@overflow(wrap) pub fn Sky.floor(s: Sky, m: Mesh, tri: [u64], casts: [bool], mid: V3, floor: f64, span: f64, wide: u64) -> Vec<f64> {
+@overflow(wrap) pub fn Sky.floor(s: Sky, m: Mesh, tri: [u64], casts: [bool], holes: Holes, mid: V3, floor: f64, span: f64, wide: u64) -> Vec<f64> {
     let squares = wide * wide
     let scale = wide.to_f64() / (2.0 * span)
     let half = wide.to_f64() / 2.0
@@ -28,7 +28,7 @@ priv const BREADTH: f64 = 0.28
             at[v] = landed(v3((p.x - high * dx / dy - mid.x) * scale + half, (p.z - high * dz / dy - mid.z) * scale + half, 0.0 - high))
         }
         for i in 0..squares { low[i] = -1.0e30f32 }
-        cover_all(m, tri, casts, at, wide, mut low, 0)
+        cover_all(m, tri, casts, holes, at, wide, mut low, 0)
         let share = s.weight[k].to_f64() * dy
         for i in 0..squares {
             if low[i] == -1.0e30f32 { continue }

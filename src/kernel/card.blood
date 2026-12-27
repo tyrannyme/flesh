@@ -1,0 +1,325 @@
+namespace flesh
+
+// A shape seen from the front, drawn into a picture with clear gaps, on a light sheet that bends as the shape did.
+
+/// Samples across a pixel.
+const SAMPLES: u64 = 4
+/// Clear pixels around what is drawn.
+const RIM: u64 = 4
+
+/// What was drawn in a pixel: how much of it is covered, and of that part the colour as light, the way it faces, how far to the front it
+/// lies, and how far its bumps stand out.
+@derive(Copy)
+struct Dab { cover: f64, color: V3, way: V3, deep: f64, high: f64 }
+
+/// The front of a shape, `wide` by `high` pixels, the first row at the top. `low` is where the lower left corner lies, and `sx` and
+/// `sy` are how many pixels are in a metre.
+struct Print { wide: u64, high: u64, low: V3, sx: f64, sy: f64, dabs: Vec<Dab> }
+
+/// Takes the size of the picture, how many faces across and along the sheet has, and a shape whose colours and bumps are in one
+/// square picture. Gives how much of the picture is covered, the sheet, and as bytes its picture with a
+/// fourth number for how solid each pixel is, and its bumps.
+pub fn card(mut r: Reader, mut out: Block) {
+    let wide = r.count()
+    let high = r.count()
+    let across = r.count()
+    let along = r.count()
+    let size = r.count()
+    let bumpy = r.int() != 0
+    let kinds = r.count()
+    let base = [r.point() for _k in 0..kinds]
+    let rgb = r.ints(size * size)
+    let tall = r.nums(if bumpy { size * size } else { 0 })
+    let m = r.mesh()
+    let print = printed(m, wide, high, base, rgb, tall, size)
+    let covered = 0.0f64
+    for d in print.dabs { covered = covered + d.cover }
+    out.f.push(covered / (wide * high).to_f64())
+    let sheet = print.sheet(across, along)
+    let clear = print.clearest()
+    let light = [d.color for d in print.dabs]
+    carried_on(mut light, [d.cover for d in print.dabs], wide, high)
+    let tones = Tones.new()
+    for k in 0..(wide * high) {
+        for x in [light[k].x, light[k].y, light[k].z] { out.b.push_byte(tones.of(x)) }
+        let c = print.dabs[k].cover
+        // Half covered stays the edge, whatever stands in for clear.
+        let solid = if c < 0.5 { clear + (0.5 - clear) * c * 2.0 } else { c }
+        out.b.push_byte((solid * 255.0 + 0.5).to_u8())
+    }
+    print.leaning(sheet, across, along, mut out)
+    out.mesh(sheet)
+}
+
+@overflow(wrap) priv fn printed(m: Mesh, wide: u64, high: u64, base: [V3], rgb: [i32], tall: [f64], size: u64) -> Print {
+    let low = m.at(0)
+    let top = low
+    for v in 0..m.verts() {
+        low = low.least(m.at(v))
+        top = top.most(m.at(v))
+    }
+    let rim = RIM.to_f64()
+    let sx = (wide.to_f64() - rim * 2.0) / greater(top.x - low.x, 1.0e-300)
+    let sy = (high.to_f64() - rim * 2.0) / greater(top.y - low.y, 1.0e-300)
+    let print = Print { wide: wide, high: high, low: v3(low.x - rim / sx, low.y - rim / sy, low.z), sx: sx, sy: sy, dabs: Vec.with_capacity<Dab>(wide * high) }
+    let tri = m.triangles()
+    let owner = m.owners()
+    let normals = m.corner_normals()
+    let fine = SAMPLES.to_f64()
+    let line = wide * SAMPLES
+    let depth = Vec.filled<f64>(line * high * SAMPLES, -1.0e300)
+    let seen = Vec.filled<u32>(line * high * SAMPLES, 0u32)
+    let at = [v3((m.at(v).x - print.low.x) * sx * fine, (high.to_f64() - (m.at(v).y - print.low.y) * sy) * fine, m.at(v).z) for v in 0..m.verts()]
+    for t in 0..(tri.len() / 3) {
+        let (a, b, c) = (at[m.corners[tri[t * 3]]], at[m.corners[tri[t * 3 + 1]]], at[m.corners[tri[t * 3 + 2]]])
+        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        if area.abs() < 1.0e-12 { continue }
+        let (x0, x1) = (std.f64.ceil(lesser(a.x, lesser(b.x, c.x)) - 0.5).to_u64(), std.f64.ceil(greater(a.x, greater(b.x, c.x)) - 0.5).to_u64())
+        let (y0, y1) = (std.f64.ceil(lesser(a.y, lesser(b.y, c.y)) - 0.5).to_u64(), std.f64.ceil(greater(a.y, greater(b.y, c.y)) - 0.5).to_u64())
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (s, q) = share_at(a, b, c, area, x, y)
+                if s < 0.0 || q < 0.0 || s + q > 1.0 { continue }
+                let z = a.z * (1.0 - s - q) + b.z * s + c.z * q
+                if z <= depth[y * line + x] { continue }
+                depth[y * line + x] = z
+                seen[y * line + x] = (t + 1).to_u32()
+            }
+        }
+    }
+    let uv = m.find(UV)
+    let made = m.find(MATERIAL)
+    let tones = Tones.new()
+    let nothing = v3(0.0, 0.0, 0.0)
+    for py in 0..high {
+        for px in 0..wide {
+            let d = Dab { cover: 0.0, color: nothing, way: nothing, deep: 0.0, high: 0.0 }
+            for y in (py * SAMPLES)..((py + 1) * SAMPLES) {
+                for x in (px * SAMPLES)..((px + 1) * SAMPLES) {
+                    let id = seen[y * line + x]
+                    if id == 0u32 { continue }
+                    let t = id.to_u64() - 1
+                    let (i, j, k) = (tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2])
+                    let (a, b, c) = (at[m.corners[i]], at[m.corners[j]], at[m.corners[k]])
+                    let (s, q) = share_at(a, b, c, (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x), x, y)
+                    let w = 1.0 - s - q
+                    let n = normals[i].mul(w).add(normals[j].mul(s)).add(normals[k].mul(q)).unit()
+                    // It is seen from the front, so that is where it faces.
+                    if n.z < 0.0 { n = if m.area2(owner[i]).z < 0.0 { n.mul(-1.0) } else { v3(n.x, n.y, 0.0) } }
+                    let color = if made is .Some(l) { base[m.layers[l].data[owner[i]].to_u64()] } else { base[0] }
+                    if uv is .Some(l) {
+                        let data = m.layers[l].data.view_of()
+                        let u = data[i * 2] * w + data[j * 2] * s + data[k * 2] * q
+                        let v = data[i * 2 + 1] * w + data[j * 2 + 1] * s + data[k * 2 + 1] * q
+                        let spot = around(1.0 - v, size) * size + around(u, size)
+                        let ink = rgb[spot].to_u64()
+                        color = color.times(v3(tones.light[ink >> 16 & 255], tones.light[ink >> 8 & 255], tones.light[ink & 255]))
+                        if tall.len() > 0 { d.high = d.high + tall[spot] }
+                    }
+                    d.cover = d.cover + 1.0
+                    d.color = d.color.add(color)
+                    d.way = d.way.add(n)
+                    d.deep = d.deep + depth[y * line + x]
+                }
+            }
+            if d.cover > 0.0 {
+                let k = 1.0 / d.cover
+                d = Dab { cover: d.cover / (SAMPLES * SAMPLES).to_f64(), color: d.color.mul(k), way: d.way.unit(), deep: d.deep * k, high: d.high * k }
+            }
+            print.dabs.push(d)
+        }
+    }
+    print
+}
+
+/// How much of the second and third corner of a triangle there is in the middle of a sample.
+@inline(always) priv fn share_at(a: V3, b: V3, c: V3, area: f64, x: u64, y: u64) -> (f64, f64) {
+    let (px, py) = (x.to_f64() + 0.5 - a.x, y.to_f64() + 0.5 - a.y)
+    ((px * (c.y - a.y) - py * (c.x - a.x)) / area, (py * (b.x - a.x) - px * (b.y - a.y)) / area)
+}
+
+/// The sheet: rows from the bottom up, each as wide as what is drawn beside it, and as far to the front as the shape is there on
+/// the whole.
+@overflow(wrap) priv fn Print.sheet(p: Print, across: u64, along: u64) -> Mesh {
+    // The first and last drawn pixel of each strip between two rows.
+    let first = Vec.filled<f64>(along, 1.0e30)
+    let last = Vec.filled<f64>(along, -1.0e30)
+    let (from, to) = (RIM.to_f64(), p.high.to_f64() - RIM.to_f64())
+    let strip = (to - from) / along.to_f64()
+    for y in 0..p.high {
+        let s = std.num.min(std.f64.clamp((to - y.to_f64() - 0.5) / strip, 0.0, along.to_f64()).to_u64(), along - 1)
+        for x in 0..p.wide {
+            if p.dabs[y * p.wide + x].cover == 0.0 { continue }
+            first[s] = lesser(first[s], x.to_f64())
+            last[s] = greater(last[s], x.to_f64() + 1.0)
+        }
+    }
+    // A strip with nothing in it is as wide as the one before, or the one after.
+    for s in 1..along { if last[s] < 0.0 {
+        first[s] = first[s - 1]
+        last[s] = last[s - 1]
+    } }
+    let s = along - 1
+    while s > 0 {
+        s -= 1
+        if last[s] < 0.0 {
+            first[s] = first[s + 1]
+            last[s] = last[s + 1]
+        }
+    }
+    // Squares of the picture, each with how far to the front it lies: to bend by the whole of it and not by every leaf.
+    let cells = 32u64
+    let deep = Vec.filled<f64>(cells * cells, 0.0)
+    let much = Vec.filled<f64>(cells * cells, 0.0)
+    for k in 0..p.dabs.len() {
+        let c = k / p.wide * cells / p.high * cells + k % p.wide * cells / p.wide
+        deep[c] = deep[c] + p.dabs[k].deep * p.dabs[k].cover
+        much[c] = much[c] + p.dabs[k].cover
+    }
+    let m = Mesh.empty()
+    let uv = Vec.with_capacity<f64>(across * along * 8)
+    let on = Vec.with_capacity<(f64, f64)>((across + 1) * (along + 1))
+    for j in 0..along + 1 {
+        let (below, above) = (if j == 0 { 0 } else { j - 1 }, std.num.min(j, along - 1))
+        // One pixel more, for the edge that blends into the clear.
+        let left = lesser(first[below], first[above]) - 1.0
+        let right = greater(last[below], last[above]) + 1.0
+        let y = if j == 0 { to + 1.0 } else if j == along { from - 1.0 } else { to - strip * j.to_f64() }
+        for i in 0..across + 1 {
+            let x = left + (right - left) * i.to_f64() / across.to_f64()
+            on.push((x / p.wide.to_f64(), 1.0 - y / p.high.to_f64()))
+            let (sum, all) = (0.0f64, 0.0f64)
+            for c in 0..(cells * cells) {
+                if much[c] == 0.0 { continue }
+                let dx = (((c % cells).to_f64() + 0.5) / cells.to_f64() * p.wide.to_f64() - x) / (right - left) * across.to_f64()
+                let dy = (((c / cells).to_f64() + 0.5) / cells.to_f64() * p.high.to_f64() - y) / strip
+                let w = 1.0 / (0.02 + (dx * dx + dy * dy) * (dx * dx + dy * dy))
+                sum = sum + deep[c] * w
+                all = all + much[c] * w
+            }
+            m.vert(v3(p.low.x + x / p.sx, p.low.y + (p.high.to_f64() - y) / p.sy, sum / greater(all, 1.0e-300)))
+        }
+    }
+    let row = across + 1
+    for j in 0..along {
+        for i in 0..across {
+            let a = j * row + i
+            let ring = [a, a + 1, a + row + 1, a + row]
+            m.face(ring)
+            for v in ring {
+                uv.push(on[v].0)
+                uv.push(on[v].1)
+            }
+        }
+    }
+    m.layers.push(Layer { id: UV, on: ON_CORNER, width: 2, mixes: true, data: move uv })
+    m.layers.push(Layer { id: CREASE, on: ON_FACE, width: 1, mixes: false, data: Vec.filled<f64>(m.faces(), 180.0) })
+    m
+}
+
+/// How solid the clear pixels are stored, below half, so that they still are cut away.
+///
+/// A game halves a picture again and again for what is far off, and cuts at half in each. Thin leaves among clear pixels would fall
+/// below that and dissolve. So this is the number with which each smaller picture shows about as much as the first.
+@overflow(wrap) priv fn Print.clearest(p: Print) -> f64 {
+    let whole = 0.0f64
+    for d in p.dabs { whole = whole + (if d.cover >= 0.5 { 1.0 } else { 0.0 }) }
+    whole = whole / p.dabs.len().to_f64()
+    let best = 0.0f64
+    let least = 1.0e30
+    for step in 0..16u64 {
+        let clear = step.to_f64() * 0.03
+        let level = [if d.cover < 0.5 { clear + (0.5 - clear) * d.cover * 2.0 } else { d.cover } for d in p.dabs]
+        let (w, h) = (p.wide, p.high)
+        let off = 0.0f64
+        for _k in 0..5u64 {
+            if w < 8 || h < 8 { break }
+            let next = Vec.with_capacity<f64>(w * h / 4)
+            let count = 0u64
+            for y in 0..(h / 2) {
+                for x in 0..(w / 2) {
+                    let k = y * 2 * w + x * 2
+                    let mean = (level[k] + level[k + 1] + level[k + w] + level[k + w + 1]) / 4.0
+                    if mean >= 0.5 { count += 1 }
+                    next.push(mean)
+                }
+            }
+            off = off + (count.to_f64() / (w * h / 4).to_f64() - whole).abs()
+            level = move next
+            w = w / 2
+            h = h / 2
+        }
+        if off < least - 1.0e-9 {
+            least = off
+            best = clear
+        }
+    }
+    best
+}
+
+/// Carries colours on into the clear pixels, from the nearest ones that have some: halved again and again by what is covered, and
+/// filled in on the way back. So nothing dark or white shines through at an edge, near or far.
+@overflow(wrap) priv fn carried_on(mut light: Vec<V3>, cover: [f64], wide: u64, high: u64) {
+    if wide < 2 || high < 2 { return }
+    let (w, h) = (wide / 2, high / 2)
+    let less = Vec.with_capacity<V3>(w * h)
+    let much = Vec.with_capacity<f64>(w * h)
+    let any = false
+    for y in 0..h {
+        for x in 0..w {
+            let k = y * 2 * wide + x * 2
+            let sum = v3(0.0, 0.0, 0.0)
+            let all = 0.0f64
+            for o in [k, k + 1, k + wide, k + wide + 1] {
+                sum = sum.add(light[o].mul(cover[o]))
+                all = all + cover[o]
+            }
+            any = any || all == 0.0
+            less.push(if all > 0.0 { sum.mul(1.0 / all) } else { sum })
+            much.push(lesser(all, 1.0))
+        }
+    }
+    if any { carried_on(mut less, much, w, h) }
+    for k in 0..(wide * high) { if cover[k] == 0.0 { light[k] = less[std.num.min(k / wide / 2, h - 1) * w + std.num.min(k % wide / 2, w - 1)] } }
+}
+
+/// Appends the picture of bumps: how the shape leans at each pixel, seen from the sheet there.
+@overflow(wrap) priv fn Print.leaning(p: Print, sheet: Mesh, across: u64, along: u64, mut out: Block) {
+    let normals = sheet.corner_normals()
+    let way = Vec.filled<V3>(sheet.verts(), v3(0.0, 0.0, 1.0))
+    for c in 0..normals.len() { way[sheet.corners[c]] = normals[c] }
+    let row = across + 1
+    let rim = RIM.to_f64()
+    for k in 0..p.dabs.len() {
+        let d = p.dabs[k]
+        if d.cover == 0.0 {
+            out.b.push_bytes([128u8, 128u8, 255u8])
+            continue
+        }
+        let (x, y) = (k % p.wide, k / p.wide)
+        let j = std.f64.clamp((p.high.to_f64() - rim - y.to_f64() - 0.5) / (p.high.to_f64() - rim * 2.0) * along.to_f64(), 0.0, along.to_f64() - 1.0e-9)
+        let r = j.to_u64()
+        let fy = j - r.to_f64()
+        let here = p.low.x + (x.to_f64() + 0.5) / p.sx
+        let left = sheet.at(r * row).x * (1.0 - fy) + sheet.at((r + 1) * row).x * fy
+        let right = sheet.at(r * row + across).x * (1.0 - fy) + sheet.at((r + 1) * row + across).x * fy
+        let i = std.f64.clamp((here - left) / greater(right - left, 1.0e-300) * across.to_f64(), 0.0, across.to_f64() - 1.0e-9)
+        let c = i.to_u64()
+        let fx = i - c.to_f64()
+        let v = r * row + c
+        let n = way[v].mul((1.0 - fx) * (1.0 - fy)).add(way[v + 1].mul(fx * (1.0 - fy))).add(way[v + row].mul((1.0 - fx) * fy)).add(way[v + row + 1].mul(fx * fy)).unit()
+        let u = v3(1.0, 0.0, 0.0).sub(n.mul(n.x)).unit()
+        let w = n.cross(u)
+        // Bumps lean it a little more: how fast they rise to the pixels beside this one, on the same leaf.
+        let rise = p.climb(k, if x + 1 < p.wide { k + 1 } else { k }, p.sx)
+        let lift = p.climb(k, if y > 0 { k - p.wide } else { k }, p.sy)
+        let s = d.way.sub(v3(rise, lift, 0.0)).unit()
+        let lean = v3(s.dot(u), s.dot(w), greater(s.dot(n), 0.45)).unit()
+        for a in [lean.x, lean.y, lean.z] { out.b.push_byte(std.f64.clamp(a * 127.5 + 128.0, 0.0, 255.0).to_u8()) }
+    }
+}
+
+priv fn Print.climb(p: Print, k: u64, o: u64, fine: f64) -> f64 {
+    let (a, b) = (p.dabs[k], p.dabs[o])
+    if a.cover < 1.0 || b.cover < 1.0 || (a.deep - b.deep).abs() * fine > 2.0 { 0.0 } else { std.f64.clamp((b.high - a.high) * fine, -1.0, 1.0) }
+}

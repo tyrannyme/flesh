@@ -108,21 +108,29 @@ priv fn Tri.bent(t: Tri, n: V3, map: V3) -> V3 {
 
 /// A texture: pixels as light, side by side, four numbers each, and the same at half the size, again and again.
 struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>>,
-    /// How solid each pixel is, from 0 to 255, at the size the picture came in. Empty unless it cuts something out.
-    solid: Vec<u8>, solid_wide: u64 }
+    /// At the size the picture came in. Empty unless it cuts something out.
+    solid: Solid }
+
+/// How solid each pixel of a picture that cuts things out is, from 0 to 255.
+pub struct Solid { wide: u64, hard: bool, much: Vec<u8> }
+
+/// Which of the triangles are cut out by a picture: which one for each, or `NONE`, and where its corners lie on it. Without any it
+/// is empty.
+pub struct Holes { of: Vec<u64>, uv: Vec<[f64; 6]>, pictures: Vec<Solid> }
+pub fn Holes.none() -> Holes { Holes { of: [], uv: [], pictures: [] } }
 
 /// Whether the picture has something at a place: at least half.
-@overflow(wrap) @inline(always) priv fn Picture.there(p: Picture, u: f64, v: f64) -> bool {
-    let (w, h) = (p.solid_wide, p.solid.len() / p.solid_wide)
-    if p.hard { return p.solid[around(1.0 - v, h) * w + around(u, w)] >= 128u8 }
+@overflow(wrap) @inline(always) priv fn Solid.there(p: Solid, u: f64, v: f64) -> bool {
+    let (w, h) = (p.wide, p.much.len() / p.wide)
+    if p.hard { return p.much[around(1.0 - v, h) * w + around(u, w)] >= 128u8 }
     let x = u * w.to_f64() - 0.5
     let y = (1.0 - v) * h.to_f64() - 0.5
     let fx = x - std.f64.floor(x)
     let fy = y - std.f64.floor(y)
     let (i, j) = (step_to(std.f64.floor(x), w), step_to(std.f64.floor(y), h))
     let (i2, j2) = (if i + 1 == w { 0 } else { i + 1 }, if j + 1 == h { 0 } else { j + 1 })
-    let up = p.solid[j * w + i].to_f64() * (1.0 - fx) + p.solid[j * w + i2].to_f64() * fx
-    let down = p.solid[j2 * w + i].to_f64() * (1.0 - fx) + p.solid[j2 * w + i2].to_f64() * fx
+    let up = p.much[j * w + i].to_f64() * (1.0 - fx) + p.much[j * w + i2].to_f64() * fx
+    let down = p.much[j2 * w + i].to_f64() * (1.0 - fx) + p.much[j2 * w + i2].to_f64() * fx
     up * (1.0 - fy) + down * fy >= 127.5
 }
 
@@ -175,7 +183,7 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<f32>>,
         w = hw
         h = hh
     }
-    Picture { wide: wide, high: high, hard: hard, levels: levels, solid: move solid, solid_wide: solid_wide }
+    Picture { wide: wide, high: high, hard: hard, levels: levels, solid: Solid { wide: solid_wide, hard: hard, much: move solid } }
 }
 
 @inline(always) pub fn around(x: f64, n: u64) -> u64 {
@@ -310,7 +318,7 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
 }
 
 /// Light from everywhere at once, to tell how open each place of a model is. `through` says which of its triangles light passes.
-@overflow(wrap) pub fn Sky.around(m: Mesh, tri: [u64], through: [bool]) -> Sky {
+@overflow(wrap) pub fn Sky.around(m: Mesh, tri: [u64], through: [bool], holes: Holes) -> Sky {
     let low = v3(1.0e30, 1.0e30, 1.0e30)
     let high = v3(-1.0e30, -1.0e30, -1.0e30)
     for v in 0..m.verts() {
@@ -330,7 +338,7 @@ priv fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
         let from = Shade.new(v3(flat * cos, y, flat * sin), mid, reach * 1.03, MAP, 0)
         s.push(from, 4.0 / many.to_f64())
         seen_from(m, from, mut at)
-        cover_all(m, tri, casts, at, MAP, mut s.depth, k * MAP * MAP)
+        cover_all(m, tri, casts, holes, at, MAP, mut s.depth, k * MAP * MAP)
     }
     s
 }
@@ -347,13 +355,35 @@ pub struct Landed { p: V3, x: i32, y: i32 }
     }
 }
 
-@overflow(wrap) @inline(never) pub fn cover_all(m: Mesh, tri: [u64], casts: [bool], at: [Landed], size: u64, mut depth: [f32], start: u64) {
+@overflow(wrap) @inline(never) pub fn cover_all(m: Mesh, tri: [u64], casts: [bool], holes: Holes, at: [Landed], size: u64, mut depth: [f32], start: u64) {
     for t in 0..casts.len() {
         if !casts[t] { continue }
         let (a, b, c) = (at[m.corners[tri[t * 3]]], at[m.corners[tri[t * 3 + 1]]], at[m.corners[tri[t * 3 + 2]]])
         // Most triangles are so small on the map that they lie between the middles of its squares.
         if a.x == b.x && a.x == c.x || a.y == b.y && a.y == c.y { continue }
-        cover(mut depth, start, size, a.p, b.p, c.p)
+        if holes.of.len() > 0 && holes.of[t] != NONE { cover_cut(mut depth, start, size, a.p, b.p, c.p, holes.uv[t], holes.pictures[holes.of[t]]) } else { cover(mut depth, start, size, a.p, b.p, c.p) }
+    }
+}
+
+/// The same as `cover` for a triangle that a picture cuts out.
+@overflow(wrap) @inline(never) priv fn cover_cut(mut depth: [f32], from: u64, size: u64, a: V3, b: V3, c: V3, uv: [f64; 6], p: Solid) {
+    let edge = size.to_f64()
+    let y0 = std.f64.clamp(std.f64.ceil(lesser(a.y, lesser(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
+    let y1 = std.f64.clamp(std.f64.ceil(greater(a.y, greater(b.y, c.y)) - 0.5), 0.0, edge).to_u64()
+    let x0 = std.f64.clamp(std.f64.ceil(lesser(a.x, lesser(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(greater(a.x, greater(b.x, c.x)) - 0.5), 0.0, edge).to_u64()
+    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if y0 >= y1 || x0 >= x1 || area.abs() < 1.0e-12 { return }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (px, py) = (x.to_f64() + 0.5 - a.x, y.to_f64() + 0.5 - a.y)
+            let q = (px * (c.y - a.y) - py * (c.x - a.x)) / area
+            let r = (py * (b.x - a.x) - px * (b.y - a.y)) / area
+            if q < 0.0 || r < 0.0 || q + r > 1.0 { continue }
+            let w = 1.0 - q - r
+            let near = (a.z * w + b.z * q + c.z * r).to_f32()
+            if near > depth[from + y * size + x] && p.there(uv[0] * w + uv[2] * q + uv[4] * r, uv[1] * w + uv[3] * q + uv[5] * r) { depth[from + y * size + x] = near }
+        }
     }
 }
 
@@ -807,12 +837,11 @@ priv fn tones() -> Vec<f64> {
     let busy = Vec.filled<bool>((SUN / CELL) * (SUN / CELL), false)
     let glass = false
     for t in tris {
-        // Light goes through glass. What is cut out gives no shade either: it would be that of the whole face.
+        // Light goes through glass.
         if looks[t.look].clear > 0.0 {
             glass = true
             continue
         }
-        if looks[t.look].cut { continue }
         let b = t.a.add(t.ab)
         let c = t.a.add(t.ac)
         let up = t.ab.cross(t.ac)
@@ -820,7 +849,7 @@ priv fn tones() -> Vec<f64> {
         let pa = sun.of(t.a)
         let pb = sun.of(b)
         let pc = sun.of(c)
-        cover(mut sun.depth, 0, SUN, pa, pb, pc)
+        if looks[t.look].cut { cover_cut(mut sun.depth, 0, SUN, pa, pb, pc, t.uv, pictures[looks[t.look].picture - 1].solid) } else { cover(mut sun.depth, 0, SUN, pa, pb, pc) }
         let cell = CELL.to_f64()
         let x0 = greater(lesser(pa.x, lesser(pb.x, pc.x)) - 4.0, 0.0) / cell
         let x1 = (greater(pa.x, greater(pb.x, pc.x)) + 4.0) / cell
@@ -830,15 +859,25 @@ priv fn tones() -> Vec<f64> {
             for i in x0.to_u64()..std.num.min(x1.to_u64() + 1, SUN / CELL) { busy[j * (SUN / CELL) + i] = true }
         }
     }
+    let holes = Holes.none()
+    let cuts = false
+    for l in looks { cuts = cuts || l.cut }
+    if cuts {
+        for p in pictures { holes.pictures.push(Solid { wide: p.solid.wide, hard: p.solid.hard, much: p.solid.much.clone() }) }
+        for t in tris {
+            holes.of.push(if looks[t.look].cut { looks[t.look].picture - 1 } else { NONE })
+            holes.uv.push(t.uv)
+        }
+    }
     let at = Vec.filled<Landed>(m.verts(), Landed { p: v3(0.0, 0.0, 0.0), x: 0i32, y: 0i32 })
     let casts = Vec.filled<bool>(tris.len(), false)
-    for k in 0..SKY { shade_from(m, corners, tris, looks, dirs[k], solid, mut at, mut casts, mut sky.depth, k * MAP * MAP) }
+    for k in 0..SKY { shade_from(m, corners, tris, looks, holes, dirs[k], solid, mut at, mut casts, mut sky.depth, k * MAP * MAP) }
     let light = if bare { Light { sky: move sky, sun: move sun, busy: move busy, reach: reach, sun_share: KEY.1, sky_share: 1.0, ground: 0.24, lean: 0.11, studio: true } } else { Light { sky: move sky, sun: move sun, busy: move busy, reach: reach, sun_share: SUN_SHARE, sky_share: SKY_SHARE, ground: 0.26, lean: 0.0, studio: false } }
 
     // Light on the floor, once for all views.
     let wide = 160u64
     let span = reach * 3.2
-    let pool = light.sky.floor(m, corners, [looks[t.look].clear <= 0.0 && !looks[t.look].cut for t in tris], mid, floor, span, wide)
+    let pool = light.sky.floor(m, corners, [looks[t.look].clear <= 0.0 for t in tris], holes, mid, floor, span, wide)
 
     let table = tones()
     let empty = toned(table, back)
@@ -930,7 +969,7 @@ priv fn tones() -> Vec<f64> {
             let b = v3(c0 + (pb.dot(x) * wb - mx) * zoom, c0 - (pb.dot(y) * wb - my) * zoom, wb)
             let c = v3(c0 + (pc.dot(x) * wc - mx) * zoom, c0 - (pc.dot(y) * wc - my) * zoom, wc)
             if looks[t.look].cut {
-                mark_cut(mut depth, mut seen, size, a, b, c, (k + 1).to_u32(), t.uv, pictures[looks[t.look].picture - 1])
+                mark_cut(mut depth, mut seen, size, a, b, c, (k + 1).to_u32(), t.uv, pictures[looks[t.look].picture - 1].solid)
                 continue
             }
             if looks[t.look].clear > 0.0 { mark(mut pane_depth, mut pane, size, a, b, c, (k + 1).to_u32()) } else { mark(mut depth, mut seen, size, a, b, c, (k + 1).to_u32()) }
@@ -1007,10 +1046,10 @@ priv fn tones() -> Vec<f64> {
 }
 
 /// Draws the depths of what stands in the way of light from one direction. The far side of something solid adds nothing to its near side.
-@overflow(wrap) @inline(never) priv fn shade_from(m: Mesh, corners: [u64], tris: [Tri], looks: [Look], from: Shade, solid: bool, mut at: [Landed], mut casts: [bool], mut depth: [f32], start: u64) {
+@overflow(wrap) @inline(never) priv fn shade_from(m: Mesh, corners: [u64], tris: [Tri], looks: [Look], holes: Holes, from: Shade, solid: bool, mut at: [Landed], mut casts: [bool], mut depth: [f32], start: u64) {
     seen_from(m, from, mut at)
-    for k in 0..tris.len() { casts[k] = looks[tris[k].look].clear <= 0.0 && !looks[tris[k].look].cut && (!solid || tris[k].ab.cross(tris[k].ac).dot(from.z) > 0.0) }
-    cover_all(m, corners, casts, at, MAP, mut depth, start)
+    for k in 0..tris.len() { casts[k] = looks[tris[k].look].clear <= 0.0 && (!solid || tris[k].ab.cross(tris[k].ac).dot(from.z) > 0.0) }
+    cover_all(m, corners, casts, holes, at, MAP, mut depth, start)
 }
 
 /// The part of a triangle, seen from the camera, that lies further along `z` than `near`.
@@ -1229,7 +1268,7 @@ struct Steps { ux: simd<f64, 2>, uy: simd<f64, 2>, vx: simd<f64, 2>, vy: simd<f6
 }
 
 /// The same for a triangle whose picture cuts it out, one sample at a time.
-@overflow(wrap) @inline(never) priv fn mark_cut(mut depth: [f32], mut seen: [u32], size: u64, a: V3, b: V3, c: V3, id: u32, uv: [f64; 6], p: Picture) {
+@overflow(wrap) @inline(never) priv fn mark_cut(mut depth: [f32], mut seen: [u32], size: u64, a: V3, b: V3, c: V3, id: u32, uv: [f64; 6], p: Solid) {
     let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     if area.abs() < 1.0e-12 { return }
     let edge = size.to_f64()
