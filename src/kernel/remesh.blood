@@ -196,12 +196,13 @@ priv struct Net {
                     net.far.push(if far[at] == FAR { FAR } else { std.f64.sqrt(far[at]) })
                     if best == NONE || far[at] < far[best] { best = at }
                 }
-                // The skin passes between two points, but neither is near any of it: it came in through a hole.
+                // A skin that passes between two points is no further from both together than they are apart. Else the row came in
+                // through a hole.
                 let first = net.far.len() - 8
                 for e in 0..12u64 {
                     let (a, b) = ends_of(e)
                     if (mask >> a & 1) == (mask >> b & 1) { continue }
-                    if net.far[first + a] == FAR || net.far[first + b] == FAR { return 1 }
+                    if net.far[first + a] + net.far[first + b] > reach { return 1 }
                 }
                 net.place.push((k - 1) << 42 | j << 21 | i)
                 net.mask.push(mask)
@@ -434,6 +435,23 @@ priv struct Share { b: f64, c: f64 }
             if (net.mask[c] & 1) == 1 { out.face(ring) } else { out.face([ring[3], ring[2], ring[1], ring[0]]) }
             under.push(net.tri[c])
         }
+    }
+    // Where the old skin goes right through a grid point, cells beside each other can all have theirs there. Then each goes a
+    // thousandth of the way to the middle of its cell, and the faces between them have an area again.
+    let flat = Vec.filled<bool>(out.verts(), false)
+    for f in 0..out.faces() {
+        if out.area2(f).length() > step * step * 1.0e-9 { continue }
+        for c in out.starts[f]..out.starts[f + 1] { flat[out.corners[c]] = true }
+    }
+    for v in 0..flat.len() {
+        if !flat[v] { continue }
+        let place = net.place[home[v]]
+        let mid = v3((place & 0x1fffff).to_f64() + 0.5, (place >> 21 & 0x1fffff).to_f64() + 0.5, (place >> 42).to_f64() + 0.5).add(low).mul(step)
+        let p = out.at(v)
+        let to = p.add(mid.sub(p).mul(0.001))
+        out.co[v * 3] = to.x
+        out.co[v * 3 + 1] = to.y
+        out.co[v * 3 + 2] = to.z
     }
     dress(m, tri, net, home, under, mut out)
     out

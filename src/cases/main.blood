@@ -1,0 +1,50 @@
+namespace cases
+
+/// Random cases for one operation: `cases OPERATION COUNT FIRST_SEED`. Prints how many went wrong in which way, with the seed of the
+/// smallest of each, and apart from those how many were refused, by reason. A count of 1 also prints the mesh of the case.
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        if a.len() == 0 {
+            std.sys.Stdio.write_out("cases OPERATION COUNT FIRST_SEED. The operations: ${fuzz.OPERATIONS}\n")?
+            return
+        }
+        let count = if a.len() > 1 { std.num.parse_u64(a[1])? } else { 1000 }
+        let first = if a.len() > 2 { std.num.parse_u64(a[2])? } else { 0 }
+        let names = Vec.new<str>()
+        let times = Vec.new<u64>()
+        let least = Vec.new<u64>()
+        let which = Vec.new<u64>()
+        if count == 1 {
+            let (m, _d) = fuzz.case_of(first)
+            for v in 0..m.verts() { std.sys.Stdio.write_out("$v: ${m.co[v * 3]} ${m.co[v * 3 + 1]} ${m.co[v * 3 + 2]}\n")? }
+            for f in 0..m.faces() { std.sys.Stdio.write_out("face $f: ${m.corners[m.starts[f]..m.starts[f + 1]].to_vec()}\n")? }
+            for l in m.layers { std.sys.Stdio.write_out("layer ${l.id} on ${l.on}\n")? }
+        }
+        for seed in first..(first + count) {
+            let why = fuzz.judge_case(a[0], seed)
+            if why.len() == 0 { continue }
+            let at = names.len()
+            for i in 0..names.len() { if names[i] == why { at = i } }
+            if at == names.len() {
+                names.push(why.clone())
+                times.push(0)
+                least.push(flesh.NONE)
+                which.push(seed)
+            }
+            times[at] = times[at] + 1
+            let (m, _d) = fuzz.case_of(seed)
+            if m.corners.len() < least[at] {
+                least[at] = m.corners.len()
+                which[at] = seed
+            }
+        }
+        let faults = 0u64
+        let refused = 0u64
+        for i in 0..names.len() {
+            if names[i].starts_with("refused") { refused += times[i] } else if !names[i].starts_with("nothing") { faults += times[i] }
+            std.sys.Stdio.write_out("${times[i]} of $count: ${names[i]} (${which[i]}, of ${least[i]} corners)\n")?
+        }
+        std.sys.Stdio.write_out("${a[0]}: $count done, $faults wrong, $refused refused\n")?
+    }
+}

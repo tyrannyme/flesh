@@ -1,1 +1,1 @@
-Workspace { members: ["src/kernel", "src/door", "src/bench", "src/fuzz", "src/rounds"] }
+Workspace { members: ["src/kernel", "src/door", "src/bench", "src/fuzz", "src/rounds", "src/cases"] }

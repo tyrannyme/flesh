@@ -1,0 +1,381 @@
+namespace fuzz
+
+// Random meshes for the operations that take one mesh and give one, and what must be true of what they give.
+
+pub const OPERATIONS: str = "subdivide simplify remesh drape relax shaded weighted unwrap notch"
+
+/// What went wrong with an operation on a random mesh, or nothing. What starts with `refused` is an answer that names a reason, and
+/// `nothing to judge` is a case without a shape.
+pub fn judge_case(operation: str, seed: u64) -> str {
+    let (m, d) = case_of(seed)
+    if m.faces() == 0 { return "nothing to judge: empty" }
+    let was = About.of(m)
+    // Millionths of its length thick, or a sheet of nothing.
+    if !(was.least > 1.0e-9) { return "nothing to judge: it has faces of no area" }
+    if operation == "subdivide" { return judge_subdivide(mut d, m, was) }
+    if operation == "simplify" { return judge_simplify(mut d, m, was) }
+    if operation == "remesh" { return judge_remesh(mut d, m, was) }
+    if operation == "drape" { return judge_drape(mut d, m, was, seed) }
+    if operation == "relax" { return judge_relax(mut d, m, was) }
+    if operation == "shaded" { return judge_normals(m, flesh.shaded(m), false) }
+    if operation == "weighted" { return judge_normals(m, flesh.weighted(m, d.pick(2) == 1), true) }
+    if operation == "unwrap" { return judge_unwrap(mut d, m) }
+    if operation == "notch" { return judge_notch(mut d, m, was) }
+    "no such operation"
+}
+
+/// The mesh of a case, and the dice for the rest of it.
+pub fn case_of(seed: u64) -> (flesh.Mesh, Dice) {
+    let d = Dice { state: seed ^ 0x3C6EF372FE94F82B }
+    let _warm = d.next()
+    let m = d.source(seed)
+    (move m, d)
+}
+
+/// A mesh with whatever layers a script can give it: what a boolean leaves, shapes that stand in each other, a plain shape, and any
+/// of them as triangles or as a sheet, with some of its faces gone.
+fn Dice.source(mut d: Dice, seed: u64) -> flesh.Mesh {
+    let shapes = shapes_of(seed)
+    let kind = d.pick(8)
+    let m = flesh.Mesh.empty()
+    if kind < 4 {
+        let made = flesh.boolean(shapes, d.pick(3).to_i32())
+        if made.trouble != 0 { return m }
+        m = made.mesh.clone()
+        m.layers = []
+    } else if kind < 6 {
+        for s in shapes { m = joined(m, s) }
+    } else { m = shapes[0].clone() }
+    if m.faces() == 0 { return m }
+    if d.pick(4) == 0 { m = in_triangles(m) }
+    if d.pick(5) == 0 {
+        let gone = 1 + d.pick(3)
+        let some = flesh.Mesh.empty()
+        some.co = m.co.clone()
+        for f in 0..m.faces() { if d.pick(4) >= gone { some.face(m.corners[m.starts[f]..m.starts[f + 1]]) } }
+        // Without the points that no face has.
+        let name = Vec.filled<u64>(m.verts(), flesh.NONE)
+        m = flesh.Mesh.empty()
+        for v in some.corners {
+            if name[v] == flesh.NONE { name[v] = m.vert(some.at(v)) }
+            m.corners.push(name[v])
+        }
+        m.starts = some.starts.clone()
+    }
+    d.dress(mut m)
+    m
+}
+
+fn Dice.dress(mut d: Dice, mut m: flesh.Mesh) {
+    let (v, f, c) = (m.verts(), m.faces(), m.corners.len())
+    if d.pick(3) == 0 { return }
+    // Colours: one for each corner, or one for each point.
+    if d.pick(2) == 0 {
+        let at = [d.real(0.0, 1.0) for _k in 0..(v * 4)]
+        let data = Vec.new<f64>()
+        let own = d.pick(2) == 0
+        for k in m.corners { for i in 0..4u64 { data.push(if own { d.real(0.0, 1.0) } else { at[k * 4 + i] }) } }
+        m.layers.push(flesh.Layer { id: flesh.COLOR, on: 2, width: 4, mixes: true, data: move data })
+    }
+    if d.pick(3) == 0 { m.layers.push(flesh.Layer { id: flesh.UV, on: 2, width: 2, mixes: true, data: [d.real(0.0, 1.0) for _k in 0..(c * 2)] }) }
+    if d.pick(2) == 0 { m.layers.push(flesh.Layer { id: flesh.MATERIAL, on: 1, width: 1, mixes: false, data: [d.pick(3).to_f64() for _k in 0..f] }) }
+    if d.pick(2) == 0 {
+        let over = [0.0f64, 40.0, 180.0][d.pick(3)]
+        m.layers.push(flesh.Layer { id: flesh.CREASE, on: 1, width: 1, mixes: false, data: Vec.filled<f64>(f, over) })
+    }
+    if d.pick(4) == 0 { m.layers.push(flesh.Layer { id: flesh.SHARP, on: 2, width: 1, mixes: false, data: [d.pick(2).to_f64() for _k in 0..c] }) }
+    if d.pick(4) == 0 { m.layers.push(flesh.Layer { id: flesh.WEIGHT, on: 0, width: 2, mixes: true, data: [d.real(0.0, 1.0) for _k in 0..(v * 2)] }) }
+    if d.pick(4) == 0 { m.layers.push(flesh.Layer { id: flesh.MORPH, on: 0, width: 3, mixes: true, data: [d.real(-0.1, 0.1) for _k in 0..(v * 3)] }) }
+}
+
+/// What a result is measured against.
+pub struct About { low: flesh.V3, high: flesh.V3, big: f64, closed: bool, area: f64, volume: f64, least: f64 }
+
+pub fn About.of(m: flesh.Mesh) -> About {
+    let (low, high) = (m.at(m.corners[0]), m.at(m.corners[0]))
+    for v in m.corners {
+        low = low.least(m.at(v))
+        high = high.most(m.at(v))
+    }
+    let area = 0.0f64
+    for f in 0..m.faces() { area = area + m.area2(f).length() / 2.0 }
+    About { low: low, high: high, big: high.sub(low).length(), closed: closed(m), area: area, volume: in_triangles(m).volume(), least: thinnest(m) }
+}
+
+/// Whether every edge has two faces that agree.
+fn closed(m: flesh.Mesh) -> bool {
+    for t in m.twins() { if t == flesh.NONE { return false } }
+    true
+}
+
+/// The least that a face has of the area of a square as long as its longest side.
+fn thinnest(m: flesh.Mesh) -> f64 {
+    let least = 1.0e300
+    for f in 0..m.faces() {
+        let long = 0.0f64
+        for c in m.starts[f]..m.starts[f + 1] {
+            let e = m.corner(if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }).sub(m.corner(c))
+            long = std.f64.max(long, e.dot(e))
+        }
+        least = std.f64.min(least, if long > 0.0 { m.area2(f).length() / long } else { 0.0 })
+    }
+    least
+}
+
+/// How far the furthest point is outside the box of the source.
+fn About.outside(a: About, m: flesh.Mesh) -> f64 {
+    let far = 0.0f64
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        for x in [a.low.x - p.x, a.low.y - p.y, a.low.z - p.z, p.x - a.high.x, p.y - a.high.y, p.z - a.high.z] { far = std.f64.max(far, x) }
+    }
+    far
+}
+
+/// What must be true of any mesh.
+fn unsound(m: flesh.Mesh) -> str {
+    for x in m.co { if !(x.abs() < 1.0e6) { return "a point is not a number" } }
+    if m.starts[0] != 0 || m.starts[m.faces()] != m.corners.len() { return "its faces and its corners don't agree" }
+    for v in m.corners { if v >= m.verts() { return "a corner has no point" } }
+    for f in 0..m.faces() {
+        let (from, to) = (m.starts[f], m.starts[f + 1])
+        if to < from + 3 { return "a face has fewer than three corners" }
+        for c in from..to { if m.corners[c] == m.corners[if c + 1 == to { from } else { c + 1 }] { return "a face has the same point twice" } }
+    }
+    for l in m.layers {
+        let n = if l.on == 0 { m.verts() } else if l.on == 1 { m.faces() } else { m.corners.len() }
+        if l.data.len() != n * l.width { return "a layer has another length than the mesh" }
+        for x in l.data { if !(x.abs() < 1.0e6) { return "a layer holds what is not a number" } }
+    }
+    ""
+}
+
+/// What must be true of any result.
+fn About.wrong(a: About, m: flesh.Mesh) -> str {
+    let why = unsound(m)
+    if why.len() > 0 { return why }
+    if a.closed && !closed(m) { return "open" }
+    if thinnest(m) < 1.0e-13 { return "a face has no area" }
+    ""
+}
+
+fn judge_subdivide(mut d: Dice, m: flesh.Mesh, was: About) -> str {
+    let times = 1 + d.pick(3)
+    let held = Vec.new<f64>()
+    let how = d.pick(4)
+    if how > 1 {
+        // The two sides of an edge say the same, as they do from a script.
+        let (ends, of) = m.edges()
+        let by = [if how == 2 || d.pick(4) == 0 { 1.0e9 } else { d.real(0.0, 3.0) } for _e in ends]
+        for e in of { held.push(by[e]) }
+    }
+    let out = flesh.subdivide(m, times, held)
+    let why = unsound(out)
+    if why.len() > 0 { return why }
+    if was.closed && !closed(out) { return "open" }
+    if was.outside(out) > was.big * 1.0e-9 { return "outside its cage" }
+    // Sharp everywhere, it keeps its form.
+    if how == 2 {
+        // The pieces of a flat face lie beside each other.
+        let sum = 0.0f64
+        for f in 0..out.faces() { sum = sum + out.area2(f).length() / 2.0 }
+        if sum > was.area * 1.000001 { return if was.closed { "a flat face is folded" } else { "a flat face of a sheet is folded" } }
+    }
+    if how == 2 && was.closed && (out.volume() - m.volume()).abs() > was.area * was.big * 1.0e-9 { return "sharp everywhere, but another form" }
+    if thinnest(out) < 1.0e-13 { return "a face has no area" }
+    ""
+}
+
+fn judge_simplify(mut d: Dice, m: flesh.Mesh, whole: About) -> str {
+    let was = whole
+    let n = m.corners.len() - 2 * m.faces()
+    if n < 2 { return "nothing to judge: one triangle" }
+    let want = 1 + d.pick(n - 1)
+    // A pillow of two faces that aren't flat has no triangles of its own: both are cut along the same line.
+    was = About.of(in_triangles(m))
+    if !(was.least > 1.0e-9) { return "nothing to judge: it has triangles of no area" }
+    let out = flesh.simplify(m, want)
+    let why = was.wrong(out)
+    if why.len() > 0 { return why }
+    if was.outside(out) > was.big * 0.12 { return "far outside the shape it was" }
+    if was.closed && was.volume > 0.0 && out.faces() > 0 && in_triangles(out).volume() <= 0.0 { return "inside out" }
+    if out.faces() == 0 { return "nothing is left" }
+    if out.faces() > want {
+        // Once more from where it stopped, it must stop at once.
+        if flesh.simplify(out, want).faces() < out.faces() { return "stopped before it had to" }
+        // A ball can be four triangles, whatever hangs from it in the source. Sheets and shapes with holes through them need more.
+        let round = was.closed && out.faces() > 4 && out.verts() == out.faces() / 2 + 2
+        let piece = out.pieces()
+        for p in piece { if p != piece[0] { round = false } }
+        return if round { "refused: it can't go below, though it is one ball" } else { "refused: it can't go below" }
+    }
+    ""
+}
+
+fn judge_remesh(mut d: Dice, m: flesh.Mesh, was: About) -> str {
+    let step = was.big * (if d.pick(4) == 0 { d.real(0.1, 0.5) } else { d.real(0.01, 0.1) })
+    let made = flesh.remesh(m, step)
+    if made.trouble == 1 { return if was.closed { "says it has a hole" } else { "refused: it has a hole" } }
+    if made.trouble == 2 { return "refused: too small a step" }
+    if made.trouble == 3 { return if was.closed && was.volume > was.area * step { "says it is too thin" } else { "refused: too thin for the step" } }
+    let why = unsound(made.mesh)
+    if why.len() > 0 { return why }
+    if !closed(made.mesh) { return "open" }
+    if thinnest(made.mesh) < 1.0e-13 { return "a face has no area" }
+    if was.outside(made.mesh) > step * 1.0001 { return "more than a step outside the shape it was" }
+    if in_triangles(made.mesh).volume() <= 0.0 { return "inside out" }
+    // A slit may close, but there must be no skin where there was none within a step.
+    let tri = m.triangles()
+    if made.mesh.verts() * tri.len() < 30000000 {
+        for v in 0..made.mesh.verts() { if off_from(made.mesh.at(v), m, tri) > step { return if was.closed { "skin where there was none" } else { "skin over a hole" } } }
+    }
+    ""
+}
+
+fn judge_relax(mut d: Dice, m: flesh.Mesh, was: About) -> str {
+    let out = m.clone()
+    flesh.relax(mut out, Vec.filled<f64>(m.verts(), 0.5), 1 + d.pick(10))
+    let why = unsound(out)
+    if why.len() > 0 { return why }
+    if was.closed && !closed(out) { return "open" }
+    if was.outside(out) > was.big * 1.0e-9 { return "outside the shape it was" }
+    ""
+}
+
+fn judge_normals(m: flesh.Mesh, out: flesh.Mesh, leans: bool) -> str {
+    let why = unsound(out)
+    if why.len() > 0 { return why }
+    if out.co != m.co || out.corners != m.corners || out.starts != m.starts { return "another mesh" }
+    let at = 0u64
+    if out.find(flesh.NORMAL) is .Some(l) { at = l } else { return "no normals" }
+    let flat = m.normals()
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            let n = flesh.v3(out.layers[at].data[c * 3], out.layers[at].data[c * 3 + 1], out.layers[at].data[c * 3 + 2])
+            if (n.length() - 1.0).abs() > 1.0e-6 { return "a normal of another length than 1" }
+            if !leans && m.layers.len() == 0 && n.dot(flat[f]) < -0.5 { return "a normal that looks into the shape" }
+        }
+    }
+    ""
+}
+
+fn judge_notch(mut d: Dice, m: flesh.Mesh, was: About) -> str {
+    let out = flesh.notch(m, was.big * d.real(0.002, 0.05), 40.0, true)
+    let why = unsound(out)
+    if why.len() > 0 { return why }
+    if was.closed && !closed(out) { return "open" }
+    if was.outside(out) > was.big * 1.0e-9 { return "outside the shape it was" }
+    ""
+}
+
+/// How far `p` is from a triangle.
+fn far_from(p: flesh.V3, a: flesh.V3, b: flesh.V3, c: flesh.V3) -> f64 {
+    let n = b.sub(a).cross(c.sub(a))
+    let inside = n.dot(n) > 0.0
+    let best = 1.0e300
+    for (s, e) in [(a, b), (b, c), (c, a)] {
+        let along = e.sub(s)
+        if n.dot(along.cross(p.sub(s))) < 0.0 { inside = false }
+        let t = if along.dot(along) > 0.0 { std.f64.clamp(p.sub(s).dot(along) / along.dot(along), 0.0, 1.0) } else { 0.0 }
+        best = std.f64.min(best, p.sub(s.add(along.mul(t))).length())
+    }
+    if inside { std.f64.min(best, p.sub(a).dot(n.unit()).abs()) } else { best }
+}
+
+pub fn off_from(p: flesh.V3, m: flesh.Mesh, tri: [u64]) -> f64 {
+    let near = 1.0e300
+    for t in 0..(tri.len() / 3) { near = std.f64.min(near, far_from(p, m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))) }
+    near
+}
+
+/// What `judge_drape` lays, on what, where and how far above.
+pub fn laying_of(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> (flesh.Mesh, flesh.V3, f64) {
+    let m = d.source(seed ^ 0x1234567)
+    if m.faces() == 0 { return (m, flesh.v3(0.0, 0.0, 0.0), 0.0) }
+    let was = About.of(m)
+    let s = under.big / was.big * d.real(0.02, 0.5)
+    let mid = was.low.add(was.high).mul(-0.5 * s)
+    m = placed(m, [flesh.v3(s, 0.0, 0.0), flesh.v3(0.0, s, 0.0), flesh.v3(0.0, 0.0, s)], mid)
+    let above = if d.pick(2) == 0 { 0.0 } else { under.big * d.real(-0.01, 0.05) }
+    let c = d.pick(on.corners.len())
+    let place = on.corner(c).add(flesh.v3(d.real(-0.2, 0.2), d.real(-0.2, 0.2), d.real(-0.2, 0.2)).mul(under.big))
+    (move m, place, above)
+}
+
+/// Lays a small random shape on the mesh.
+fn judge_drape(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> str {
+    let (m, place, above) = laying_of(mut d, on, under, seed)
+    if m.faces() == 0 { return "nothing to judge: empty" }
+    if !(About.of(m).least > 1.0e-9) { return "nothing to judge: it has faces of no area" }
+    let (out, at) = flesh.drape(m, on, place, above)
+    if !(at.length() < 1.0e6) { return "its place is not a number" }
+    let why = About.of(m).wrong(out)
+    if why.len() > 0 { return why }
+    // No point is further from the surface than it was from its own origin's plane.
+    let most = 0.0f64
+    for v in 0..m.verts() { most = std.f64.max(most, (m.at(v).z + above).abs()) }
+    let tri = on.triangles()
+    // Past an edge as sharp as a knife's it goes straight on, as past the end of a sheet.
+    let twin = on.twins()
+    let (flat, owner) = (on.normals(), on.owners())
+    let knife = !under.closed || under.volume < under.area * under.big * 0.01
+    for c in 0..twin.len() { if twin[c] != flesh.NONE && flat[owner[c]].dot(flat[owner[twin[c]]]) < -0.7 { knife = true } }
+    for v in 0..out.verts() {
+        if !knife && off_from(out.at(v), on, tri) > most + under.big * 1.0e-9 { return "a point is off the surface" }
+    }
+    ""
+}
+
+fn judge_unwrap(mut d: Dice, m: flesh.Mesh) -> str {
+    let size = [64u64, 128, 256][d.pick(3)]
+    let less = if d.pick(4) == 0 { d.pick(2) } else { 2 }
+    let sheet = flesh.Sheet.of(m, size, About.of(m).big * 0.02, d.pick(2) == 1, less, [])
+    let out = sheet.mesh
+    let why = unsound(out)
+    if why.len() > 0 { return why }
+    if out.co != m.co || out.corners != m.corners { return "another mesh" }
+    let at = 0u64
+    if out.find(flesh.UV) is .Some(l) { at = l } else { return "no places" }
+    let uv = out.layers[at].data.clone()
+    for x in uv { if x < 0.0 || x > 1.0 { return "a place outside the picture" } }
+    // Every triangle over every pixel, by its places alone.
+    let tri = m.triangles()
+    let first = Vec.filled<u64>(size * size, flesh.NONE)
+    let wide = size.to_f64()
+    let owner = m.owners()
+    for t in 0..(tri.len() / 3) {
+        let (a, b, c) = (tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2])
+        let (ax, ay) = (uv[a * 2] * wide, (1.0 - uv[a * 2 + 1]) * wide)
+        let (bx, by) = (uv[b * 2] * wide, (1.0 - uv[b * 2 + 1]) * wide)
+        let (cx, cy) = (uv[c * 2] * wide, (1.0 - uv[c * 2 + 1]) * wide)
+        let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        let real = m.corner(b).sub(m.corner(a)).cross(m.corner(c).sub(m.corner(a))).length() * sheet.fine * sheet.fine
+        // A pixel or more of surface, and next to none of the picture.
+        if real > 2.0 && area.abs() < real * 1.0e-4 { return "a face stands on edge" }
+        if area < -1.0e-6 { return "a face is seen from behind" }
+        if area < 1.0e-6 { continue }
+        let (x0, x1) = (std.f64.min(ax, std.f64.min(bx, cx)), std.f64.max(ax, std.f64.max(bx, cx)))
+        let (y0, y1) = (std.f64.min(ay, std.f64.min(by, cy)), std.f64.max(ay, std.f64.max(by, cy)))
+        for y in std.f64.floor(y0).to_u64()..std.num.min(std.f64.ceil(y1).to_u64(), size) {
+            for x in std.f64.floor(x0).to_u64()..std.num.min(std.f64.ceil(x1).to_u64(), size) {
+                let (px, py) = (x.to_f64() + 0.5 - ax, y.to_f64() + 0.5 - ay)
+                let s = (px * (cy - ay) - py * (cx - ax)) / area
+                let q = (py * (bx - ax) - px * (by - ay)) / area
+                if s < 1.0e-6 || q < 1.0e-6 || s + q > 1.0 - 1.0e-6 { continue }
+                let k = y * size + x
+                if first[k] == flesh.NONE {
+                    first[k] = t
+                    continue
+                }
+                if sheet.fine == 0.0 { return "refused: more patches than fit" }
+                if owner[tri[first[k] * 3]] == owner[a] { return "a face lies on itself" }
+                // Neighbours may fold over by a hair: the same place, or as good as.
+                let p = m.corner(a).mul(1.0 - s - q).add(m.corner(b).mul(s)).add(m.corner(c).mul(q))
+                let o = first[k]
+                let far = far_from(p, m.corner(tri[o * 3]), m.corner(tri[o * 3 + 1]), m.corner(tri[o * 3 + 2]))
+                if far * sheet.fine > 5.0 { return "two faces on one pixel, far apart" }
+            }
+        }
+    }
+    ""
+}

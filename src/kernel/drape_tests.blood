@@ -26,3 +26,34 @@ test "a plate laid on a flat side keeps its faces" {
         assert (q.x - p.x - 0.1).abs() < 1.0e-9 && (q.y - p.y - 0.2).abs() < 1.0e-9 && (q.z - p.z - 1.01).abs() < 1.0e-9
     }
 }
+
+test "what reaches over an edge goes down the other side, as far as it would have gone on" {
+    let on = box(1.0, 1.0, 1.0)
+    let m = Mesh.empty()
+    m.face([m.vert(v3(0.0, 0.0, 0.0)), m.vert(v3(0.0, 0.3, 0.0)), m.vert(v3(-0.2, 0.3, 0.0))])
+    let (made, _at) = drape(m, on, v3(0.1, 0.4, 0.6), 0.0)
+    assert made.at(1).sub(v3(0.1, 0.5, 0.3)).length() < 1.0e-9
+    assert made.at(2).sub(v3(-0.1, 0.5, 0.3)).length() < 1.0e-9
+}
+
+test "past the end of a sheet it goes straight on" {
+    let on = Mesh.empty()
+    on.face([on.vert(v3(-1.0, -1.0, 0.0)), on.vert(v3(1.0, -1.0, 0.0)), on.vert(v3(1.0, 1.0, 0.0)), on.vert(v3(-1.0, 1.0, 0.0))])
+    let m = box(0.8, 0.8, 0.1)
+    let (made, _at) = drape(m, on, v3(0.9, 0.9, 0.5), 0.0)
+    for v in 0..8u64 { assert made.at(v).sub(m.at(v).add(v3(0.9, 0.9, 0.0))).length() < 1.0e-9 }
+}
+
+test "a plate on the corner of a box covers all three sides, and no face of it is a line" {
+    let (made, _at) = drape(box(0.6, 0.6, 0.02), box(1.0, 1.0, 1.0), v3(0.7, 0.7, 0.7), 0.01)
+    for t in made.twins() { assert t != NONE }
+    for f in 0..made.faces() { assert made.area2(f).length() > 1.0e-12 }
+    let (x, y, z) = (false, false, false)
+    for v in 0..made.verts() {
+        let p = made.at(v)
+        x = x || (p.x > 0.49 && p.y < 0.4 && p.z < 0.4)
+        y = y || (p.y > 0.49 && p.x < 0.4 && p.z < 0.4)
+        z = z || (p.z > 0.49 && p.x < 0.4 && p.y < 0.4)
+    }
+    assert x && y && z
+}

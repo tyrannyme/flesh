@@ -1,0 +1,18 @@
+namespace fuzz
+
+/// A wrong answer, not one that names a reason or a case without a shape.
+fn faulty(why: str) -> bool { why.len() > 0 && !why.starts_with("refused") && !why.starts_with("nothing") }
+
+test "random meshes come out of every operation whole" {
+    for operation in ["subdivide", "simplify", "relax", "shaded", "weighted"] {
+        for seed in 0..400u64 { assert !faulty(judge_case(operation, seed)) }
+    }
+    for operation in ["remesh", "unwrap"] { for seed in 0..60u64 { assert !faulty(judge_case(operation, seed)) } }
+}
+
+test "simplify stops only where it must, keeps the outside out, and stays near the shape" {
+    // It stopped too early, turned a wedge inside out, and put a point far away.
+    for seed in [2905u64, 11795, 11881, 8581, 3149, 7571] { assert !faulty(judge_case("simplify", seed)) }
+}
+
+test "two faces that share two sides aren't cut along the same line" { assert !faulty(judge_case("subdivide", 29763)) }

@@ -77,3 +77,20 @@ test "a sharp ring around a box is a round line in its plane" {
     }
     assert on >= 32
 }
+
+test "a face like an L that stays sharp isn't folded over itself" {
+    let m = prism([0.0, 0.0, 4.0, 0.0, 4.0, 1.0, 1.0, 1.0, 1.0, 4.0, 0.0, 4.0], 1.0)
+    let area = 0.0f64
+    for f in 0..m.faces() { area += m.area2(f).length() }
+    for times in 1..4u64 {
+        let made = subdivide(m, times, Vec.filled<f64>(m.corners.len(), 1.0e9))
+        assert whole(made)
+        let sum = 0.0f64
+        for f in 0..made.faces() { sum += made.area2(f).length() }
+        assert (sum - area).abs() < 1.0e-9
+        // Where it was cut is nothing to see: only the old edges are sharp.
+        let sharp = 0.0f64
+        if made.find(SHARP) is .Some(l) { for x in made.layers[l].data { sharp += x } }
+        assert sharp == (m.corners.len() * (1u64 << times)).to_f64()
+    }
+}
