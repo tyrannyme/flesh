@@ -58,6 +58,8 @@ test "rounding edges marked by hand leaves these solids whole" {
     assert judge_marked(4000090001) == ""
     // A corner was set down on a face as it is far off: on a needle's plane here, and on a bowed face's below.
     assert judge_marked(4000351178) == ""
+    // Or as it looks at a corner that reaches farther round than half a turn, and below at one that is nearly straight.
+    assert judge_marked(4000086731) == ""
 }
 
 test "rounding leaves these solids whole" {
@@ -68,6 +70,7 @@ test "rounding leaves these solids whole" {
     // A short edge closed up made two sides of a face cross.
     for seed in [3000003722u64, 3000008883] { assert judge_round(seed) == "" }
     assert judge_round(3001175710) == ""
+    assert judge_round(3001081049) == ""
     // A bent face was cut along an edge that was there already.
     assert judge_round(3000090204) == ""
     // A tip much longer than wide was taken for a slanted box corner.

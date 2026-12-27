@@ -858,12 +858,13 @@ priv fn aim(m: Mesh, owner: [u64], cut: [bool], list: [u64], open: bool, mut shi
     }
 }
 
-/// Which way a face looks at one of its corners. A face that isn't quite flat doesn't look the same way at each.
+/// Which way a face looks at one of its corners. A face that isn't quite flat doesn't look the same way at each. But two sides that run
+/// nearly straight on, or a face that reaches farther round than that, say little of what is between them: there it is the whole face's.
 priv fn corner_up(m: Mesh, owner: [u64], c: u64) -> V3 {
     let here = m.corner(c)
     let up = m.area2(owner[c]).unit()
     let own = m.corner(after(m, owner, c)).sub(here).unit().cross(m.corner(before(m, owner, c)).sub(here).unit())
-    if own.length() < 1.0e-6 { up } else if own.dot(up) < 0.0 { own.mul(-1.0).unit() } else { own.unit() }
+    if own.dot(up) < 0.1 { up } else { own.unit() }
 }
 
 /// How far, and the face it gets to.
