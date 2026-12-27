@@ -36,9 +36,10 @@ function clearness(t: Texture): number {
 export interface Camera { at: Point; to: Point; wide: number }
 
 /** The model drawn from each direction, side by side. With a `frame`, that box fills the pictures instead of the whole model. With
- * `cameras`, each picture is what one of them sees. `bare` leaves out the floor, and `sides` what a game doesn't draw: the back of faces
+ * `cameras`, each picture is what one of them sees. `bare` leaves out the floor, `floor` has it at that height instead of under the
+ * lowest point, and `sides` what a game doesn't draw: the back of faces
  * whose material has one side. */
-export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string; fitted?: boolean; frame?: { low: Point; high: Point }; cameras?: Camera[]; bare?: boolean; sides?: boolean } = {}): { width: number; height: number; rgb: Uint8Array } {
+export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string; fitted?: boolean; frame?: { low: Point; high: Point }; cameras?: Camera[]; bare?: boolean; floor?: number; sides?: boolean } = {}): { width: number; height: number; rgb: Uint8Array } {
   const size = options.size ?? 480;
   const { cameras } = options;
   const from = cameras ? cameras.map(({ at, to }) => [0, 1, 2].map((k) => at[k]! - to[k]!) as unknown as Point) : options.from ?? FOUR;
@@ -63,14 +64,14 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
   const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, options.bare ? 1 : 0, looks.length, ...looks.map(({ m, cut }) => (m.double || !options.sides ? 1 : 0) + (cut ? 2 : 0)), textures.length, most];
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, options.bare ? 1 : options.floor === undefined ? 0 : 2, looks.length, ...looks.map(({ m, cut }) => (m.double || !options.sides ? 1 : 0) + (cut ? 2 : 0)), textures.length, most];
   const drawn = textures.flatMap((t) => pixels(t, amounts.has(t), cuts.has(t)));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);
   const { bytes } = call(
     op.draw,
-    [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.rough, m.metal, ...m.glow, ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide])],
+    [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.rough, m.metal, ...m.glow, ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide]), ...(options.bare || options.floor === undefined ? [] : [options.floor])],
     ints,
     [whole.mesh],
   );
@@ -83,15 +84,18 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   return { width, height: size, rgb };
 }
 
-/** Moments of a movement side by side, all from the front three-quarter view and at one scale. */
-export function moments(each: Part[][], size = 480): { width: number; height: number; rgb: Uint8Array } {
+/** Moments of a movement side by side, all from the front three-quarter view, at one scale and over one floor: the lowest any of them
+ * reaches, or the height the model stands on. */
+export function moments(each: Part[][], floor?: number, size = 480): { width: number; height: number; rgb: Uint8Array } {
   const all = each.map((parts) => join(...everything(parts)).bounds);
   const far = (end: "low" | "high", pick: (...x: number[]) => number) => [0, 1, 2].map((a) => pick(...all.map((b) => b[end][a]!))) as unknown as Point;
   const frame = { low: far("low", Math.min), high: far("high", Math.max) };
+  const under = floor ?? frame.low[1];
+  if (under < frame.low[1]) frame.low = [frame.low[0], under, frame.low[2]];
   const width = size * each.length;
   const rgb = new Uint8Array(width * size * 3);
   each.forEach((parts, k) => {
-    const one = picture(parts, { size, from: [FOUR[0]!], frame });
+    const one = picture(parts, { size, from: [FOUR[0]!], frame, floor: under });
     for (let y = 0; y < size; y++) rgb.set(one.rgb.subarray(y * size * 3, (y + 1) * size * 3), (y * width + k * size) * 3);
   });
   return { width, height: size, rgb };

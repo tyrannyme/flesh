@@ -250,7 +250,14 @@ function drawn(rest: { shape: Shape }[], moments: { shape: Shape }[][], size: nu
   });
 }
 
-/** What only goes wrong while a model moves: what sinks into the ground, what comes off the rest, and skin drawn out into points.
+/** The height a model stands on, or nothing for one that hangs or flies as it is made. */
+export function standing(parts: Part[]): number | undefined {
+  const all = flat(parts).map((p) => p.shape.bounds);
+  const [low, high] = [[0, 1, 2].map((a) => Math.min(...all.map((b) => b.low[a]!))), [0, 1, 2].map((a) => Math.max(...all.map((b) => b.high[a]!)))];
+  return Math.abs(low[1]!) <= Math.hypot(...high.map((x, a) => x - low[a]!)) * 0.01 ? low[1] : undefined;
+}
+
+/** What only goes wrong while a model moves: what sinks into the ground or never touches it, what comes off the rest, and skin drawn out into points.
  * What a script calls loose is left out. */
 export function strays(motion: Moving): string[] {
   const bound = (all: { name: string; shape: Shape }[]) => all.filter(({ name }) => !motion.loose.some((l) => name === l || name.startsWith(`${l}.`)));
@@ -261,6 +268,7 @@ export function strays(motion: Moving): string[] {
   const before = new Set(apart(rest).map((l) => l.part));
   const said: string[] = [];
   const through = piercing(motion, rest, size);
+  const stands = standing(motion.still);
   for (const { name } of motion.clips) {
     const long = motion.long(name);
     const low = new Map<string, { by: number; at: number }>();
@@ -276,6 +284,9 @@ export function strays(motion: Moving): string[] {
       });
       for (const { part, from, gap } of apart(now)) if (gap > size * 0.01 && !before.has(part) && gap > (off.get(part)?.by ?? 0)) off.set(part, { by: gap, at, from });
     }
+    const over = Math.min(...moments.flat().map((p) => p.shape.bounds.low[1])) - (stands ?? Infinity);
+    if (over > size * 0.02)
+      said.push(`In the clip ${name}, nothing ever touches the ground: the lowest point stays ${n(over)} above it. Lower the body by that, or stretch the legs down to the ground. If it should hang in the air, leave it.`);
     const worst = <T extends { by: number }>(all: Map<string, T>) => [...all.values()].reduce((a, b) => (b.by > a.by ? b : a));
     if (low.size) {
       const { by, at } = worst(low);

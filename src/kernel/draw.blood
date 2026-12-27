@@ -776,7 +776,9 @@ priv fn tones() -> Vec<f64> {
     // metre away it is wide.
     let framing = r.int()
     let fitted = framing != 0
-    let bare = r.int() != 0
+    // 0 puts the floor under the lowest point, 1 leaves it out, and 2 has it at a height said last.
+    let ground_kind = r.int()
+    let bare = ground_kind == 1
     let count = r.count()
     for _i in 0..count {
         let rough = r.num()
@@ -804,6 +806,7 @@ priv fn tones() -> Vec<f64> {
     if framing == 2 { for _i in 0..8 { frame.push(r.point()) } }
     let cameras = Vec.new<(V3, V3, f64)>()
     if framing == 3 { for _i in 0..views { cameras.push((r.point(), r.point(), r.num())) } }
+    let given = if ground_kind == 2 { r.num() } else { 0.0 }
     let m = r.mesh()
 
     let normals = m.corner_normals()
@@ -850,7 +853,9 @@ priv fn tones() -> Vec<f64> {
 
     let mid = low.add(high).mul(0.5)
     let reach = greater(high.sub(low).length() / 2.0, 1.0e-6)
-    let floor = low.y
+    let floor = if ground_kind == 2 { given } else { low.y }
+    // What stands off its floor is shown with the floor below it.
+    if framing == 1 && ground_kind == 2 && floor < low.y { frame.push(v3(mid.x, floor, mid.z)) }
 
     // The sky, as evenly spread directions over the upper half, a little brighter overhead.
     let dirs = Vec.with_capacity<Shade>(SKY)
@@ -971,8 +976,9 @@ priv fn tones() -> Vec<f64> {
         let x1 = -1.0e30
         let y0 = 1.0e30
         let y1 = -1.0e30
-        for v in 0..(if framing == 2 { frame.len() } else { m.verts() }) {
-            let p = (if framing == 2 { frame[v] } else { m.at(v) }).sub(eye)
+        let own = if framing == 2 { 0 } else { m.verts() }
+        for v in 0..(own + frame.len()) {
+            let p = (if v < own { m.at(v) } else { frame[v - own] }).sub(eye)
             let w = 1.0 / p.dot(z)
             let sx = p.dot(x) * w
             let sy = p.dot(y) * w

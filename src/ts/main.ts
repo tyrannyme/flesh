@@ -66,7 +66,7 @@ const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
 const { moments, picture, pieces, within } = await import("./picture.ts");
 const { png } = await import("./png.ts");
-const { check, flat, kitOf, metres, sockets, strays } = await import("./check.ts");
+const { check, flat, kitOf, metres, sockets, standing, strays } = await import("./check.ts");
 const { open, read } = await import("./read.ts");
 const clock = performance.now.bind(performance);
 steady();
@@ -123,8 +123,10 @@ try {
     if (!rest.length) strip = Array.from({ length: 6 }, (_, i) => stand((long * i) / (loop ? 6 : 5)));
     else parts = stand(seconds);
   }
+  // A pose is drawn over the ground the model stands on, so a foot that hangs in the air can be seen to.
+  const ground = values["--at"] === undefined ? undefined : standing(still);
   if (strip) {
-    fs.writeFileSync(`${to}-at.png`, png(moments(strip)));
+    fs.writeFileSync(`${to}-at.png`, png(moments(strip, ground)));
     drawn.push(`${to}-at.png`);
   } else if (closes.length || values["--only"] !== undefined || values["--from"] !== undefined || values["--at"] !== undefined) {
     const all = flat(parts);
@@ -152,7 +154,7 @@ try {
       return sides[side] ?? [Math.sin(turn), 0.3, Math.cos(turn)];
     });
     // One row for each close-up.
-    const seen = from ? { from } : {};
+    const seen = { ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }) };
     const rows = closes.length ? closes.map((c) => picture(only, { ...seen, frame: framed(c) })) : [picture(only, seen)];
     const { width } = rows[0]!;
     const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));

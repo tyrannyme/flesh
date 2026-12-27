@@ -336,7 +336,7 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 - `pose: (t) => ({ upperR: { turn: [0, 0, 90 * t] } })` instead gives all poses of a moment, `t` from 0 at the start of the clip to 1 at its end.
   It needs the clip's `seconds`. A `turn` can be a list, one after the other: `[[0, 0, -75], [-20, 0, 0]]` lowers an arm, then swings it forward.
 - Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
-- `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides.
+- `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides, over the ground the model stands on: a foot that hangs in the air has its shadow apart from it.
   Every run looks at moments of each clip, too, and says what sinks into the ground, what comes off the rest, which limb goes through another part, and which comes out through its own sleeve.
 - Look at the six moments as someone who doesn't know the clip's name: would they say what happens? A sneeze opens the mouth, and a face and hands act along
   with the body. In a machine follow the force: whatever drives something is joined to it, at every moment.
