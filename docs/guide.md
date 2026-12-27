@@ -213,7 +213,7 @@ it. What stands out or cuts in is a shape, laid on with `.onto()`: the cuts in a
 bands. A list in place of a colour repeats around it:
 `["#fff", "#222"]` is a checker. Any other number is spread evenly from the first ring to the last, so three colours are enough for 40 rings.
 
-Edges look soft where faces meet at less than 40 degrees. `.smooth()` softens all of them, `.flat()` none.
+Edges look soft where faces meet at less than 40 degrees, and all around what is round, from 7 sides up. `.smooth()` softens all of them, `.flat()` none.
 
 ## Moving
 
@@ -280,6 +280,9 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 - **Nobody should count the balls and boxes it began as.** Where pieces describe one form, make them one: a foot is a single soft
   shape with two lines for its toes, not a ball with three balls on it. A muzzle, a cheek and a brow are pushed out of the head
   with `.move`, or grown together with `.remesh`.
+- **One way of shading for the whole model.** Either forms are smooth, with crisp edges only where something was cut, folded or put together, or
+  all of it is in facets. Hair, a beard or leaves in facets on a smooth face look like two models. So leave `.flat()` out, but for a gem,
+  a blade, or a model that says `.flat()` everywhere. And give what is smooth sides enough: 12 for a finger or a lock of hair, 16 for an arm, 24 for a head.
 - **Quiet surfaces, chosen shine.** Say what each part is made of and `finish` it, then paint only what is special. Broad areas stay
   calm, and one or two small things shine: eyes, a buckle, a wet stone.
 - **A character lives in its face and its pose.** Choose one feeling, and let brows, lids and mouth all say it, so that it reads from across a
@@ -293,7 +296,7 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   grey and its shine.
 - **Few colours, chosen:** three to five that belong together, one of them for the accent. Darker toward the ground.
   Not grey, unless it is meant to be.
-- **Spend triangles where they show.** 24 sides for what is round and near, 8 to 12 for what is small. Most props need
+- **Spend triangles where they show.** 24 sides for what is round and near, 10 to 12 for what is small. Most props need
   500 to 5,000 triangles.
 - **Look twice.** First at all four pictures: what would a stranger say this is, and what looks wrong? Then, with `--close`, at the
   two or three things a player sees first, and at each place where parts meet:

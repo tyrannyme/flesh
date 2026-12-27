@@ -112,3 +112,13 @@ test("a fade of three colours shows the one in the middle", () => {
   // One that has points enough stays as it is.
   assert.equal(ball(1, 16).color("#000", "#f00", "#000").points.length, ball(1, 16).points.length);
 });
+
+test("what is round in few sides is shaded round, and its sides are no edges to round off", () => {
+  const ways = (s: Shape) => call(op.export, [], [], [s.mesh]).i[0]!;
+  // Each point of a rim once for the side and once for the end.
+  assert.equal(ways(drum(1, 1, 8)), 32);
+  assert.equal(ways(tube([[0, 0, 0], [0, 0, 1]], 1, 9)), 36);
+  // The six sides of a nut stand apart.
+  assert.equal(ways(drum(1, 1, 6)), 36);
+  assert.equal(drum(1, 1, 8).round(0.1, 1).points.length, 32);
+});
