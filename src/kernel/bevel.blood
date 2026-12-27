@@ -875,9 +875,7 @@ priv fn ahead(m: Mesh, g: Rings, c: u64, far: f64) -> Way {
     let one = m.corner(after(m, owner, c)).sub(here)
     let two = m.corner(before(m, owner, c)).sub(here)
     if way.dot(up).abs() > 0.05 { return Way { far: far, face: NONE } }
-    let wide = std.f64.atan2(one.cross(two).dot(up), one.dot(two))
-    let turn = std.f64.atan2(one.cross(way).dot(up), one.dot(way))
-    if (if turn < 0.0 { turn + TURN } else { turn }) > (if wide < 0.0 { wide + TURN } else { wide }) { return Way { far: far, face: NONE } }
+    if round_from(one, way, up) > round_from(one, two, up) { return Way { far: far, face: NONE } }
     // The side it came in by; at first the two at the corner itself don't count.
     let from = c
     let also = before(m, owner, c)
@@ -916,6 +914,12 @@ priv fn ahead(m: Mesh, g: Rings, c: u64, far: f64) -> Way {
     Way { far: now, face: f }
 }
 
+/// How far round `up` it is from `a` to `b`: 0 to a whole turn. A corner as sharp as a needle is no turn, not a whole one.
+priv fn round_from(a: V3, b: V3, up: V3) -> f64 {
+    let turn = std.f64.atan2(a.cross(b).dot(up), a.dot(b))
+    if turn < -1.0e-6 { turn + TURN } else { std.f64.max(turn, 0.0) }
+}
+
 /// Where the lines beside two cut edges meet when the faces between them bend: as if those were folded flat, so the place is on one of
 /// them. The more the nearest edge between them bends, the closer to that edge, so that a sharp one stays straight.
 priv fn over(m: Mesh, owner: [u64], list: [u64], from: u64, to: u64, na: V3, nb: V3) -> V3 {
@@ -928,8 +932,7 @@ priv fn over(m: Mesh, owner: [u64], list: [u64], from: u64, to: u64, na: V3, nb:
         let c = list[i % count]
         let one = m.corner(after(m, owner, c)).sub(here)
         let two = m.corner(before(m, owner, c)).sub(here)
-        let wide = std.f64.atan2(one.cross(two).dot(corner_up(m, owner, c)), one.dot(two))
-        all = all + (if wide < 0.0 { wide + TURN } else { wide })
+        all = all + round_from(one, two, corner_up(m, owner, c))
         ends.push(all)
     }
     let half = all * 0.5

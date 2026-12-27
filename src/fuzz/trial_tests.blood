@@ -54,6 +54,8 @@ test "rounding edges marked by hand leaves these solids whole" {
     // These once stuck out: a curve behind its vertex, one row for two strips that turn, corners that only look like a box's, a tip in a
     // bent face, a face that ends before the corner's way does.
     for seed in [4000032666u64, 6000004965, 6000005201, 6000005626, 6000007122, 6000001796, 8000003612, 8000004155] { assert judge_marked(seed) == "" }
+    // The corner of a needle was taken for a whole turn.
+    assert judge_marked(4000090001) == ""
 }
 
 test "rounding leaves these solids whole" {
