@@ -305,6 +305,29 @@ pub fn laying_of(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> (flesh
 }
 
 /// Lays a small random shape on the mesh.
+/// Whether two triangles of the mesh have the same three corners.
+fn back_to_back(m: flesh.Mesh) -> bool {
+    let tri = m.triangles()
+    let seen = Vec.new<[u64; 3]>()
+    for t in 0..(tri.len() / 3) {
+        let (a, b, c) = (m.corners[tri[t * 3]], m.corners[tri[t * 3 + 1]], m.corners[tri[t * 3 + 2]])
+        let low = std.num.min(a, std.num.min(b, c))
+        let high = std.num.max(a, std.num.max(b, c))
+        for s in seen { if s[0] == low && s[1] == a + b + c && s[2] == high { return true } }
+        seen.push([low, a + b + c, high])
+    }
+    false
+}
+
+/// Whether as many sides run one way along every line as the other way.
+fn paired(m: flesh.Mesh) -> bool {
+    let (ends, of) = m.edges()
+    let sum = Vec.filled<f64>(ends.len(), 0.0)
+    for c in 0..of.len() { sum[of[c]] = sum[of[c]] + (if m.corners[c] == ends[of[c]].0 { 1.0 } else { -1.0 }) }
+    for x in sum { if x != 0.0 { return false } }
+    true
+}
+
 fn judge_drape(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> str {
     let (m, place, above) = laying_of(mut d, on, under, seed)
     if m.faces() == 0 { return "nothing to judge: empty" }
@@ -315,7 +338,8 @@ fn judge_drape(mut d: Dice, on: flesh.Mesh, under: About, seed: u64) -> str {
     let (out, at) = (made.mesh, made.at)
     if !(at.length() < 1.0e6) { return "its place is not a number" }
     let why = About.of(m).wrong(out)
-    if why.len() > 0 { return why }
+    // Two faces back to back on the same corners, once cut, share the cut too: four faces along one line, two each way.
+    if why.len() > 0 && !(why == "open" && back_to_back(m) && paired(out)) { return why }
     // No point is further from the surface than it was from its own origin's plane.
     let most = 0.0f64
     for v in 0..m.verts() { most = std.f64.max(most, (m.at(v).z + above).abs()) }

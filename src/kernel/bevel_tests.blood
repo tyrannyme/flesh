@@ -141,6 +141,23 @@ test "a square step inward leaves one point in each corner" {
     }
 }
 
+test "a square step inward goes all the way at a corner unlike a box's" {
+    // A slab of six sides that slant. The step used to shrink to nothing there.
+    let slab = prism([-21.3, 43.8, -26.4, 55.0, -31.5, 60.3, -37.0, 66.9, -37.4, 58.9, -31.2, 48.0], 8.2)
+    let m = notch(slab, 1.0, 0.0, true)
+    assert sound(m)
+    assert m.faces() == 56
+    // Along all 18 edges, about 1 by 1 of what is there.
+    assert m.volume() < slab.volume() - 100.0 && m.volume() > slab.volume() - 160.0
+    // It is hardly narrower than the slab.
+    let (low, high) = (m.at(0), m.at(0))
+    for v in 0..m.verts() {
+        low = low.least(m.at(v))
+        high = high.most(m.at(v))
+    }
+    assert high.x - low.x < 16.1 + 1.0e-9 && high.x - low.x > 14.0
+}
+
 /// The mesh with a notch is within the box around the one it was cut from.
 priv fn notch_stays(m: Mesh, width: f64) -> bool {
     let out = notch(m, width, 40.0, true)

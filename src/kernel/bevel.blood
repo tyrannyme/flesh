@@ -461,13 +461,24 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
         }
         let frame = if open[r] { NO_FRAME } else { corner_frame(m, g, list, cuts, out.mesh, fans, here) }
         let floor = if frame.on && square { out.vert(frame.o, v) } else { NONE }
+        let ledge = if square && !frame.on && cuts.len() == 3 && !open[r] { ledge_of(m, g, list, cuts, here) } else { NONE }
+        let shelf = NONE
+        if ledge != NONE {
+            // As far below the face across from that edge as the two sides are cut down along it, straight under the point in that face.
+            let way = m.corner(after(m, owner, list[(cuts[ledge] + 1) % count])).sub(here).unit()
+            let (one, two) = (out.mesh.at(fan_of[cuts[ledge]]).sub(here), out.mesh.at(fan_of[(cuts[ledge] + 1) % count]).sub(here))
+            let i = cuts[ledge]
+            let a = part_along(m, g, list, i, (cuts[(ledge + 2) % 3] + 1) % count, way, one)
+            let b = part_along(m, g, list, (i + 1) % count, cuts[(ledge + 1) % 3], way, two)
+            if a < 1.0e300 && b < 1.0e300 { shelf = out.vert(out.mesh.at(fan_of[cuts[(ledge + 2) % 3]]).add(way.mul((a + b) * 0.5)), v) }
+        }
         let rows = Vec.new<Vec<u64>>()
         for k in 0..cuts.len() {
             let i = cuts[k]
             let first = list[(i + 1) % count]
             let qa = fan_of[i]
             let qb = fan_of[(i + 1) % count]
-            let row: Vec<u64> = if floor != NONE { [qa, floor, qb] } else if frame.on {
+            let row: Vec<u64> = if floor != NONE { [qa, floor, qb] } else if shelf != NONE && k != ledge { [qa, shelf, qb] } else if frame.on {
                 let list_ = Vec.with_capacity<u64>(steps + 1)
                 list_.push(qa)
                 for j in 1..steps { list_.push(out.vert(quarter(out.mesh.at(qa), out.mesh.at(qb), frame.o, j, steps), v)) }
@@ -506,9 +517,13 @@ priv fn rounded(m: Mesh, g: Rings, room: [f64], steps: u64, soft: bool, square: 
         if floor == NONE && (cuts.len() > 2 || open[r] && cuts.len() == 2) {
             let patch = Vec.new<u64>()
             for row in rows { for k in 0..(row.len() - 1) { patch.push(row[k]) } }
+            if shelf != NONE {
+                patch = rows[ledge].clone()
+                patch.push(shelf)
+            }
             if open[r] { patch.push(rows[rows.len() - 1][steps]) }
             patches.push(move patch)
-            patch_side.push(if open[r] { 0 } else { cuts.len() })
+            patch_side.push(if open[r] || shelf != NONE { 0 } else { cuts.len() })
             patch_from.push(owner[list[0]])
             patch_ring.push(r)
             patch_frame.push(frame)
@@ -1094,6 +1109,27 @@ priv fn Frame.lift(f: Frame, p: V3) -> V3 {
 
 /// How far the angles between three faces, and their sum, may be from a box's.
 const BOXY: f64 = 0.125
+
+/// Which of the three cut edges at a corner that isn't like a box's has a step of its own, with a flat ledge between that and the one the
+/// other two share: the only groove or the only ridge, or the one farthest from a right angle.
+priv fn ledge_of(m: Mesh, g: Rings, list: [u64], cuts: [u64], here: V3) -> u64 {
+    let ridge = [false, false, false]
+    let ridges = 0u64
+    let (far, best) = (-1.0f64, 0u64)
+    for k in 0..3u64 {
+        let next = list[(cuts[k] + 1) % list.len()]
+        let (p, q) = (g.flat[g.owner[list[cuts[k]]]], g.flat[g.owner[next]])
+        ridge[k] = p.cross(q).dot(m.corner(after(m, g.owner, next)).sub(here)) > 0.0
+        if ridge[k] { ridges += 1 }
+        let off = p.dot(q).abs()
+        if off > far {
+            far = off
+            best = k
+        }
+    }
+    for k in 0..3u64 { if ridges == 1 && ridge[k] || ridges == 2 && !ridge[k] { best = k } }
+    best
+}
 
 /// The box corner that three cut edges make, all of them ridges or all of them grooves.
 priv fn corner_frame(m: Mesh, g: Rings, list: [u64], cuts: [u64], made: Mesh, fans: [u64], here: V3) -> Frame {
