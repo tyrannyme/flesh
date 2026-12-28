@@ -79,3 +79,14 @@ test "a small patch that two large faces share is found by its area, and a slive
     assert corner.1 > 0.0008
     assert flat_on([a.clone(), put_box(1.0, 1.0, 0.02, v3(0.999, 0.999, 0.0), 0.0)], [0, 1]).1 < 0.00001
 }
+
+test "each pair of flush patches is found among distant pieces" {
+    let parts = Vec.new<Mesh>()
+    for i in 0..8u64 {
+        let x = i.to_f64() * 1.5
+        parts.push(put_box(1.0, 1.0, 1.0, v3(x, 0.0, 0.0), 0.0))
+        parts.push(put_box(0.4, 0.4, 0.4, v3(x, 0.0, 0.3), 0.0))
+    }
+    let found = flat_on(parts, [i % 2 for i in 0..parts.len()])
+    assert (found.1 - 8.0 * 0.16).abs() < 0.001
+}

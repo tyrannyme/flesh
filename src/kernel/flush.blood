@@ -42,9 +42,15 @@ const SLOPE: f64 = 0.01
     let touch = radius * FLICKER
     let slot = out.i.len()
     out.i.push(0)
+    // Keep the original order of the pairs, including ties between equal areas.
+    let boxes = Boxes.new([p.low for p in pieces], [p.high for p in pieces], Vec.filled<u64>(pieces.len(), NONE))
+    let grow = v3(touch, touch, touch)
+    let near = Vec.new<u64>()
     for i in 0..pieces.len() {
-        for j in (i + 1)..pieces.len() {
-            if !near_boxes(pieces[i], pieces[j], touch) { continue }
+        boxes.touching(pieces[i].low.sub(grow), pieces[i].high.add(grow), mut near)
+        near.sort_unstable()
+        for j in near {
+            if j <= i { continue }
             let one = beside_of(pieces[i], pieces[j], touch)
             if one.1.len() == 0 { continue }
             let two = beside_of(pieces[j], pieces[i], touch)
@@ -310,12 +316,16 @@ pub fn read_flush(mut r: Reader, mut out: Block) {
     let way = [c[1].sub(c[0]).cross(c[2].sub(c[0])).unit() for c in corners]
     let wanted = Vec.filled<bool>(m.verts(), false)
     let any = false
-    for p in tree.pairs() {
-        if wanted[of[p.a]] && wanted[of[p.b]] || way[p.a].dot(way[p.b]).abs() <= ALIKE { continue }
-        if common(turned_to(corners[p.a], way[p.a], way[p.b]), corners[p.b], way[p.b], touch, 0.0) is .None { continue }
-        wanted[of[p.a]] = true
-        wanted[of[p.b]] = true
-        any = true
+    tree.each_pair() { (x: u64, y: u64, p: Pair) -> bool =>
+        let look = !wanted[x] || !wanted[y]
+        if look && p.a != NONE && way[p.a].dot(way[p.b]).abs() > ALIKE {
+            if common(turned_to(corners[p.a], way[p.a], way[p.b]), corners[p.b], way[p.b], touch, 0.0) is .Some(_) {
+                wanted[x] = true
+                wanted[y] = true
+                any = true
+            }
+        }
+        look
     }
     if !any {
         out.i.push(0)
