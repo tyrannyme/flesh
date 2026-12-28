@@ -300,6 +300,9 @@ test("without clips a part and a place hang on the part they follow, and nothing
   const again = flat(read(bytes));
   for (const [name, shape] of [["hut.door", door], ["hut.door.knob", knob]] as const) near(again.find((p) => p.name === name)!.shape.bounds.low as never, shape.bounds.low as never);
   assert.deepEqual(sockets(read(bytes)).map((s) => s.name), ["socket_lamp"]);
+  // Also when both turn at one place.
+  const light = box(0.5, 0.5, 0.5).up(0.25).pivot(...hut.origin);
+  near(flat(read(glb("m", made({ hut, light: light.follow("hut") })).bytes)).find((p) => p.name === "hut.light")!.shape.bounds.low as never, light.bounds.low as never);
   // Two huts with a door each are a kit of two pieces.
   assert.equal(kitOf(made({ a: hut, b: hut.right(3), doorA: door.follow("a"), doorB: door.right(3).follow("b") }))!.length, 2);
   // A figure shown without its bones stays as it was, and what can't be is said.
@@ -307,4 +310,19 @@ test("without clips a part and a place hang on the part they follow, and nothing
   assert.throws(() => made({ hut, lamp: socket([0, 1, 0]).follow("Head") }), /lamp follows "Head", but no part has that name, and nothing moves here/);
   assert.throws(() => made({ hut: hut.follow("door"), door: door.follow("hut") }), /follows .*, which follows/);
   assert.throws(() => made({ a: { post: hut }, b: { post: hut.right(2) }, door: door.follow("post") }), /2 parts have that name\. Say which: "a\.post", "b\.post"/);
+});
+
+test("wood has four looks, and each paints a plank its own way", () => {
+  const plank = box(0.2, 1, 0.05).color("#8a5a34");
+  const picture = (s: Shape) => {
+    const done = finish(s, 0, { size: 128 });
+    return Buffer.from(kinds[done.mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!.image!.png).toString("base64");
+  };
+  const all = [plank.wood(), plank.wood("brushed"), plank.wood("plain"), plank.wood("weathered")].map(picture);
+  assert.equal(new Set(all).size, 4);
+  assert.equal(picture(plank.wood("carved")), all[0]);
+  assert.equal(picture(plank.wood("plain").wood()), all[0]);
+  const of = (s: Shape) => kinds[s.mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!;
+  assert.deepEqual([of(plank.wood(0.3)).rough, of(plank.wood("plain", 0.3)).rough, of(plank.wood("plain", 0.3)).wood], [0.3, 0.3, "plain"]);
+  assert.throws(() => plank.wood("oak" as never), /"oak" is no look of wood\. There are "carved", "brushed", "plain", "weathered"/);
 });

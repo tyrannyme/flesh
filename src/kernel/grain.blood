@@ -11,7 +11,14 @@ pub const GLAZE: u64 = 5
 pub const SKIN: u64 = 6
 pub const BARK: u64 = 7
 pub const FOLIAGE: u64 = 8
-const KINDS: u64 = 9
+/// Other looks of wood: broad tones as a brush lays them, hardly any grain, and grey with cracks.
+pub const BRUSHED: u64 = 9
+pub const PLANED: u64 = 10
+pub const WEATHERED: u64 = 11
+const KINDS: u64 = 12
+
+/// Whether it is wood, whatever it looks like.
+@inline(always) pub fn wooden(kind: u64) -> bool { kind == WOOD || kind >= BRUSHED }
 
 /// The frame of one piece: its middle, and its longest, middle and shortest way. `wide` is how far it goes the middle way,
 /// or for something bent, such as a hook, how wide its bar is.

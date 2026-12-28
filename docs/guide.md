@@ -220,7 +220,7 @@ Say it for every part, right after its colour. One word sets how it shines, and 
 
 | Write | Get |
 | --- | --- |
-| `.wood()` | carved grain with knots, along each plank whichever way it is turned, and around the bend of a hook, a claw or a root |
+| `.wood()` | carved grain with knots, along each plank whichever way it is turned, and around the bend of a hook, a claw or a root. **Choose the look that fits, or the wood of all your models is the same:** `.wood("brushed")` has broad painted tones, for what is chunky and cartoonish, `.wood("plain")` is planed smooth, for toys, furniture and small things, and `.wood("weathered")` is grey and split, for a pier or a ruin |
 | `.stone()` | grit, pits and a tone for each block |
 | `.metal()` | long reflections, faint brush marks, dull spots with age |
 | `.leather()` | pebbles and creases, shiny where hands rubbed it |
@@ -232,7 +232,7 @@ Say it for every part, right after its colour. One word sets how it shines, and 
 | none of them | plain: painted, plastic, bone, paper |
 
 A number says how rough it is: 0 is a mirror, 1 is chalk. `.metal(0.2)` is polished and `.metal(0.6)` cast iron; `.wood(0.35)` is
-varnished. `.of(material)` replaces everything, so say it before the colour and the word: `.of(oak).wood()`. Each word has all the grain its surface
+varnished, `.wood("plain", 0.35)` too. `.of(material)` replaces everything, so say it before the colour and the word: `.of(oak).wood()`. Each word has all the grain its surface
 needs. `noise` or a `bump` of your own on top of it, for beaten copper or old bark, shouts louder than the shape. Grain goes along the longest side of
 every piece, so build a plank wall from planks, and a stone wall from stones.
 

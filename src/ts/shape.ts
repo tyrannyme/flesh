@@ -49,6 +49,9 @@ export interface Texture {
 /** What `finish` knows how to make, in the order the kernel counts them. */
 const KINDS = ["wood", "leather", "cloth", "stone", "glaze", "skin", "bark", "leaf"] as const;
 export type Kind = (typeof KINDS)[number];
+/** Other looks of wood than carved, in the same order after the kinds. */
+const WOODS = ["brushed", "plain", "weathered"] as const;
+export type Wood = "carved" | (typeof WOODS)[number];
 
 /** What a surface is made of. */
 export interface Material {
@@ -63,6 +66,8 @@ export interface Material {
   glass: number;
   /** What it is, for `finish` to give it grain. */
   kind?: Kind;
+  /** Which wood it looks like, if it is wood and not carved. */
+  wood?: (typeof WOODS)[number];
   /** Drawn from both sides, for leaves and cloth without thickness. */
   double: boolean;
   /** The colours, times `base`. Clear pixels are cut out where `cut` is set. */
@@ -1144,7 +1149,7 @@ export class Shape {
     };
     for (const [k, { image, finish, shine, bumps }] of old) {
       const m = materials[k]!;
-      ints.push([k, m.glass > 0 ? 1 : 0, m.kind ? KINDS.indexOf(m.kind) + 1 : 0]);
+      ints.push([k, m.glass > 0 ? 1 : 0, m.kind ? (m.kind === "wood" && m.wood ? KINDS.length + WOODS.indexOf(m.wood) : KINDS.indexOf(m.kind)) + 1 : 0]);
       floats.push([...(m.name ? m.base : [1, 1, 1]), m.rough, m.metal, ...m.glow]);
       for (const p of [image, finish, shine]) pixels(p);
       ints.push([bumps?.size ?? 0]);
@@ -1252,8 +1257,13 @@ export class Shape {
   rough = (amount: number) => this.#material({ rough: share("rough", "amount", amount) });
   /** Metal, brushed or cast. Each word like this says how rough it is, too, and `finish` gives it grain. */
   metal = (rough = 0.35) => this.#material({ metal: 1, rough: share("metal", "rough", rough), kind: undefined });
-  /** Rings and fibres, which run the long way through every piece. */
-  wood = (rough = 0.62) => this.#is("wood", rough);
+  /** Rings and fibres, which run the long way through every piece: `.wood()` carved, `.wood("brushed")` in broad painted tones, `.wood("plain")`
+   * planed smooth, `.wood("weathered")` grey and split. A number says how rough it is: `.wood(0.35)`, `.wood("plain", 0.35)`. */
+  wood = (look: Wood | number = "carved", rough = look === "weathered" ? 0.85 : 0.62) => {
+    if (typeof look === "number") return this.#is("wood", look);
+    if (look !== "carved" && !WOODS.includes(look)) throw new Error(`wood: ${JSON.stringify(look)} is no look of wood. There are "carved", ${WOODS.map((w) => `"${w}"`).join(", ")}, and a number says how rough it is.`);
+    return this.#is("wood", rough, look === "carved" ? undefined : look);
+  };
   leather = (rough = 0.5) => this.#is("leather", rough);
   cloth = (rough = 0.9) => this.#is("cloth", rough);
   stone = (rough = 0.84) => this.#is("stone", rough);
@@ -1265,7 +1275,7 @@ export class Shape {
   bark = (rough = 0.92) => this.#is("bark", rough);
   /** Leaves, grass and petals: soft, each piece a little warmer or cooler than the next, with a rib and faint veins. */
   leaf = (rough = 0.8) => this.#is("leaf", rough);
-  #is = (kind: Kind, rough: number) => this.#material({ kind, metal: 0, rough: share(kind, "rough", rough) });
+  #is = (kind: Kind, rough: number, wood?: Material["wood"]) => this.#material({ kind, wood, metal: 0, rough: share(kind, "rough", rough) });
   /** Gives off light. Strength 1 shows the colour as it is. Past 2 it burns out to white, unless the game darkens the scene. A list of colours fades from the bottom to the top. */
   glow(color: Color | readonly Color[], strength = 1): Shape {
     need("glow", "strength", strength, 0);

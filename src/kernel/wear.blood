@@ -263,6 +263,36 @@ struct Cloud { parts: u64, seed: u32, scale: [f32; 4], x: [f32; 4], y: [f32; 4],
         color = deeper(color, least4(all4(0.6) * g + all4(0.12) * ring * ring + all4(0.16) * fibres, all4(0.8)))
         ink.rough = ink.rough + (g - all4(0.3)) * all4(0.14)
         ink.high = ink.high - (g * all4(0.11) + fibres * all4(0.015)) * all4(long)
+    } else if kind == BRUSHED {
+        // Two broad tones and a light one, laid along the piece with a soft edge, and nothing pressed in.
+        let long = greater(std.f64.clamp(own.wide / 2.6, w.big * 0.012, w.big * 0.06), w.fine * 9.0)
+        let by = 1.0 / long
+        let (dark, light) = (clouds[5].at(own.moved(at, v3(0.9 * by, 0.9 * by, 0.07 * by))), clouds[4].at(own.moved(at, v3(1.7 * by, 1.7 * by, 0.11 * by))))
+        let tone = all4(1.02 + 0.1 * own.tone) + step(light, 0.58, 0.68) * all4(0.13)
+        color = deeper(color.each_by(tone), step(dark, 0.5, 0.58) * all4(0.2) + step(dark, 0.63, 0.69) * all4(0.18))
+        ink.rough = ink.rough + (half - light) * all4(0.08)
+    } else if kind == PLANED {
+        // Planed and oiled: each piece has a tone of its own, and a breath of grain.
+        let long = greater(std.f64.clamp(own.wide / 3.0, w.big * 0.012, w.big * 0.05), w.fine * 9.0)
+        let by = 1.0 / long
+        let grain = clouds[5].at(own.moved(at, v3(by, by, 0.06 * by)))
+        color = deeper(color.each_by(all4(1.03 + 0.09 * own.tone)), grain * all4(0.13))
+        ink.rough = ink.rough + (grain - half) * all4(0.05)
+    } else if kind == WEATHERED {
+        // Out in the rain for years: it lost half its colour, and split along the grain, here and there and never all the way.
+        let long = greater(std.f64.clamp(own.wide / 5.0, w.big * 0.008, w.big * 0.03), w.fine * 7.0)
+        let by = 1.0 / long
+        let lines = clouds[4].at(own.moved(at, v3(1.3 * by, 1.3 * by, 0.035 * by)))
+        let there = step(clouds[5].at(own.moved(at, v3(0.3 * by, 0.3 * by, 0.05 * by))), 0.42, 0.6)
+        // Where it was sawn across, there is no way for a split to run.
+        let across = step(std.simd.f32x4.abs(u.n.along(own.long)), 0.45, 0.8)
+        let crack = step(one - std.simd.f32x4.abs(all4(2.0) * lines - one), 0.9, 0.98) * there * (one - across)
+        let fibres = clouds[6].at(own.moved(at, v3(2.4 * by, 2.4 * by, 0.12 * by)))
+        let grey = (color.x + color.y + color.z) * all4(0.35)
+        color = Fours { x: color.x * all4(0.42) + grey * all4(0.52), y: color.y * all4(0.46) + grey * all4(0.55), z: color.z * all4(0.5) + grey * all4(0.52) }
+        color = deeper(color.each_by(all4(1.1 + 0.16 * own.tone)), least4(crack * all4(0.75) + fibres * all4(0.24), all4(0.85)))
+        ink.rough = ink.rough + all4(0.12)
+        ink.high = ink.high - (crack * all4(0.2) + fibres * all4(0.03)) * all4(long)
     } else if kind == LEATHER {
         let long = greater(w.big * 0.005, w.fine * 3.0)
         let by = 1.0 / long
@@ -361,7 +391,7 @@ priv fn Own.around(_o: Own, at: V3, many: f64) -> f32 { (std.f64.atan2(at.y, at.
 @overflow(wrap) @inline(never) pub fn Use.on(w: Use, mut clouds: [Cloud], m: Stuff, own: Own, bends: [Joint], tones: Tones, u: Below) -> Inks {
     let ink = m.had(tones, u)
     let glows = m.glow.x + m.glow.y + m.glow.z
-    let lamp = m.kind != WOOD && m.kind != LEATHER && m.kind != CLOTH && m.kind != STONE && m.kind != BARK && m.kind != FOLIAGE && glows > 0.0
+    let lamp = !wooden(m.kind) && m.kind != LEATHER && m.kind != CLOTH && m.kind != STONE && m.kind != BARK && m.kind != FOLIAGE && glows > 0.0
     if m.glass || lamp || (glows >= 0.3 && m.shine.wide == 0) { return ink }
     let one = all4(1.0)
     let none = all4(0.0)

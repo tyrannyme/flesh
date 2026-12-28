@@ -107,16 +107,16 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
     if (rigged && part.place) throw new Error(`"${part.name}" is bent by a skeleton, so it stands in the model and takes no place of its own.`);
     const made: Record<string, unknown> = { name: part.name };
     const { at: to = [0, 0, 0], turn = [0, 0, 0, 1], scale = [1, 1, 1] } = part.place ?? {};
-    const off = to.map((x, a) => x - base[a]!);
+    // Built where it is, a shape stands at its own origin, and what has neither shape nor place stands where that does which it hangs on.
+    const stands = part.place ? to : part.shape?.mesh.corners.length && !rigged ? part.shape.origin : base;
+    const off = stands.map((x, a) => x - base[a]!);
     if (off.some((x) => x)) made["translation"] = off.map(round);
     // What hangs on a shape that was built where it is was built where it is, too.
-    const from: Point = part.place || rigged ? [0, 0, 0] : part.shape ? part.shape.origin : base;
+    const from: Point = part.place || rigged ? [0, 0, 0] : stands;
     if (turn[3] !== 1) made["rotation"] = turn.map(round);
     if (scale.some((x) => x !== 1)) made["scale"] = scale.map(round);
     if (part.shape && part.shape.mesh.corners.length) {
       const [ox, oy, oz] = part.place || rigged ? [0, 0, 0] : part.shape.origin;
-      const away = [ox - base[0], oy - base[1], oz - base[2]];
-      if (!part.place && !rigged && away.some((x) => x)) made["translation"] = away.map(round);
       const shape = part.shape.at(-ox, -oy, -oz);
       const grid = !packed ? undefined : bent.get(part.skeleton ?? "") ?? steps([{ shape: part.shape, from: [ox, oy, oz] }]);
       const own = shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0];
