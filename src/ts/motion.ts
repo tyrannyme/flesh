@@ -341,9 +341,12 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
   const shapes = new Map<string, Shape>();
   const groups = new Set<string>();
   const sockets = new Map<string, Socket>();
+  const names = new Map<string, string>();
   const still = (from: Parts, above: string): Part[] =>
     Object.entries(from).map(([name, x]) => {
       const path = above + name;
+      if (names.has(path)) throw new Error(`moving: "${path}" gives two parts the same path. Give one another name without dots.`);
+      names.set(path, name);
       if (TAKEN.includes(name)) throw new Error(`moving: a part can't be named "${name}", because a clip has its own ${name}. Give it another name.`);
       if (x instanceof Shape) {
         if (!x.mesh.corners.length) throw new Error(`moving: ${path} has no faces. Give it a surface or leave it out of the model.`);
@@ -377,7 +380,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
     const on = name === undefined ? undefined : named(path, name);
     if (typeof on === "string") carrier.set(path, on);
   }
-  const outer = (path: string) => (path.includes(".") ? path.slice(0, path.lastIndexOf(".")) : undefined);
+  const outer = (path: string) => path.slice(0, -names.get(path)!.length - 1) || undefined;
   /** What it hangs on, and what that hangs on, up to the last. */
   const upward = (path: string): string[] => {
     const out = [path];
@@ -435,7 +438,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
     const to = after(way, turn);
     return { at: spun(way, minus(at, from)), ...(to.some((x, a) => Math.abs(x - STILL[a]!) > 1e-12) && { turn: to }) };
   };
-  const last = (path: string) => path.slice(path.lastIndexOf(".") + 1);
+  const last = (path: string) => names.get(path)!;
   /** What hangs on this bone, part or group, which is `to` in the file. */
   const carried = (by: number | string, from: Point, rest: Turn, to: string): Part[] => {
     const all = [...carrier].filter(([, c]) => c === by).map(([path]) => path);
@@ -473,6 +476,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
       went.set(path, to);
       things.get(path)!.rest = minus(here, above);
       const inside = [...tree(p.parts, here, `${path}.`, `${to}.`), ...carried(path, here, STILL, to)];
+      if (!inside.length && moved.has(path)) throw new Error(`moving: ${path} has no parts left to move. Move the part they follow instead.`);
       return inside.length ? [{ name: own, place: { at: minus(here, above) }, parts: inside }] : [];
     });
   const file = tree(made, [0, 0, 0], "", "");

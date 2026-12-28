@@ -37,7 +37,12 @@ export function partsOf(made: unknown, name: string): Part[] {
 function hung(parts: Part[], carried: Map<Part, string>): Part[] {
   if (!carried.size) return parts;
   const paths = new Map<string, Part>();
-  const known = (all: Part[], above: string) => all.forEach((p) => (paths.set(above + p.name, p), known(p.parts, `${above}${p.name}.`)));
+  const known = (all: Part[], above: string) => all.forEach((p) => {
+    const path = above + p.name;
+    if (paths.has(path)) throw new Error(`"${path}" gives two parts the same path. Give one another name without dots.`);
+    paths.set(path, p);
+    known(p.parts, `${path}.`);
+  });
   known(parts, "");
   const holds = (p: Part, x: Part): boolean => p === x || p.parts.some((q) => holds(q, x));
   const to = new Map<Part, Part>();

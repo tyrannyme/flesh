@@ -340,3 +340,8 @@ test("an empty shape cannot be a part of a model", () => {
   assert.throws(() => partsOf({ case: { lid: gap } }, "kit"), /case.lid.*no faces/);
   assert.throws(() => words.moving({ lid: gap }), /lid.*no faces/);
 });
+
+test("a named follow detects dotted paths that name two parts", () => {
+  const lid = box(1, 1, 1);
+  assert.throws(() => partsOf({ "kit.lid": lid, kit: { lid: lid.up(2) }, lamp: lid.follow("kit.lid") }, "kit"), /kit\.lid.*same path/);
+});

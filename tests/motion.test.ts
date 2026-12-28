@@ -323,3 +323,12 @@ test("keys must be different seconds in the file and sampled poses must fit", ()
   assert.throws(() => moving({ s }, { clips: { blink: { s: { 1: {}, 1.000000001: { scale: 2 } } } } }), /blink.*different seconds/);
   assert.throws(() => moving({ s }, { clips: { wait: { seconds: 1e20, pose: () => ({}) } } }), /wait.*shorter/);
 });
+
+test("a hanging part keeps dots in its name and two parts cannot have one path", () => {
+  const lid = box(1, 1, 1);
+  const ring = ball(0.1).follow("lid");
+  const m = moving({ lid, kit: { "Ring.Á": ring } }, { clips: { turn: { "kit.Ring.Á": { 0: {}, 1: { move: [0, 1, 0] } } } } });
+  assert.equal(read(file(m))[0]!.parts[0]!.name, "Ring.Á");
+  assert.throws(() => moving({ "kit.lid": lid, kit: { lid: lid.up(2) } }), /kit\.lid.*same path/);
+  assert.throws(() => moving({ lid, kit: { ring } }, { clips: { go: { kit: { 0: {}, 1: { move: [0, 1, 0] } } } } }), /kit.*no parts.*follow/);
+});
