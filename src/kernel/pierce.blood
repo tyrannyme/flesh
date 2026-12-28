@@ -68,11 +68,12 @@ namespace flesh
     now.layers.clear()
     let (edges, _) = m.edges()
     // What lay across a wall when the figure was made belongs there.
-    let made = Vec.new<(u64, u64)>()
-    for cut in cuts(m, tri, still, part, edges, own, whole, first_least, first_most, [], mut found, mut hits) {
-        if !made.contains((cut.a, cut.b)) { made.push((cut.a, cut.b)) }
+    let belong = Belong { groups: groups, wears: wears, of: [], made: [] }
+    // They come in the order of their pairs.
+    for cut in cuts(m, tri, still, part, edges, own, whole, first_least, first_most, belong, mut found, mut hits) {
+        if belong.made.is_empty() || belong.made[belong.made.len() - 1] != (cut.a, cut.b) { belong.made.push((cut.a, cut.b)) }
     }
-    worn_pairs(m, of, groups, wears, own, mut made)
+    belong.of = groups_of(m, of, own)
     for k in 0..(moves.len() / (n * 3)) {
         for i in 0..(n * 3) { now.co[i] = moves[k * n * 3 + i] }
         let tree = tree_of(now, tri, part)
@@ -131,7 +132,7 @@ namespace flesh
                 place[pair] = now.at(v)
             }
         }
-        let cut = cuts(now, tri, tree, part, edges, own, whole, least_of, most_of, made, mut found, mut hits)
+        let cut = cuts(now, tri, tree, part, edges, own, whole, least_of, most_of, belong, mut found, mut hits)
         let from = 0u64
         while from < cut.len() {
             let to = from
@@ -167,21 +168,32 @@ namespace flesh
 @derive(Copy)
 priv struct Through { a: u64, b: u64, edge: u64 }
 
-/// The pairs of pieces of which one wears the other, added to `out`.
-@overflow(wrap) priv fn worn_pairs(m: Mesh, of: [u64], groups: u64, wears: [bool], own: [u64], mut out: Vec<(u64, u64)>) {
-    // Which pieces have points of each group.
-    let has = Vec.filled<Vec<u64>>(groups, [])
-    for v in 0..m.verts() { if own[v] != NONE && !has[of[v]].contains(own[v]) { has[of[v]].push(own[v]) } }
-    for g in 0..groups {
-        for h in 0..groups {
-            if !wears[g * groups + h] { continue }
-            for a in has[g] { for b in has[h] { for pair in [(a, b), (b, a)] { if !out.contains(pair) { out.push(pair) } } } }
-        }
+/// What may lie across what: the pairs of pieces that did when the figure was made, in order, and those of which one wears the other. A
+/// figure with a thousand scales has a million of these, so they are asked for and never listed. Without `of`, nothing belongs.
+priv struct Belong { groups: u64, wears: [bool], of: Vec<Vec<u64>>, made: Vec<(u64, u64)> }
+
+@overflow(wrap) priv fn Belong.has(b: Belong, x: u64, y: u64) -> bool {
+    if b.of.is_empty() { return false }
+    for g in b.of[x] { for h in b.of[y] { if b.wears[g * b.groups + h] || b.wears[h * b.groups + g] { return true } } }
+    let (from, to) = (0u64, b.made.len())
+    while from < to {
+        let mid = (from + to) / 2
+        let (p, q) = b.made[mid]
+        if p == x && q == y { return true }
+        if p < x || p == x && q < y { from = mid + 1 } else { to = mid }
     }
+    false
 }
 
-/// The edges that go through the surface of another piece, but for the pairs `but`, those of one pair together.
-@overflow(wrap) priv fn cuts(m: Mesh, tri: [u64], tree: Boxes, part: [u64], edges: [(u64, u64)], own: [u64], whole: [bool], low: [V3], high: [V3], but: Vec<(u64, u64)>, mut found: Vec<u64>, mut hits: Vec<(u64, f64, bool)>) -> Vec<Through> {
+/// Which groups each piece has points of.
+@overflow(wrap) priv fn groups_of(m: Mesh, of: [u64], own: [u64]) -> Vec<Vec<u64>> {
+    let out = Vec.filled<Vec<u64>>(m.verts(), [])
+    for v in 0..m.verts() { if own[v] != NONE && !out[own[v]].contains(of[v]) { out[own[v]].push(of[v]) } }
+    out
+}
+
+/// The edges that go through the surface of another piece, but for those that `belong`, those of one pair together.
+@overflow(wrap) priv fn cuts(m: Mesh, tri: [u64], tree: Boxes, part: [u64], edges: [(u64, u64)], own: [u64], whole: [bool], low: [V3], high: [V3], belong: Belong, mut found: Vec<u64>, mut hits: Vec<(u64, f64, bool)>) -> Vec<Through> {
     let out = Vec.new<Through>()
     let solid = [b for b in 0..low.len() if whole[b] && low[b].x <= high[b].x]
     let (a, near) = (NONE, Vec.new<u64>())
@@ -191,7 +203,10 @@ priv struct Through { a: u64, b: u64, edge: u64 }
         if own[u] != a {
             a = own[u]
             near.clear()
-            for b in solid { if b != a && meets(low[a], high[a], low[b], high[b]) && !but.contains((a, b)) { near.push(b) } }
+            for b in solid {
+                if b == a || !meets(low[a], high[a], low[b], high[b]) { continue }
+                if !belong.has(a, b) { near.push(b) }
+            }
         }
         let (p, q) = (m.at(u), m.at(v))
         let any = false

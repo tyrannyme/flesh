@@ -133,15 +133,28 @@ const FLICKER: f64 = 0.0005
             hold[now] = other
         }
     }
+    // The pieces of each group, so that a thousand loose ones don't each go through the whole model.
+    let begin = Vec.filled<u64>(count + 1, 0u64)
+    for k in 0..count { begin[top_of(mut hold, k) + 1] = begin[top_of(mut hold, k) + 1] + 1 }
+    for k in 0..count { begin[k + 1] = begin[k + 1] + begin[k] }
+    let filled = begin.clone()
+    let members = Vec.filled<u64>(count, 0u64)
+    for k in 0..count {
+        let g = top_of(mut hold, k)
+        members[filled[g]] = k
+        filled[g] = filled[g] + 1
+    }
+    let mine = Vec.filled<bool>(count, false)
     let out = Vec.new<Loose>()
     for g in 0..count {
         if top_of(mut hold, g) != g || held[g] { continue }
         let l = Loose { pieces: 0, face: 0, near: NONE, gap: 1.0e300, at: v3(0.0, 0.0, 0.0), above: 0.0, low: v3(1.0e300, 1.0e300, 1.0e300), high: v3(-1.0e300, -1.0e300, -1.0e300) }
-        let mine = Vec.new<bool>()
-        for k in 0..count {
-            let same = top_of(mut hold, k) == g
-            mine.push(same)
-            if same && first[k] != NONE {
+        let own = Vec.new<u64>()
+        for at in begin[g]..begin[g + 1] {
+            let k = members[at]
+            mine[k] = true
+            for i in start[k]..start[k + 1] { own.push(tris[i]) }
+            if first[k] != NONE {
                 l.pieces += 1
                 l.face = owner[tri[first[k] * 3]]
                 l.low = l.low.least(low[k])
@@ -150,8 +163,7 @@ const FLICKER: f64 = 0.0005
         }
         l.above = l.low.y - floor
         // About how far the rest is: from a few hundred of its corners.
-        let own = Vec.new<u64>()
-        for t in 0..of.len() { if mine[of[t]] { own.push(t) } }
+        if begin[g + 1] - begin[g] > 1 { own.sort_by { (x: u64, y: u64) -> std.Ordering => x.cmp(y) } }
         let step = own.len() / 200 + 1
         let i = 0u64
         while i < own.len() {
@@ -163,6 +175,7 @@ const FLICKER: f64 = 0.0005
             }
             i += step
         }
+        for at in begin[g]..begin[g + 1] { mine[members[at]] = false }
         out.push(move l)
     }
     out

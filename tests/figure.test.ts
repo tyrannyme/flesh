@@ -176,3 +176,15 @@ test("an arm that goes through the wall of a hollow helmet is told, and a hand t
   assert.match(told([0.72, 0.96, -0.5]).join(), /^In the clip hold, arm goes 0.(0[89]|1)\d* m into helmet at/);
   assert.deepEqual(told([0.72, 0.4, -0.5]), []);
 });
+
+test("a body with a thousand scales in two parts, over two bones, is looked through in a moment", () => {
+  const bones = { trunk: { from: [0, 0, 0], to: [0, 1, 0] }, neck: { to: [0, 2, 0], on: "trunk" } } as const;
+  const scales = (r: number) =>
+    join(...Array.from({ length: 1000 }, (_, k) => box(0.03, 0.05, 0.01).at(0, 0, r).spin(k * 137.5).up(0.05 + (k / 1000) * 1.9).follow(k < 500 ? "trunk" : "neck")));
+  const model = moving({ body: rod(2, 0.3).follow("trunk"), under: scales(0.32), over: scales(0.4), arm: rod(0.6, 0.05).at(0, 1.2, 0.6).follow("neck") }, {
+    bones, clips: { nod: { seconds: 1, neck: { 0: {}, 1: { turn: [50, 0, 0] } } } } });
+  const from = process.cpuUsage().user;
+  assert.ok(strays(model).length < 9);
+  // It takes about a second. When it listed which piece may lie across which, it never came to an end.
+  assert.ok(process.cpuUsage().user - from < 10e6);
+});
