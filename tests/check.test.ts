@@ -108,15 +108,18 @@ test("the default triangle limit covers the whole file and names its heaviest pa
   const large = ball(1, 120).stand();
   assert.deepEqual(notes({ large }), []);
   const pair = { large, small: ball(1, 108).stand().right(4) };
-  assert.match(notes(pair).join(), /triangles exceed .*default of 25,000.*large has the most.*simplify\(/);
+  const { notes: wrong, ideas } = check(partsOf(pair, "m"));
+  assert.deepEqual(wrong, []);
+  assert.match(ideas.join(), /triangles are more than the 25,000 .* by default.*large has the most.*simplify\(/);
 });
 
 test("sunk can line up a kit in the script while the file still has a floating piece", () => {
   const kit = (x: number) => partsOf({ post: base.down(0.2), stone: base.right(x) }, "m");
-  const said = (x: number) => check(kit(x), undefined, undefined, { post: 0.2 }).notes;
+  const said = (x: number) => check(kit(x), undefined, undefined, { post: 0.2 });
   assert.deepEqual(facts(glb("m", kit(2)).bytes).floating!.map((g) => g.parts), [["stone"]]);
-  assert.match(said(2).join(), /stone begins at y = 0 m, 0.2 m .*sunk.*floating.*stand\(\)/);
+  assert.deepEqual(said(2).notes, []);
+  assert.match(said(2).ideas.join(), /stone begins 0.2 m above .*sunk.*floating.*separateParts/);
   // Separate boxes for a kit picture, but close enough to support each other.
   assert.deepEqual(facts(glb("m", kit(1.008)).bytes).floating, []);
-  assert.deepEqual(said(1.008), []);
+  assert.doesNotMatch(said(1.008).ideas.join(), /sunk/);
 });

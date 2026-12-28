@@ -124,7 +124,7 @@ export function kitOf(parts: Part[]): Part[] | undefined {
 }
 
 /** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
-function faults(all: { name: string; shape: Shape }[], n: (x: number) => string, row: Flush[] = []): string[] {
+function faults(all: { name: string; shape: Shape }[], n: (x: number) => string, seen = new Set<string>()): string[] {
   const { mesh } = join(...all.map((p) => p.shape));
   const ends: number[] = [];
   for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
@@ -145,7 +145,7 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
   const place = (p: readonly number[]) => p.map((x) => +x.toFixed(3)).join(", ");
   const loose = r.int();
   const said: string[] = [];
-  const more = (list: string[], what: string) => said.push(...list.slice(0, 4), ...(list.length > 4 ? [`${list.length - 4} more ${what}.`] : []));
+  const more = (list: string[], one: string, many: string) => said.push(...list.slice(0, 4), ...(list.length > 4 ? [list.length > 5 ? `${list.length - 4} more ${many}.` : `1 more ${one}.`] : []));
 
   const air: string[] = [];
   for (let k = 0; k < loose; k++) {
@@ -156,22 +156,15 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
     const middle = place(low.map((l, a) => (l + high[a]!) / 2));
     const rest = near < 0 ? "" : ` The nearest is ${part(near) === of ? "the rest of it" : part(near)}, ${n(gap)} away at ${place(at)}.`;
     const what = pieces === 1 ? `A piece of ${of}` : `A group of ${pieces} pieces including part of ${of}`;
-    air.push(`${what} around ${middle} hangs in the air, ${n(above)} above the ground.${rest} Lower it with .down(${metres(above, above)}) or join it to a support.`);
+    air.push(`${what} around ${middle} hangs in the air, ${n(above)} above the ground.${rest} ${near >= 0 && gap < above ? "Make them meet." : `Lower it with .down(${metres(above, above)}) or join it to a support.`}`);
   }
-  more(air, "groups hang in the air");
+  more(air, "group hangs in the air", "groups hang in the air");
 
-  // A kit also has to pass as one file. Give the larger offset once if both looks found the pair.
-  const pairs = new Map(row.map((p) => [pair(p), p]));
-  for (const p of flush(all, mesh)) if (!pairs.has(pair(p))) pairs.set(pair(p), p);
+  const pairs = flush(all, mesh);
+  for (const p of pairs) seen.add(pair(p));
   more(
-    [...pairs.values()].filter((p) => p.points >= 3 || p.a !== p.b || !onEye(all.find((o) => o.name === p.a)!.shape, p.at)).map((p) => {
-      const gap = p.gap < 1e-5 ? "" : `${+(p.gap * 1000).toFixed(2)} mm`;
-      const angle = p.lean < 0.01 ? "" : `${+p.lean.toFixed(2)}°`;
-      const apart = [gap, angle].filter(Boolean).join(" and ");
-      const how = apart ? `lie nearly in one plane, ${apart} apart,` : "lie in one plane";
-      const by = Math.max(p.half / 400, 0.0005);
-      return `${piecesOf(p)} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${+by.toFixed(by < 0.01 ? 4 : 3)} m or more in or out${p.lean < 0.5 ? "" : ", or let it end steeper there"}.`;
-    }),
+    pairs.filter((p) => p.points >= 3 || p.a !== p.b || !onEye(all.find((o) => o.name === p.a)!.shape, p.at)).map((p) => `${oneplane(p)}, which flickers in a game. ${apartBy(p)}`),
+    "pair lies in one plane",
     "pairs lie in one plane",
   );
 
@@ -184,9 +177,9 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
     if (both) continue;
     if (closed && faces === reversed)
       inward.push(`A piece of ${name} is inside out at ${at}. A game shows holes. Reverse each face in mesh() so its points run counter-clockwise from outside.`);
-    else inward.push(`Some faces of ${name} look the other way than those beside them, such as at ${at}. List their points counter-clockwise from outside.`);
+    else inward.push(`${reversed} of ${faces} faces in a piece of ${name} look the other way than those beside them, such as at ${at}. List their points counter-clockwise from outside.`);
   }
-  more(inward, "pieces look inward");
+  more(inward, "piece has faces that look the wrong way", "pieces have faces that look the wrong way");
   return said;
 }
 
@@ -208,6 +201,19 @@ interface Flush { a: string; b: string; points: number; area: number; most: numb
 const pair = (p: Flush) => `${p.a}\n${p.b}`;
 const piecesOf = (p: Flush) => p.a !== p.b ? `${p.a} and ${p.b}` :
   `Two pieces of ${p.a} (${p.sizes.map((size) => size.map((x) => metres(x, Math.max(...size))).join(" × ") + " m").join(" and ")})`;
+
+/** Which two lie in one plane, how nearly, and where. */
+function oneplane(p: Flush): string {
+  const gap = p.gap < 1e-5 ? "" : `${+(p.gap * 1000).toFixed(2)} mm`;
+  const angle = p.lean < 0.01 ? "" : `${+p.lean.toFixed(2)}°`;
+  const apart = [gap, angle].filter(Boolean).join(" and ");
+  return `${piecesOf(p)} ${apart ? `lie nearly in one plane, ${apart} apart,` : "lie in one plane"} in two colours or materials at ${p.at.map((x) => +x.toFixed(3)).join(", ")}`;
+}
+/** How far to move one of them. */
+function apartBy(p: Flush): string {
+  const by = Math.max(p.half / 400, 0.0005);
+  return `Move one ${+by.toFixed(by < 0.01 ? 4 : 3)} m or more in or out${p.lean < 0.5 ? "" : ", or let it end steeper there: a stroke of ink sinks its ends in"}.`;
+}
 
 /** Every two parts that flicker against each other, the worst first. The kernel's rule is that of CatKit's checks. */
 function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
@@ -313,6 +319,8 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
   const size = [high[0]! - low[0]!, high[1]! - low[1]!, high[2]! - low[2]!] as const;
   const big = Math.max(...size);
   const notes = socketNotes(parts);
+  // What is right by itself, and refused by somebody's rule for a whole file, is said and not called a mistake.
+  const ideas: string[] = [];
   const facts: { triangles: number; pieces: number; closed: boolean }[] = [];
   const n = (x: number) => `${metres(x, big)} m`;
   // The clear rim of a card may go below the ground: nobody sees it.
@@ -345,7 +353,7 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     for (const p of kit) {
       const y = under(p);
       if (y > low[1]! + touch && forms([p]).some(({ name }) => loose.has(name)))
-        notes.push(`${p.name} begins at y = ${n(y)}, ${n(y - low[1]!)} above the kit's lowest point. The GLB does not store sunk, so CatKit sees it as floating. Use .stand() on each piece before arranging the row, or list the floating parts in acceptance.separateParts.`);
+        ideas.push(`${p.name} begins ${n(y - low[1]!)} above the kit's lowest point. That is right with what sunk says, but the GLB doesn't store it, and CatKit takes ${p.name} for floating. For CatKit, list the parts that float in acceptance.separateParts.`);
     }
   }
   for (const { shape } of all) {
@@ -358,9 +366,9 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     const largest = facts.reduce((best, p, i) => p.triangles > facts[best]!.triangles ? i : best, 0);
     const count = facts[largest]!.triangles;
     const target = Math.floor(count * 25_000 / triangles);
-    notes.push(`${triangles.toLocaleString("en")} triangles exceed CatKit's default of 25,000. ${all[largest]!.name} has the most (${count.toLocaleString("en")}). Unless the model or pack has a higher budget, use fewer sides${target >= 4 ? ` or try .simplify(${target}) on that part` : ""}.`);
+    ideas.push(`${triangles.toLocaleString("en")} triangles are more than the 25,000 that CatKit allows by default. ${all[largest]!.name} has the most (${count.toLocaleString("en")}). Unless your budget is higher, use fewer sides${target >= 4 ? ` or try .simplify(${target}) on that part` : ""}.`);
   }
-  const ideas: string[] = kit ? ["The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps."] : [];
+  if (kit) ideas.unshift("The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps.");
   if (!kit && all.length > 1)
     for (const [i, { name, shape }] of all.entries()) {
       // Boxes give only a lower bound. A prop can stand by itself in a scene.
@@ -375,10 +383,12 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
   // Each piece of a kit stands by itself, and what is a gap in it follows its own size, not that of the whole row.
   if (kit) {
     const groups = kit.map((p) => forms([p]));
-    // A row with one solid per part cannot flicker. The gap between parts exceeds the depth tolerance.
-    const row = groups.some((g) => g.length > 1) || facts.some((f) => f.pieces > 1)
-      ? flush(all, join(...all.map((p) => p.shape)).mesh).filter((p) => p.points >= 3) : [];
-    for (const group of groups) notes.push(...faults(group, n, row.filter((p) => group.some((q) => q.name === p.a))));
+    const seen = new Set<string>();
+    for (const group of groups) notes.push(...faults(group, n, seen));
+    // CatKit measures the row as one model, and what is a gap follows its size. With one solid in each part there is no gap to look at.
+    const row = groups.some((g) => g.length > 1) || facts.some((f) => f.pieces > 1) ? flush(all, join(...all.map((p) => p.shape)).mesh).filter((p) => p.points >= 3 && !seen.has(pair(p))) : [];
+    for (const p of row.slice(0, 3)) ideas.push(`${oneplane(p)}. That is enough for a piece of its size, but CatKit measures the whole row as one model and refuses it. For CatKit: ${apartBy(p)}`);
+    if (row.length > 3) ideas.push(`${row.length - 3} more ${row.length === 4 ? "pair lies" : "pairs lie"} as close, for a row of this size.`);
   } else notes.push(...faults(all, n));
   notes.push(...cardNotes(all, Math.hypot(...size), n));
   const used = new Set<Material>();

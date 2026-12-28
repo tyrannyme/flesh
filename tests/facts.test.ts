@@ -168,12 +168,14 @@ test("a row finds faces 5 mm apart by the size of the file and names both joined
     const badge = box(0.4, 0.3, 0.2).at(0, 0.5, 0.4 + gap).color("#33b");
     const parts = [{ name: "sign", shape: join(body, badge), parts: [] }, { name: "post", shape: body.right(far), parts: [] }];
     const refused = facts(glb("row", parts).bytes).overlaps!.some((o) => !o.sameColor && o.samples >= 3);
-    const said = check(parts).notes.filter((n) => n.includes("flickers"));
+    const { notes, ideas } = check(parts);
+    const said = [...notes.filter((n) => n.includes("flickers")), ...ideas.filter((n) => n.includes("the whole row"))];
     assert.equal(said.length, Number(refused), String(said));
     return said.join();
   };
-  assert.match(row(0.005, 24), /sign .*0.4 × 0.3 × 0.2 m.*5 mm apart.*at .*Move one/);
-  assert.match(row(0, 24), /sign .*1 × 1 × 1 m.*lie in one plane/);
+  // It doesn't flicker on a sign of this size, but the file is refused.
+  assert.match(row(0.005, 24), /sign .*0.4 × 0.3 × 0.2 m.*5 mm apart.*at .*measures the whole row.*Move one/);
+  assert.match(row(0, 24), /sign .*1 × 1 × 1 m.*lie in one plane.*flickers/);
   assert.equal(row(0.005, 3), "");
   assert.equal(row(0.009, 24), "");
 });
