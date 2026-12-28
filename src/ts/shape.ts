@@ -1265,6 +1265,35 @@ export class Shape {
     }
     return this.#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data });
   }
+  /** The materials in order of first use, once each. */
+  get materials(): Material[] {
+    return used(this).map((k) => materials[k]!);
+  }
+
+  /** As .of, for selected faces. Return nothing to keep a face and its paint. */
+  ofFaces(f: (middle: Point, face: { normal: Point; material: Material; face: number }) => Material | undefined | void): Shape {
+    if (typeof f !== "function") throw new Error("ofFaces: choose a material by face. For one on the whole shape, write .of(material).");
+    const { layers, starts } = this.mesh;
+    const data = new Float64Array(starts.length - 1);
+    const colors = layers.find((l) => l.id === COLOR);
+    const paint = colors?.data.slice();
+    const known = new Map<Material, number>();
+    this.#eachFace((face, middle, normal) => {
+      const material = this.#made(face);
+      const next = material.line ? undefined : f(middle, { normal, material, face });
+      if (next !== undefined) {
+        if (!next || typeof next !== "object" || !("rough" in next))
+          throw new Error(`ofFaces: face ${face} needs a material. Give back material("oak", "#853") or leave the face as it is.`);
+        paint?.fill(1, starts[face]! * 4, starts[face + 1]! * 4);
+      }
+      const m = next ?? material;
+      if (!known.has(m)) known.set(m, store(m));
+      data[face] = known.get(m)!;
+    });
+    const made = this.#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data });
+    return colors && paint ? made.#layer({ ...colors, data: paint }) : made;
+  }
+
   /** Makes the whole shape of one material, without the colours painted on it before. */
   of(m: Material): Shape {
     if (!m || typeof m !== "object" || !("rough" in m)) throw new Error('of: this is not a material. Make one with material("gold", "#fdb679").');

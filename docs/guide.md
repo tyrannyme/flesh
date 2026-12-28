@@ -227,6 +227,14 @@ A `glow` of strength 1 shows its colour. Past 2 it burns out to white. Black und
 
 Name a `material` for a game to recolour or animate it. Paint and wear stay when the colour changes. Otherwise use `.color()`.
 
+`shape.materials` lists its materials in order of first use. To change only some faces, choose by the middle of each face,
+its `normal`, `material` or number `face` from 0. As with `.of`, new material replaces paint. The other faces keep theirs.
+
+```ts
+const brass = material("brass", "#ca8", { metal: 1 });
+const capped = post.ofFaces((p, { normal }) => normal[1] > 0.9 ? brass : undefined);
+```
+
 ### What it is made of
 
 After the colour, say how it shines and what grain `finish` gives it.

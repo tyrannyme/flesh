@@ -32,3 +32,27 @@ test("a bad UV names the corner to fix", () => {
   for (const bad of [null, 4, new Array(2), [0], [1, 2, 3], [0, NaN], [1e60, 0], [0, "2"]])
     assert.throws(() => box(1, 1, 1).uv(() => bad as unknown as Flat), /uv: face 0, corner 0.*\[u, v\]/);
 });
+
+test("ofFaces changes one face and leaves the paint and UVs of its neighbours intact", () => {
+  const oak = material("oak", "#851");
+  const brass = material("brass", "#fa6", { metal: 1 });
+  const post = box(1, 2, 1).of(oak).color("#f00").uv(([x, y]) => [x, y]);
+  const capped = post.ofFaces(([x, y], { normal, face, material }) => {
+    assert.equal(material.name, "oak");
+    assert.ok(face >= 0 && face < 6);
+    if (normal[1] > 0.9 && y === 1 && x === 0) return brass;
+  });
+  assert.deepEqual(post.materials.map((m) => m.name), ["oak"]);
+  assert.deepEqual(new Set(capped.materials.map((m) => m.name)), new Set(["oak", "brass"]));
+  const { objects, json } = surfaces(glb("post", [{ name: "post", shape: capped, parts: [] }]).bytes);
+  const { looks, colors, uvs } = objects[0]!;
+  assert.equal(looks.filter((m) => json.materials[m].name === "brass").length, 2);
+  for (const [i, m] of looks.entries()) {
+    const top = json.materials[m].name === "brass";
+    for (let c = 3 * i; c < 3 * i + 3; c++) {
+      assert.equal(colors![4 * c + 1], top ? Math.fround(brass.base[1]) : 0);
+      if (top) assert.equal(uvs[c * 2 + 1], 1);
+    }
+  }
+  assert.throws(() => post.ofFaces(() => "wood" as never), /face 0 needs a material/);
+});
