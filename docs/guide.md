@@ -237,8 +237,9 @@ Name a `material` for a game to recolour or animate it. Paint and wear stay when
 its `normal`, `material` or number `face` from 0. As with `.of`, new material replaces paint. The other faces keep theirs.
 
 ```ts
+import { drum, material } from "flesh";
 const brass = material("brass", "#ca8", { metal: 1 });
-const capped = post.ofFaces((p, { normal }) => normal[1] > 0.9 ? brass : undefined);
+export default drum(1, 0.1).color("#456").ofFaces((p, { normal }) => (normal[1] > 0.9 ? brass : undefined));
 ```
 
 ### What it is made of
@@ -317,8 +318,9 @@ picture is 1024 pixels wide, or 2048 where such drawing would go soft. Small, sh
 
 ```ts
 import { readFileSync } from "node:fs";
+import { box, material } from "flesh";
 const image = { name: "brick", png: readFileSync(new URL("./brick.png", import.meta.url)) };
-const wall = box(3, 2, 0.2).of(material("brick", "#fff", { image }))
+export default box(3, 2, 0.2).of(material("brick", "#fff", { image }))
   .uv(([x, y, z], { normal: [a, b] }) => Math.abs(b) > 0.5 ? [x, z] : [Math.abs(a) > 0.5 ? z : x, y]);
 ```
 
