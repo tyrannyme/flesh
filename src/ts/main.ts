@@ -81,7 +81,7 @@ try {
   const to = done ? name : path.join(path.dirname(file), name);
   if (!done) fs.writeFileSync(`${to}.glb`, bytes);
   fs.writeFileSync(`${to}.png`, image);
-  const { size, parts: list, notes, ideas } = check(still, motion?.handed);
+  const { size, parts: list, notes, ideas } = check(still, motion?.handed || !!motion?.body || undefined, !!motion);
   const big = Math.max(...size);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
   console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${((done ? fs.statSync(file).size : bytes.length) / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);

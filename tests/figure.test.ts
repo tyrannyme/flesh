@@ -4,8 +4,8 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import fs from "node:fs";
 import { load } from "../src/ts/kernel.ts";
-import { strays } from "../src/ts/check.ts";
-import { ball, box, eye, join, moving, person, tube, type Point } from "../src/ts/index.ts";
+import { check, strays } from "../src/ts/check.ts";
+import { ball, blend, box, eye, join, moving, person, rod, tube, type Point, type Shape } from "../src/ts/index.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
@@ -118,6 +118,27 @@ test("an elbow that pokes out of its sleeve is told, and the hand at the open en
   };
   assert.match(strays(model(0.2)).join(), /arm comes .* out through sleeve/);
   assert.doesNotMatch(strays(model(0.47)).join(), /out through/);
+});
+
+test("a thigh that cuts a tunic open is told, but not under one that goes with the thighs, nor where it leaves the trunk", () => {
+  const bones = person(1.8);
+  const { from, to } = bones.LeftUpperLeg;
+  const thigh = tube(Array.from({ length: 9 }, (_, k): Point => [from[0], from[1] + 0.02 + ((to[1] - from[1]) * k) / 8, 0]), 0.09, 14).follow(["LeftUpperLeg", "LeftLowerLeg"]);
+  const down = (low: number) => tube(Array.from({ length: 9 }, (_, k): Point => [0, 1.2 + ((low - 1.2) * k) / 8, 0]), Array.from({ length: 9 }, (_, k): [number, number] => [0.17 + 0.006 * k, 0.11 + 0.002 * k]), 24, { hollow: 0.008 });
+  const told = (over: ReturnType<typeof tube>) => strays(moving({ over, thigh }, { bones, clips: { step: { LeftUpperLeg: { 0: {}, 1: { turn: [-25, 0, 0] } } } } })).filter((s) => s.includes("out through"));
+  const tunic = down(from[1] - 0.2);
+  assert.match(told(tunic.follow(["Hips", "Spine"])).join(), /^In the clip step, thigh comes .* out through over .* Let over go with the thighs too/);
+  assert.deepEqual(told(tunic.follow(["Hips", "Spine", "LeftUpperLeg", "RightUpperLeg"])), []);
+  assert.deepEqual(told(down(from[1] - 0.06).follow(["Hips", "Spine"])), []);
+});
+
+test("an animal whose legs are skins of their own gets a word, and one that is a single skin doesn't", () => {
+  const body = ball(0.3).scale(1, 1, 2).up(0.8), leg = (x: number, z: number) => rod(0.8, 0.08).at(x, 0.4, z);
+  const legs = { ForeL: leg(0.15, 0.35), ForeR: leg(-0.15, 0.35), HindL: leg(0.15, -0.35), HindR: leg(-0.15, -0.35) };
+  const said = (parts: Record<string, Shape>, moves = true) => check(Object.entries(parts).map(([name, shape]) => ({ name, shape, parts: [] })), undefined, moves).ideas.filter((s) => s.includes("skins of their own"));
+  assert.match(said({ body, ...legs }).join(), /^ForeL, ForeR and 2 more are skins of their own, pushed into body\. .*blend\(radius, body, …\)/);
+  assert.deepEqual(said({ body: blend(0.05, body, join(...Object.values(legs))) }), []);
+  assert.deepEqual(said({ seat: body, ...legs }, false), []);
 });
 
 test("a belly that is shared out to the legs by hand is told when it is drawn out into points, and one left to its bones is not", () => {

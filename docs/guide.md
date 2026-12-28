@@ -411,6 +411,28 @@ What gave earlier figures away, and what to do instead:
   Read it whole before your first figure: a head from `blend`, a can held by `hand` and `reach`, a face that changes in the clip, drops, a plant that wilts, in 14,600 triangles.
 - **Gloss all over.** `.cloth()` and `.skin()` on nearly everything. Only the eyes shine.
 
+Animals. Trunk, neck, head, legs and tail in one `blend`, and one `.follow` with all their bones: the shoulder rolls under the skin, and nobody sees the shapes it began as.
+Legs that are skins of their own, pushed into a body, look like a puppet's. Fur is a wavy outline of that skin, at the cheeks, the chest and the tail, or facets
+all over, and not scales laid on smooth legs.
+
+```ts
+const both = (s: Shape) => join(s, s.flip());
+const leg = (z: number, back: number) => tube([[0.06, 0.5, z], [0.1, 0.3, z + back], [0.1, 0.13, z - back], [0.1, 0.03, z]], [0.1, 0.062, 0.04, 0.045], 20, { smooth: 4 });
+const trunk = tube([[0, 0.5, -0.36], [0, 0.52, -0.2], [0, 0.5, 0.05], [0, 0.53, 0.28]], [0.1, 0.135, 0.14, 0.13], 32, { smooth: 5 });
+const neck = tube([[0, 0.5, 0.22], [0, 0.64, 0.33], [0, 0.78, 0.42]], [0.14, 0.11, 0.1], 28, { smooth: 4 });
+const head = ball(0.145, 32).scale(1.05, 0.9, 1).at(0, 0.83, 0.46);
+const tail = tube([[0, 0.53, -0.32], [0, 0.56, -0.5], [0, 0.46, -0.68], [0, 0.4, -0.84]], [0.05, 0.085, 0.1, 0.012], 24, { smooth: 5 });
+const bones: Record<string, Bone> = { Spine: { from: [0, 0.52, -0.3], to: [0, 0.52, 0.24] }, Neck: { on: "Spine", from: [0, 0.54, 0.26], to: [0, 0.78, 0.42] },
+  Tail: { on: "Spine", from: [0, 0.53, -0.34], to: [0, 0.4, -0.84] } };
+for (const [end, z] of [["Fore", 0.24], ["Hind", -0.26]] as const)
+  for (const [side, x] of [["Left", 0.1], ["Right", -0.1]] as const) {
+    bones[side + end] = { on: "Spine", from: [x, 0.48, z], to: [x, 0.27, z] };
+    bones[`${side + end}Shin`] = { on: side + end, from: [x, 0.27, z], to: [x, 0.03, z] };
+  }
+const fox = blend(0.05, trunk, neck, head, tail, both(leg(0.24, -0.02)), both(leg(-0.26, 0.035)), { triangles: 6000 })
+  .paint(([, y, z]) => (y < 0.2 ? "#4a2c22" : z < -0.74 ? "#fff1dc" : "#d9692b")).skin().follow(Object.keys(bones));   // then muzzle, ears and paws, blended in too
+```
+
 Hands. They end inside the sleeve, 8 hundredths of their size behind the wrist, and take `.skin()`, `.leather()` for gloves, and any colour:
 
 ```ts

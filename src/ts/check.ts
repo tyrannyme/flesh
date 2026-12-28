@@ -91,7 +91,7 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
       const who = p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`;
       const how = p.lean < 0.5 ? "lie in one plane" : `lie nearly in one plane, ${+p.lean.toFixed(1)}° apart,`;
       const by = Math.max(p.half / 400, 0.0005);
-      return `${who} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${by < 0.001 ? `${+by.toFixed(4)} m` : n(by)} or more in or out.`;
+      return `${who} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${+by.toFixed(by < 0.01 ? 4 : 3)} m or more in or out.`;
     }),
     "pairs lie in one plane",
   );
@@ -183,7 +183,7 @@ function apart(all: { name: string; shape: Shape }[]): { part: string; from: str
 }
 
 /** Measures a finished model, and names what looks like a mistake. */
-export function check(parts: Part[], handed = flat(parts).some(({ shape }) => handsIn(shape).length > 0)): Report {
+export function check(parts: Part[], handed = flat(parts).some(({ shape }) => handsIn(shape).length > 0), moves = false): Report {
   const all = flat(parts);
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
@@ -232,6 +232,13 @@ export function check(parts: Part[], handed = flat(parts).some(({ shape }) => ha
   const own = all.map(({ name }) => name.split(".").at(-1)!).filter((name) => /^(hand|glove|fist|mitt|mitten)s?[-_ ]?(l|r|left|right|-?1|0|2)$/i.test(name));
   if (own.length > 1 && !handed)
     ideas.push(`${own[0]} and ${own[1]} are hands of your own making, and people look at hands first. hand(bones, "RightHand", { pose: { hold: 0.016 } }), or hand(0.12, { pose }) without such bones, has a palm, a thumb and fingers that close around what it holds. The guide has more under Figures. Leave claws and paws as they are.`);
+  // An animal whose legs and neck are skins of their own, pushed into the body, shows the shapes it was made of.
+  const limbs = all.filter(({ name, shape }) => /^(?!.*(fur|hair|foot|feet|hoof|paw|claw|nail))(fore|hind|legs?([^a-z]|$)|(front|back|rear|left|right|[lr])[-_ ]?leg|neck|haunch|thigh)/i.test(name.split(".").at(-1)!) && Math.max(...shape.size) > big * 0.1);
+  const mass = (s: Shape) => s.size.reduce((x, y) => x * y);
+  const body = all.reduce((a, b) => (mass(b.shape) > mass(a.shape) ? b : a));
+  const into = limbs.filter((p) => p !== body && between(p.shape.bounds, body.shape.bounds) <= 0);
+  if (moves && !handed && !own.length && into.length > 2)
+    ideas.push(`${into.slice(0, 2).map((p) => p.name).join(", ")} and ${into.length - 2} more are skins of their own, pushed into ${body.name}. On an animal that shows it was put together from shapes: blend(radius, ${body.name}, …) makes them one skin that flows, and .follow([…]) with all their bones bends it as one.`);
   return {
     size,
     ideas,
@@ -333,10 +340,10 @@ export function strays(motion: Moving): string[] {
     if (lasting.length) still ??= new Set(lain(rest).map(pair));
     for (const p of lasting.filter((p) => !still!.has(pair(p))).slice(0, 3))
       said.push(`In the clip ${name}, ${p.a === p.b ? `two pieces of ${p.a}` : `${p.a} and ${p.b}`} press into one plane in two colours or materials, around ${p.at.map((x) => metres(x, size)).join(", ")}, which flickers in a game. Lay them further apart, or let both follow one bone.`);
-    for (const { a, b, out, by, k, at } of through(moments).slice(0, 3)) {
+    for (const { a, b, out, thigh, by, k, at } of through(moments).slice(0, 3)) {
       const [when, where] = [+((long * k) / LOOKS).toFixed(2), at.map((x) => metres(x, size)).join(", ")];
       said.push(out
-        ? `In the clip ${name}, ${a} comes ${n(by)} out through ${b} at ${when} s, around ${where}. Give both the same bones with .follow([…]), make ${a} slimmer there, or leave out what nobody sees.`
+        ? `In the clip ${name}, ${a} comes ${n(by)} out through ${b} at ${when} s, around ${where}. ${thigh ? `Let ${b} go with the thighs too: name both their bones in its .follow([…]), beside its own. Or make it wider there.` : `Give both the same bones with .follow([…]), make ${a} slimmer there, or leave out what nobody sees.`}`
         : `In the clip ${name}, ${a} goes ${n(by)} into ${b} at ${when} s, around ${where}. Hold the limb further off, or make one of them slimmer there.`);
     }
   }
