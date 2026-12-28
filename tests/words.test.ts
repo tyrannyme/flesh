@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as words from "../src/ts/index.ts";
-import { ball, box, curve, drum, finish, join, loft, mesh, random, rock, tube, type Parts, type Point } from "../src/ts/index.ts";
+import { ball, box, curve, drum, finish, join, loft, mesh, random, rock, socket, tube, type Parts, type Point } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { MATERIAL } from "../src/ts/kernel.ts";
 import { unpng } from "../src/ts/png.ts";
 import { askedOf, linear, materials as kinds, type Shape } from "../src/ts/shape.ts";
-import { check, sunkOf, type Sunk, kitOf } from "../src/ts/check.ts";
+import { check, sunkOf, type Sunk, flat, kitOf, sockets } from "../src/ts/check.ts";
 import { pieces } from "../src/ts/picture.ts";
 import { explain } from "../src/ts/help.ts";
 import { partsOf } from "../src/ts/script.ts";
+import { read } from "../src/ts/read.ts";
 
 test("a curve goes through its points, and a smooth tube keeps its thickness", () => {
   const points = [[0, 0, 0], [1, 1, 0], [2, 0, 0]] as const;
@@ -278,4 +279,32 @@ test("paint without a size makes a picture as soon as it asks what a corner can'
   const drawn = (s: Shape) => kinds[s.mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!.image;
   assert.ok(pictured(roof()));
   assert.deepEqual(drawn(roof()), drawn(roof(1024)));
+});
+
+test("without clips a part and a place hang on the part they follow, and nothing moves in the model", () => {
+  const hut = box(1, 1, 1).pivot(0, 0.2, 0).stand();
+  const door = box(0.3, 0.6, 0.1).pivot(-0.15, 0.3, 0).at(0, 0.3, 0.52);
+  const knob = box(0.05, 0.05, 0.05).at(0.1, 0.3, 0.58);
+  const made = (parts: object) => partsOf(parts, "m");
+  const parts = made({ knob: knob.follow("door"), door: door.follow("hut"), hut, socket_lamp: socket([0, 1.2, 0]).follow("hut") });
+  assert.deepEqual(flat(parts).map((p) => p.name), ["hut", "hut.door", "hut.door.knob"]);
+  const { bytes } = glb("m", parts);
+  const nodes = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true)))).nodes as { name: string; translation: number[]; children?: number[] }[];
+  const [body, leaf, lamp] = ["hut", "door", "socket_lamp"].map((n) => nodes.find((x) => x.name === n)!);
+  assert.deepEqual(body!.children!.map((k) => nodes[k]!.name).sort(), ["door", "socket_lamp"]);
+  const near = (a: number[], b: number[]) => a.forEach((x, k) => assert.ok(Math.abs(x - b[k]!) < 1e-6, `${a} is not ${b}`));
+  near(body!.translation, hut.origin as never);
+  near(leaf!.translation, door.origin.map((x, a) => x - hut.origin[a]!));
+  near(lamp!.translation, [0, 1.2 - hut.origin[1], 0]);
+  // Read again, all stands where it was built.
+  const again = flat(read(bytes));
+  for (const [name, shape] of [["hut.door", door], ["hut.door.knob", knob]] as const) near(again.find((p) => p.name === name)!.shape.bounds.low as never, shape.bounds.low as never);
+  assert.deepEqual(sockets(read(bytes)).map((s) => s.name), ["socket_lamp"]);
+  // Two huts with a door each are a kit of two pieces.
+  assert.equal(kitOf(made({ a: hut, b: hut.right(3), doorA: door.follow("a"), doorB: door.right(3).follow("b") }))!.length, 2);
+  // A figure shown without its bones stays as it was, and what can't be is said.
+  assert.deepEqual(flat(made({ hut, hat: knob.follow("Head") })).map((p) => p.name), ["hut", "hat"]);
+  assert.throws(() => made({ hut, lamp: socket([0, 1, 0]).follow("Head") }), /lamp follows "Head", but no part has that name, and nothing moves here/);
+  assert.throws(() => made({ hut: hut.follow("door"), door: door.follow("hut") }), /follows .*, which follows/);
+  assert.throws(() => made({ a: { post: hut }, b: { post: hut.right(2) }, door: door.follow("post") }), /2 parts have that name\. Say which: "a\.post", "b\.post"/);
 });

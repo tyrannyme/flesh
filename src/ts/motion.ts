@@ -301,6 +301,13 @@ function empty(data: Float64Array): boolean {
 }
 
 /** What a shape carries for bones and morphs, by name, and the shape without it. */
+/** The one thing that carries a whole shape, as `door.follow("hut")` says it. */
+export function carrierOf(shape: Shape): string | undefined {
+  const { bones, chains } = unpacked(shape);
+  const [only] = bones;
+  return bones.size === 1 && !chains.size && only![1].every((x) => x === 1) ? only![0] : undefined;
+}
+
 function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Array>; chains: Map<string, Float64Array>; morphs: Map<string, Float64Array>; eye?: Float64Array } {
   const [bones, chains, morphs, bare] = [new Map<string, Float64Array>(), new Map<string, Float64Array>(), new Map<string, Float64Array>(), [] as Layer[]];
   let eye: Float64Array | undefined;

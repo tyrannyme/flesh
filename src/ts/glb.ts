@@ -100,18 +100,23 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
     if (named.has(part)) throw new Error(`${who} moves "${part}", but two parts have that name. Give each its own, or say which by its path, as in "arm.hand".`);
     throw new Error(`${who} moves "${part}", which is no part of the model. Parts: ${[...named.keys()].slice(0, 12).join(", ")}.`);
   };
-  const node = (part: Part, above: Matrix, group: string): number => {
+  // `base` is where the part stands that it hangs on, if both were built where they are in the model.
+  const node = (part: Part, above: Matrix, group: string, base: Point = [0, 0, 0]): number => {
     const at = nodes.push({}) - 1;
     const rigged = part.skeleton !== undefined;
     if (rigged && part.place) throw new Error(`"${part.name}" is bent by a skeleton, so it stands in the model and takes no place of its own.`);
     const made: Record<string, unknown> = { name: part.name };
     const { at: to = [0, 0, 0], turn = [0, 0, 0, 1], scale = [1, 1, 1] } = part.place ?? {};
-    if (to.some((x) => x)) made["translation"] = to.map(round);
+    const off = to.map((x, a) => x - base[a]!);
+    if (off.some((x) => x)) made["translation"] = off.map(round);
+    // What hangs on a shape that was built where it is was built where it is, too.
+    const from: Point = part.place || rigged ? [0, 0, 0] : part.shape ? part.shape.origin : base;
     if (turn[3] !== 1) made["rotation"] = turn.map(round);
     if (scale.some((x) => x !== 1)) made["scale"] = scale.map(round);
     if (part.shape && part.shape.mesh.corners.length) {
       const [ox, oy, oz] = part.place || rigged ? [0, 0, 0] : part.shape.origin;
-      if (ox || oy || oz) made["translation"] = [ox, oy, oz].map(round);
+      const away = [ox - base[0], oy - base[1], oz - base[2]];
+      if (!part.place && !rigged && away.some((x) => x)) made["translation"] = away.map(round);
       const shape = part.shape.at(-ox, -oy, -oz);
       const grid = !packed ? undefined : bent.get(part.skeleton ?? "") ?? steps([{ shape: part.shape, from: [ox, oy, oz] }]);
       const own = shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0];
@@ -201,7 +206,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
     named.set(part.name, named.has(part.name) ? undefined : { at, rest, part });
     const path = group + part.name;
     if (group) paths.set(path, paths.has(path) ? undefined : { at, rest, part });
-    const inside = [...(holds.has(at) ? [holds.get(at)!] : []), ...part.parts.map((p) => node(p, rest, `${path}.`))];
+    const inside = [...(holds.has(at) ? [holds.get(at)!] : []), ...part.parts.map((p) => node(p, rest, `${path}.`, from))];
     if (inside.length) made["children"] = inside;
     nodes[at] = made;
     return at;
