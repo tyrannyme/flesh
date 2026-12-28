@@ -150,8 +150,10 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
       known.area += area;
       if (area > known.most) Object.assign(known, { most: area, at, lean });
     }
-    // Fewer than three points, or less area than three of them stand for, is a sliver along an edge.
-    return [...pairs.values()].filter((p) => p.points >= 3 || p.area > (half * 0.01) ** 2 * 3).sort((p, q) => q.area - p.area);
+    // Fewer than three points, or less area than three of them stand for, is a sliver along an edge. Where the two lean, CatKit's checks
+    // sample the finished file a little differently and may find one more, so two are enough.
+    const enough = (p: Flush) => (p.lean > 0.5 ? 2 : 3);
+    return [...pairs.values()].filter((p) => p.points >= enough(p) || p.area > (half * 0.01) ** 2 * enough(p)).sort((p, q) => q.area - p.area);
   };
   // Pictures are large, and few models have two faces in one plane. So the first look is without.
   const first = found(ask(pictures.map(() => Int32Array.of(0, 0, 3))));

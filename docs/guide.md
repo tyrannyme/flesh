@@ -224,7 +224,7 @@ Say it for every part, right after its colour. One word sets how it shines, and 
 | `.leather()` | pebbles and creases, shiny where hands rubbed it |
 | `.cloth()` | a weave, soft and without shine |
 | `.glaze()` | pottery, enamel, varnish, fruit, a wet mushroom: shiny, deeper in hollows |
-| `.skin()` | faces, fur and whatever is alive: soft, warm in the shade, never dirty. Keep shine for eyes and a wet nose: `.glaze()` |
+| `.skin()` | faces, fur, feathers and whatever is alive: soft, warm in the shade, never dirty. A `.rough(0.4)` in its place makes a plastic toy of it. Keep shine for eyes and a wet nose: `.glaze()` |
 | `.bark()` | a living trunk, branch or root: furrows along it and no shine. `.wood()` is for what was sawn or carved |
 | `.leaf()` | leaves, grass, petals: soft, each piece a little warmer or cooler than the next, with a rib and faint veins |
 | none of them | plain: painted, plastic, bone, paper |
