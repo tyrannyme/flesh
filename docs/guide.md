@@ -407,6 +407,10 @@ Only when the brief asks for a body that no one has, as a horror game may, decla
 why: "the neck snaps round" } } } }`, or `unnatural: { LeftHand: "sewn on backwards" }` beside `bones` for all the time, or `unnatural: "a thing with no bones"` for the
 whole figure. The rest is still checked, and the build lists what was declared. Never use it to get past the error: mend the pose.
 
+**What hangs in a hand hangs straight down.** Give a lantern, a bucket or a bag a bone of its own in the grip, `Lantern: { on: "RightHand", from: grip, to: below }` beside those of `person`, and
+`carry(bones, "Lantern", { poses })` keeps it upright whatever the arm does. `poses` are all of the figure's, `swing: [6 * Math.sin(2 * Math.PI * t), 0, 0]` lets it swing.
+`{ at: hip, turn: [0, 20, 0] }` takes it to a place instead and says how it stands there: a helmet that is worn in one clip and held under the arm in the next.
+
 `reach(bones, "LeftFoot", place, { poses })` bends the limb so that the foot or hand is at `place`, whatever its length. `poses` says what the
 bones above do then. So clips written once fit every figure. Put them in a file that all of them import:
 

@@ -6,8 +6,8 @@ import test from "node:test";
 import { strays } from "../src/ts/check.ts";
 import { glb } from "../src/ts/glb.ts";
 import { load } from "../src/ts/kernel.ts";
-import { moving, type Moves } from "../src/ts/motion.ts";
-import { person, reach, whereIs } from "../src/ts/person.ts";
+import { moving, type Moves, type Pose } from "../src/ts/motion.ts";
+import { carry, person, reach, whereIs } from "../src/ts/person.ts";
 import { open } from "../src/ts/read.ts";
 import { box, join, tube, type Point } from "../src/ts/shape.ts";
 
@@ -83,13 +83,38 @@ test("a loop whose seconds don't divide evenly still ends once", () => {
   glb("model", m.parts, m);
 });
 
+const close = (a: Point, b: Point) => a.forEach((x, k) => assert.ok(Math.abs(x - b[k]!) < 1e-9, `${a} is not ${b}`));
+
 test("whereIs follows a bone and all that carries it", () => {
   const top: Point = [0, 1, 0];
-  const close = (a: Point, b: Point) => a.forEach((x, k) => assert.ok(Math.abs(x - b[k]!) < 1e-9, `${a} is not ${b}`));
   close(whereIs(bones, "Head", top), top);
   const [, y] = bones.Hips.from;
   close(whereIs(bones, "Head", top, { Hips: { move: [0, 0, 0.1], turn: [90, 0, 0] } }), [0, y, 0.1 + 1 - y]);
   // Where a hand was sent, it is.
   close(whereIs(bones, "LeftHand", bones.LeftHand.from, reach(bones, "LeftHand", [0.2, 0.5, 0.15])), [0.2, 0.5, 0.15]);
   assert.throws(() => whereIs(bones, "Tail", top), /there is no bone "Tail"/);
+});
+
+test("what is carried hangs straight down whatever the arm does, and goes where it is told", () => {
+  const body = person(1.7);
+  const grip: Point = [-0.8, body.RightHand.from[1] - 0.03, 0.01];
+  const below: Point = [grip[0], grip[1] - 0.3, grip[2]];
+  const bones = { ...body, Lantern: { on: "RightHand", from: grip, to: below } };
+  const arm = { Spine: { turn: [10, 20, -5] }, ...reach(bones, "RightHand", [-0.3, 1, 0.3], { poses: { Spine: { turn: [10, 20, -5] } }, palm: [0.3, -0.5, 1], fingers: [0, 1, 0.4] }) } as Record<string, Pose>;
+  const now = (poses: Record<string, Pose>, place = below) => whereIs(bones, "Lantern", place, poses);
+  const held = whereIs(bones, "RightHand", grip, arm);
+  assert.ok(Math.abs(now(arm)[1] - held[1] + 0.3) > 0.1, "left alone it would tip");
+  const hung = { ...arm, ...carry(bones, "Lantern", { poses: arm }) };
+  close(now(hung, grip), held);
+  close(now(hung), [held[0], held[1] - 0.3, held[2]]);
+  // A quarter turn around x takes what is below to the back.
+  close(now({ ...arm, ...carry(bones, "Lantern", { poses: arm, swing: [90, 0, 0] }) }), [held[0], held[1], held[2] - 0.3]);
+  const put = { ...arm, ...carry(bones, "Lantern", { poses: arm, at: [0.2, 0.9, 0.1], turn: [0, 0, 0] }) };
+  close(now(put, grip), [0.2, 0.9, 0.1]);
+  close(now(put, [grip[0] + 0.1, grip[1], grip[2]]), [0.3, 0.9, 0.1]);
+  // Even from a hand that is upside down.
+  const over = { RightHand: { turn: [180, 0, 0] } } as Record<string, Pose>;
+  const from = whereIs(bones, "RightHand", grip, over);
+  close(now({ ...over, ...carry(bones, "Lantern", { poses: over }) }), [from[0], from[1] - 0.3, from[2]]);
+  assert.throws(() => carry(body, "Lantern"), /no bone "Lantern".*on: "RightHand"/);
 });

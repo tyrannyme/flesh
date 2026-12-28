@@ -137,6 +137,32 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
   return { [topName]: pose(after(undo(looks), upper)), [lowName]: pose(after(undo(upper), forearm)), [tip]: pose(after(undo(forearm), hand)) };
 }
 
+/**
+ * The pose of a bone that is carried and keeps its own way up: a lantern or a bucket in a hand hangs straight down whatever the arm does.
+ * `carry(bones, "Lantern", { poses })`, where `poses` are those of all that carries it. It goes around with what carries it, and only
+ * doesn't tip. `swing` tips it by degrees around x, y and z of the world. `turn` says instead how it stands in the world, by degrees from how
+ * it was made, and `at` where its joint is, for what is taken elsewhere: a helmet that is worn and then held against the hip.
+ */
+export function carry(bones: { [name: string]: Bone }, name: string, { poses = {}, at, turn, swing }: { poses?: { [bone: string]: Pose }; at?: Point; turn?: Point; swing?: Point } = {}): { [bone: string]: Pose } {
+  const bone = bones[name];
+  if (!bone) throw new Error(`carry: there is no bone "${name}". Give what is carried a bone of its own on what carries it: Lantern: { on: "RightHand", from: grip, to: below }.`);
+  const from = bone.from ?? (bone.on === undefined ? undefined : bones[bone.on]?.to);
+  if (!from) throw new Error(`carry: the bone ${name} needs a from: [x, y, z], where it hangs.`);
+  for (const [what, p] of Object.entries({ at, turn, swing })) if (p && !(p.length === 3 && p.every(Number.isFinite))) throw new Error(`carry: ${what} is ${JSON.stringify(p)}. Write [x, y, z].`);
+  const { stands, looks, above } = carrying("carry", bones, bone.on, poses);
+  const start = plus(stands, spun(looks, plus(from, above, -1)));
+  const own = turn ? turned(turn) : after(level(spun(looks, [0, 1, 0]), spun(looks, [1, 0, 0])), looks);
+  return { [name]: { ...(at && { move: spun(undo(looks), plus(at, start, -1)) }), turn: [after(undo(looks), swing ? after(turned(swing), own) : own)] } };
+}
+
+/** The least turn that brings what points `up` upright again. One that is upside down turns around `side`. */
+function level(up: Point, side: Point): Turn {
+  const axis: Point = up[1] < -0.999999 ? side : cross(up, [0, 1, 0]);
+  const w = up[1] < -0.999999 ? 0 : 1 + up[1];
+  const size = Math.sqrt(dot(axis, axis) + w * w);
+  return [axis[0] / size, axis[1] / size, axis[2] / size, w / size];
+}
+
 /** Where a bone starts and how it is turned, when it and those above it do this. `above` is where it starts as it was made. */
 function carrying(who: string, bones: { [name: string]: Bone }, last: string | undefined, poses: { [bone: string]: Pose }): { stands: Point; looks: Turn; above: Point } {
   let [stands, looks, above]: [Point, Turn, Point] = [[0, 0, 0], STILL, [0, 0, 0]];
