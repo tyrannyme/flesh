@@ -88,7 +88,7 @@ test("a lock is one closed solid with a pointed end", () => {
 });
 
 test("no lock is inside out, however wild they are", () => {
-  const made = hair(human({ tall: 1.7, sex: "woman", age: 22, ideal: 0.9, face: { headRound: 0.4 } }).skin, { style: "short", bangs: "side", parting: "none", volume: 0.05, locks: 16, loose: 10, ragged: 0.8 });
+  const made = hair(human({ tall: 1.7, sex: "woman", age: 22, from: { africa: 0.4, europe: 0.3, asia: 0.3 }, ideal: 0.9, weight: 0.34, face: { eyeSize: 1, eyeOpen: 0.7, headRound: 0.4, chinPointed: 0.4, noseWidth: -0.4, noseUp: 0.3, lowerLip: 0.3 }, build: { handSize: 0.3, footSize: 0.3, neckLength: 0.2 }, mood: { smile: 0.25 } }).skin, { style: "short", shine: "#7d5fb0", bangs: "side", parting: "none", volume: 0.05, locks: 16, loose: 10, ragged: 0.8 });
   assert.deepEqual(check([{ name: "hairs", shape: made, parts: [] }]).notes.filter((n) => /inside out/.test(n)), []);
 });
 
