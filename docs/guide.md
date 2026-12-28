@@ -495,6 +495,8 @@ const cape = tube([[0, neck + 0.03, -0.01], [0, neck - 0.06, -0.02], [0, 1, -0.0
   calm places between them.
 - **Show how it is made, once.** The few fittings that explain it: a hinge pin, a latch and its catch, a lip where a lid sits. Leave the
   rest out.
+- **Hollow where something goes in.** A helmet has room for a head and is open below, a cup, a hat and a chest are open too. Cut the inside out, and
+  look into it from below or above.
 - **Nobody should count the balls and boxes it began as.** Where pieces describe one form, make them one: a foot is a single soft
   shape with two lines for its toes, not a ball with three balls on it. Push forms out with `.move`, or let them flow together with `blend`.
 - **One way of shading for the whole model.** Smooth, with crisp edges only where something was cut, folded or put together, or all of it in facets.
