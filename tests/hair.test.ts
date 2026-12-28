@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ball, blend, hair, human, join, lock, moving, person, tube, type Hair, type Point, type Shape } from "../src/ts/index.ts";
+import { ball, blend, hair, human, join, lock, mesh, moving, person, tube, type Hair, type Point, type Shape } from "../src/ts/index.ts";
 import { check } from "../src/ts/check.ts";
 import { Solids } from "../src/ts/inside.ts";
 
@@ -106,4 +106,17 @@ test("what it can't do it says, with what to write instead", () => {
   assert.throws(() => hair("head" as never), /say what it grows on/);
   assert.throws(() => lock([[0, 0, 0]]), /two or more points/);
   assert.throws(() => lock([[0, 0, 0], [0, 1, 0]], { wide: 0 }), /wide is 0/);
+});
+
+test("long locks fall over the shoulders of a head away from the origin", () => {
+  const skull = ball(0.12, 16);
+  const centre = hair(skull);
+  const beside = hair(skull.right(1)).left(1);
+  for (const end of ["low", "high"] as const)
+    assert.ok(Math.abs(centre.bounds[end][0] - beside.bounds[end][0]) < 0.005);
+});
+
+test("hair needs a surface and a lock needs a direction across its path", () => {
+  assert.throws(() => hair(mesh([], [])), /hair: .*no faces/);
+  assert.throws(() => lock([[0, 0, 0], [0, 0, 1]], { up: [0, 0, 1] }), /lock: .*up.*across/);
 });

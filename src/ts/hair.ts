@@ -438,6 +438,7 @@ export function hair(skull: Shape, options: Hair = {}): Shape {
   const over = options.over === undefined ? [] : options.over instanceof Shape ? [options.over] : options.over;
   if (!Array.isArray(over) || !over.every((s) => s instanceof Shape)) throw new Error("hair: over takes the shapes it falls over, as in over: body, or over: [body, collar].");
   const solids = new Solids([skull.mesh, ...over.map((s) => s.mesh)]);
+  if (!skull.mesh.corners.length) throw new Error("hair: the head has no faces. Give it a solid shape, such as ball(0.12).");
   const head = new Skull(skull, new Solids([skull.mesh]));
   const D = head.deep;
   const within = (what: string, x: number, low: number, high: number, why = "") => {
@@ -654,7 +655,7 @@ export function hair(skull: Shape, options: Hair = {}): Shape {
           const around = a + ((b - a) * i) / (lines - 1);
           const s = ease((around - FACE) / (130 - FACE));
           const aim = slide > 0 ? D * (0.3 + (0.26 * (around - a)) / (b - a)) : (D * 0.62 * (180 - around)) / (180 - a);
-          return fall(part(s, side), toward(side * around, 90), far, { ...(style === "long" && { aim: side * aim }), off: off(around), tuck: style === "bob" ? 0.12 : 0.16, curl: style === "bob" ? 0.75 : 0, side: slide, clear });
+          return fall(part(s, side), toward(side * around, 90), far, { ...(style === "long" && { aim: head.middle[0] + side * aim }), off: off(around), tuck: style === "bob" ? 0.12 : 0.16, curl: style === "bob" ? 0.75 : 0, side: slide, clear });
         });
         const sheet = new Sheet(combed(paths, far, clear), far, outside);
         // All end at one height, however far they came.
@@ -919,7 +920,9 @@ export function lock(points: readonly Point[], options: Lock = {}): Shape {
     const down = unit(plus(line[Math.min(k + 1, steps)]!, line[Math.max(k - 1, 0)]!, -1));
     const guess = solids ? solids.beside(p).out : up ? unit(up as Point) : k ? last : Math.abs(down[1]) < 0.8 ? ([0, 1, 0] as Point) : ([0, 0, 1] as Point);
     const flat = plus(guess, down, -dot(guess, down));
-    return (last = length(flat) > 0.05 ? unit(flat) : unit(plus(last, down, -dot(last, down))));
+    const across = length(flat) > 0.05 ? flat : plus(last, down, -dot(last, down));
+    if (!(length(across) > 1e-9)) throw new Error("lock: up points along the lock. Give it a direction across the lock or leave it out.");
+    return (last = unit(across));
   });
   const get = (list: Point[], t: number) => { const x = clamp(t) * steps, k = Math.min(Math.floor(x), steps - 1); return between(list[k]!, list[k + 1]!, x - k); };
   const [root, tip] = pairOf(color);
