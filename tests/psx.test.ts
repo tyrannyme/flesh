@@ -65,3 +65,15 @@ test("--psx draws coarse pixels, and the model in fog", () => {
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test("fog takes a distance in metres, including fractions", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flesh-"));
+  try {
+    fs.writeFileSync(path.join(dir, "coin.ts"), 'import { ball } from "flesh";\nexport default ball(0.01).stand();\n');
+    const draw = (fog: string) => spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), "coin.ts", "--psx", fog], { cwd: dir, encoding: "utf8" });
+    assert.match(draw("#204060,3.5").stdout, /seen from 0.42, 0.98, 1.75 m/);
+    for (const fog of ["#204060,0", "#204060,x", "#20406"]) assert.match(draw(fog).stderr, /--psx.*metres/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});

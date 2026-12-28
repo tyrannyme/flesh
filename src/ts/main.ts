@@ -14,7 +14,7 @@ const closes: string[] = [];
 for (let at = 0; (at = args.indexOf("--close")) >= 0; ) closes.push(args.splice(at, 2)[1] ?? "");
 // `--psx` may say the fog: `--psx "#22302f,30"`, its colour and how far one sees.
 const psx = args.indexOf("--psx");
-if (psx >= 0) values["--psx"] = /^#[0-9a-f]{3,6}\b|^,?\d+$/i.test(args[psx + 1] ?? "") ? args.splice(psx, 2)[1]! : (args.splice(psx, 1), "");
+if (psx >= 0) values["--psx"] = /^#|^,?-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(args[psx + 1] ?? "") ? args.splice(psx, 2)[1]! : (args.splice(psx, 1), "");
 for (const flag of ["--only", "--at", "--from", "--beside"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
@@ -97,6 +97,12 @@ try {
   const done = /\.glb$/i.test(file);
   const [light, packed, unsigned] = ["--web", "--packed", "--unsigned"].map((a) => args.includes(a));
   if (done && (light || packed || unsigned)) throw new Error(`${light ? "--web" : packed ? "--packed" : "--unsigned"} says how the model of a script is written, and this one is finished. Build it from its script again.`);
+  const mist = values["--psx"];
+  const [tone, distance] = mist?.startsWith("#") || mist?.startsWith(",") ? mist.split(",", 2) : ["", mist];
+  const fog = mist === undefined ? "" : tone || "#22302f";
+  const sight = Number(distance || 30);
+  if ((tone && !/^#[a-f0-9]{3}(?:[a-f0-9]{3})?$/i.test(tone)) || (mist && (mist.split(",").length > 2 || distance === "")) || !(sight > 0 && Number.isFinite(sight)))
+    throw new Error('--psx takes a colour and a distance above 0 in metres, as in --psx "#22302f,30".');
   const { name, parts: still, motion, web, sunk } = done ? { name: path.basename(file, path.extname(file)), parts: read(fs.readFileSync(file)), motion: undefined, web: {}, sunk: 0 } : await run(file);
   const { bytes, triangles, smaller, flat: bare } = glb(name, motion?.parts ?? still, motion, { ...(light ? { web } : {}), packed, unsigned });
   // The pictures show what the file holds.
@@ -105,7 +111,6 @@ try {
   const kit = kitOf(seen);
   const { size, parts: list, notes, ideas } = check(still, motion?.handed || !!motion?.body || undefined, !!motion, sunk);
   const big = Math.max(...size);
-  const [fog = "", sight = ""] = values["--psx"] === undefined ? [] : [/#\w+/.exec(values["--psx"])?.[0] ?? "#22302f", /(?:^|,)(\d+)$/.exec(values["--psx"])?.[1] ?? "30"];
   const room = fog ? foggy(fog) : args.includes("--dark") ? night(big) : {};
   const shown = (one: { width: number; height: number; rgb: Uint8Array }) => png(fog ? coarse(one, fog) : one);
   const image = shown(kit ? pieces(kit, room) : picture(seen, room));
@@ -144,7 +149,7 @@ try {
   for (const c of ready) console.log(`  clip ${c.name}  ${metres(c.long)} s${told(c)}`);
   const drawn = [`${to}.png${kit ? `  each piece from the front, then from the back: ${kit.map((p) => p.name).join(", ")}` : ""}`];
   if (fog) {
-    const { far, ...one } = inFog(seen, fog, Number(sight));
+    const { far, ...one } = inFog(seen, fog, sight);
     fs.writeFileSync(`${to}-fog.png`, png(one));
     drawn.push(`${to}-fog.png  in fog, seen from ${far.map((d) => metres(d)).join(", ")} m`);
   }
