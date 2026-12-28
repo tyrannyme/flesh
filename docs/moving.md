@@ -82,8 +82,6 @@ outside the square.
 
 ## What goes wrong
 
-- If `--beside` finds a gap across a notch in a flat face, try `.triangulate()` on the part before comparing. A triangle
-  fan from the first corner can run across the notch.
 - A close match in size can hide a loose pin or two faces in one plane. Check the warnings and look at the joint with
   `--close`. Check a moving joint through the clip with `--at`.
 - A script that fixes Blender's own trouble: applying transforms, cleaning doubles, recalculating normals, linking to a

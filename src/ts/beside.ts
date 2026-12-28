@@ -20,18 +20,17 @@ export function both(a: Part[], b: Part[], from?: Point[]): { width: number; hei
 
 /** Places spread evenly over a surface, the same ones every time. */
 function spread(s: Shape, count: number): Point[] {
-  const { co, starts, corners } = s.mesh;
+  const { co, starts, corners } = s.triangulate().mesh;
   const at = (c: number): Point => [co[corners[c]! * 3]!, co[corners[c]! * 3 + 1]!, co[corners[c]! * 3 + 2]!];
   const three: [Point, Point, Point, number][] = [];
   let all = 0;
-  for (let f = 0; f + 1 < starts.length; f++)
-    for (let c = starts[f]! + 1; c + 1 < starts[f + 1]!; c++) {
-      const [p, q, r] = [at(starts[f]!), at(c), at(c + 1)];
-      const [u, v] = [[0, 1, 2].map((k) => q[k]! - p[k]!), [0, 1, 2].map((k) => r[k]! - p[k]!)] as [number[], number[]];
-      const area = Math.hypot(u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!) / 2;
-      three.push([p, q, r, area]);
-      all += area;
-    }
+  for (let f = 0; f + 1 < starts.length; f++) {
+    const [p, q, r] = [at(starts[f]!), at(starts[f]! + 1), at(starts[f]! + 2)];
+    const [u, v] = [[0, 1, 2].map((k) => q[k]! - p[k]!), [0, 1, 2].map((k) => r[k]! - p[k]!)] as [number[], number[]];
+    const area = Math.hypot(u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!) / 2;
+    three.push([p, q, r, area]);
+    all += area;
+  }
   const out: Point[] = [];
   let left = 0.5;
   for (const [p, q, r, area] of three)
@@ -44,8 +43,8 @@ function spread(s: Shape, count: number): Point[] {
   return out;
 }
 
-/** How a model differs from another, in lines to read. */
-export function differs(mine: Part[], other: Part[], name: string): string[] {
+/** How a model differs from another, in lines to read. `joints` are the bones that mine has in its file. */
+export function differs(mine: Part[], other: Part[], name: string, joints: readonly string[] = []): string[] {
   const [a, b] = [whole(mine), whole(other)];
   const big = Math.max(...b.size);
   const m = (x: number) => metres(x, big);
@@ -63,6 +62,7 @@ export function differs(mine: Part[], other: Part[], name: string): string[] {
   lines.push(say("its surface has yours", off(b, a), "What it has and you don't is up to"));
   lines.push(say("yours has its surface", off(a, b), "What you have and it doesn't is up to"));
   const [mineNames, names] = [flat(mine), flat(other)].map((l) => new Set(l.flatMap((p) => p.name.split(".")))) as [Set<string>, Set<string>];
+  for (const path of joints) for (const n of path.split(".")) mineNames.add(n);
   const gone = [...names].filter((n) => !mineNames.has(n));
   if (gone.length) lines.push(`  parts it has and you don't: ${gone.slice(0, 12).join(", ")}${gone.length > 12 ? ` and ${gone.length - 12} more` : ""}`);
   return lines;

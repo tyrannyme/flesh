@@ -24,7 +24,7 @@ function whole<T extends Shape | Parts>(model: T, change: (all: Shape, cards?: S
     for (const [k, v] of Object.entries(x)) walk(v, name ? `${name}.${k}` : k);
   };
   walk(model, "");
-  if (all.length === 0) throw new Error("paint: there is no shape in this model.");
+  if (!all.some((s) => s.mesh.corners.length)) throw new Error("paint: there is no shape with a face in this model.");
   // What a finished file has around it stays as it is.
   const split = all.map((s) => {
     const { rest, those: lines } = parted(s, (m) => !!m.line || aside(m));

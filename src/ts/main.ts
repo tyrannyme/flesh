@@ -137,7 +137,7 @@ try {
   }
   {
     const from = done ? open(fs.readFileSync(file)) : undefined;
-    const places = sockets(from?.parts ?? motion?.parts ?? still, (from?.skeletons ?? motion?.skeletons ?? []).flatMap((s) => s.bones));
+    const places = sockets(from?.parts ?? motion?.parts ?? still, [...(from?.skeletons ?? []).flatMap((s) => s.bones), ...(motion?.joints ?? [])]);
     if (places.length) console.log(`  sockets ${places.slice(0, 12).map((p) => `${p.name} at ${p.at.map((x) => metres(x, big)).join(", ")}`).join("; ")}${places.length > 12 ? ` and ${places.length - 12} more` : ""}`);
   }
   const told = (c: Clip) => `${c.loop ? ", looping" : ""}${c.speed === undefined ? "" : `, at ${metres(c.speed)} m/s`}${c.layer === undefined ? "" : `, layer ${c.layer}`}`;
@@ -236,7 +236,7 @@ try {
     const theirs = read(fs.readFileSync(old));
     fs.writeFileSync(`${to}-beside.png`, png(both(still, theirs)));
     drawn.push(`${to}-beside.png  yours above, ${path.basename(old)} below`);
-    for (const line of differs(still, theirs, path.basename(old))) console.log(line);
+    for (const line of differs(still, theirs, path.basename(old), motion?.joints)) console.log(line);
   }
   for (const line of motion?.meant ?? []) console.log(`~ unnatural on purpose: ${line}`);
   for (const note of [...notes, ...(motion ? [...motion.notes, ...strays(motion)] : [])]) console.log(`! ${note}`);

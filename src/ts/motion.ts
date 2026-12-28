@@ -209,6 +209,10 @@ export class Moving {
   }
   /** Where each part of the model is among the parts of the file. */
   went = new Map<string, string>();
+  /** Where each bone is among the parts of the file. */
+  get joints(): string[] {
+    return [...this.went].flatMap(([name, path]) => (name.startsWith("\0") ? [path] : []));
+  }
   /** The parts and groups that fly free on purpose. */
   loose: readonly string[] = [];
   /** The clips that leave the ground on purpose. */
