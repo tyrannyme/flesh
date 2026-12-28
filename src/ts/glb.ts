@@ -1,6 +1,7 @@
-import { call, op } from "./kernel.ts";
+import { call, MATERIAL, MORPH, op } from "./kernel.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton } from "./rig.ts";
 import { materials, type Point, type Shape, type Texture } from "./shape.ts";
+import { halved, shows, type Web } from "./web.ts";
 
 /** One part of a model: a shape, or parts of its own. */
 export interface Part {
@@ -31,8 +32,32 @@ const round = (x: number) => Math.fround(x);
 /** How far from the origin a model may reach, in metres. */
 const FAR = 1e6;
 
-/** The finished model as a binary glTF file. */
-export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}): { bytes: Uint8Array; triangles: number } {
+/** Where whole numbers of 16 bits begin and how far apart they are, to hold the points of some shapes that stand around `from`, and all their
+ * morphs. The step is a power of two, so that no place is rounded twice. */
+function steps(shapes: { shape: Shape; from: Point }[]): { middle: Point; step: number } {
+  const [low, high] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+  let reach = 0;
+  for (const { shape, from } of shapes) {
+    for (let a = 0; a < 3; a++) (low[a] = Math.min(low[a]!, shape.bounds.low[a]! - from[a]!)), (high[a] = Math.max(high[a]!, shape.bounds.high[a]! - from[a]!));
+    for (const x of shape.mesh.layers.find((l) => l.id === MORPH)?.data ?? []) reach = Math.max(reach, Math.abs(x));
+  }
+  for (let a = 0; a < 3; a++) reach = Math.max(reach, (high[a]! - low[a]!) / 2);
+  let step = 2 ** -40;
+  // One step is left over at each end, for the middle is rounded too.
+  while (step * 32766 < reach) step *= 2;
+  return { middle: low.map((l, a) => round(Math.round((l + high[a]!) / 2 / step) * step)) as unknown as Point, step };
+}
+
+/** What a file is written for, besides holding the model. */
+export interface Meant {
+  /** Smaller pictures, and no bumps that hardly show, but for what this says. */
+  web?: Web;
+  /** Whole numbers instead of floats, for programs that know KHR_mesh_quantization. */
+  packed?: boolean;
+}
+
+/** The finished model as a binary glTF file. `smaller` says which widths were halved, and `flat` which materials lost their bumps. */
+export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}, { web, packed = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
   const views: object[] = [];
   const accessors: object[] = [];
   const chunks: Uint8Array[] = [];
@@ -41,13 +66,21 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
   const used = new Map<number, number>();
   const meshes: object[] = [];
   const nodes: object[] = [];
-  const store = (bytes: Uint8Array, target?: number) => {
-    views.push({ buffer: 0, byteOffset: size, byteLength: bytes.length, ...(target ? { target } : {}) });
+  const store = (bytes: Uint8Array, target?: number, stride?: number) => {
+    views.push({ buffer: 0, byteOffset: size, byteLength: bytes.length, ...(stride ? { byteStride: stride } : {}), ...(target ? { target } : {}) });
     chunks.push(bytes, new Uint8Array(-bytes.length & 3));
     size += (bytes.length + 3) & ~3;
     return views.length - 1;
   };
-  const accessor = (bytes: Uint8Array, more: object, target?: number) => accessors.push({ bufferView: store(bytes, target), ...more }) - 1;
+  const accessor = (bytes: Uint8Array, more: object, target?: number, stride?: number) => accessors.push({ bufferView: store(bytes, target, stride), ...more }) - 1;
+  // Shapes that one skeleton bends share its bones' numbers, so they share their steps.
+  const every = (ps: Part[]): Part[] => ps.flatMap((p) => [p, ...every(p.parts)]);
+  const bent = new Map(!packed ? [] : skeletons.flatMap((s) => {
+    const shapes = every(parts).flatMap((p) => (p.skeleton === s.name && p.shape?.mesh.corners.length ? [{ shape: p.shape, from: [0, 0, 0] as const }] : []));
+    return shapes.length ? [[s.name, steps(shapes)] as const] : [];
+  }));
+  // Where the shape of a part that has morphs lies, when it has a node of its own.
+  const holds = new Map<number, number>();
   // Parts by path, such as `arm.hand`, and by name, for bones and clips: undefined when two share it.
   const paths = new Map<string, { at: number; rest: Matrix; part: Part } | undefined>();
   const named = new Map<string, { at: number; rest: Matrix; part: Part } | undefined>();
@@ -70,25 +103,30 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
       const [ox, oy, oz] = part.place || rigged ? [0, 0, 0] : part.shape.origin;
       if (ox || oy || oz) made["translation"] = [ox, oy, oz].map(round);
       const shape = part.shape.at(-ox, -oy, -oz);
-      const r = call(op.export, [], [], [shape.mesh]);
+      const grid = !packed ? undefined : bent.get(part.skeleton ?? "") ?? steps([{ shape: part.shape, from: [ox, oy, oz] }]);
+      const own = shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0];
+      // Pixels that show end in one place exactly.
+      const exact = grid !== undefined && [...new Set(own)].some((k) => materials[k]!.image?.hard);
+      const r = call(op.export, [...(grid?.middle ?? [0, 0, 0]), grid?.step ?? 0], [exact ? 1 : 0], [shape.mesh]);
       const [verts, runs, colors, uvs] = [r.int(), r.int(), r.int(), r.int()] as const;
       let from = 0;
       const take = (n: number) => r.bytes.subarray(from, (from += n));
-      const points = (bytes: Uint8Array, more: object) => accessor(bytes, { count: verts, ...more }, 34962);
-      const places = take(verts * 12);
-      const [low, high] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
-      new Float32Array(places.slice().buffer).forEach((x, k) => {
+      const points = (bytes: Uint8Array, more: object, stride?: number) => accessor(bytes, { count: verts, ...more }, 34962, stride);
+      for (const [k, x] of [...part.shape.bounds.low, ...part.shape.bounds.high].entries())
         // A 32-bit number is no finer than 6 cm there.
         if (!(Math.abs(x) <= FAR)) throw new Error(`"${part.name}" has a point ${Number.isNaN(x) ? "that is no number" : `at ${x} m on ${"xyz"[k % 3]}`}. A model must lie within ${FAR.toLocaleString("en")} m of the origin.`);
-        low[k % 3] = Math.min(low[k % 3]!, x);
-        high[k % 3] = Math.max(high[k % 3]!, x);
-      });
-      const attributes: Record<string, number> = {
-        POSITION: points(places, { componentType: 5126, type: "VEC3", min: low, max: high }),
-        NORMAL: points(take(verts * 12), { componentType: 5126, type: "VEC3" }),
+      const places = () => {
+        const bytes = take(verts * (grid ? 8 : 12));
+        // Whole numbers come in fours, of which the last is nothing.
+        const all = grid ? new Int16Array(bytes.slice().buffer) : new Float32Array(bytes.slice().buffer);
+        const [min, max] = [[all[0]!, all[1]!, all[2]!], [all[0]!, all[1]!, all[2]!]];
+        for (let i = 0; i < all.length; i += grid ? 4 : 3) for (let k = 0; k < 3; k++) (min[k] = Math.min(min[k]!, all[i + k]!)), (max[k] = Math.max(max[k]!, all[i + k]!));
+        return points(bytes, { componentType: grid ? 5122 : 5126, type: "VEC3", min, max }, grid && 8);
       };
+      const ways = (small: boolean) => (small ? points(take(verts * 4), { componentType: 5120, normalized: true, type: "VEC3" }, 4) : points(take(verts * 12), { componentType: 5126, type: "VEC3" }));
+      const attributes: Record<string, number> = { POSITION: places(), NORMAL: ways(!!grid) };
       if (colors) attributes["COLOR_0"] = points(take(verts * 8), { componentType: 5123, normalized: true, type: "VEC4" });
-      if (uvs) attributes["TEXCOORD_0"] = points(take(verts * 8), { componentType: 5126, type: "VEC2" });
+      if (uvs) attributes["TEXCOORD_0"] = uvs === 2 ? points(take(verts * 4), { componentType: 5123, normalized: true, type: "VEC2" }) : points(take(verts * 8), { componentType: 5126, type: "VEC2" });
       const primitives: object[] = [];
       for (let m = 0; m < runs; m++) {
         const count = r.int();
@@ -113,26 +151,23 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
         made["skin"] = skeletons.indexOf(wanted);
       }
       if (bones) {
-        const [joints, weights] = [take(verts * 8), take(verts * 16)];
+        const few = !!grid && bones <= 256;
+        const [joints, weights] = [take(verts * (few ? 4 : 8)), take(verts * (grid ? 4 : 16))];
         if (rigged) {
-          attributes["JOINTS_0"] = points(joints, { componentType: 5123, type: "VEC4" });
-          attributes["WEIGHTS_0"] = points(weights, { componentType: 5126, type: "VEC4" });
+          attributes["JOINTS_0"] = points(joints, { componentType: few ? 5121 : 5123, type: "VEC4" });
+          attributes["WEIGHTS_0"] = points(weights, grid ? { componentType: 5121, normalized: true, type: "VEC4" } : { componentType: 5126, type: "VEC4" });
         }
       }
       const keys = part.morphs ?? [];
       if (keys.length !== morphs) throw new Error(`"${part.name}" has ${morphs} morphs and ${keys.length} names for them.`);
-      const targets = keys.map(() => {
-        const moves = take(verts * 12);
-        const all = new Float32Array(moves.slice().buffer);
-        const [min, max] = [[0, 1, 2].map((k) => all[k]!), [0, 1, 2].map((k) => all[k]!)];
-        for (let i = 0; i < all.length; i++) (min[i % 3] = Math.min(min[i % 3]!, all[i]!)), (max[i % 3] = Math.max(max[i % 3]!, all[i]!));
-        return {
-          POSITION: points(moves, { componentType: 5126, type: "VEC3", min, max }),
-          NORMAL: points(take(verts * 12), { componentType: 5126, type: "VEC3" }),
-        };
-      });
+      const targets = keys.map(() => ({ POSITION: places(), NORMAL: ways(r.int() !== 0) }));
       if (keys.length) for (const p of primitives) (p as Record<string, unknown>)["targets"] = targets;
-      made["mesh"] = meshes.push({ name: part.name, primitives, ...(keys.length ? { weights: keys.map(() => 0), extras: { targetNames: keys } } : {}) }) - 1;
+      const mesh = meshes.push({ name: part.name, primitives, ...(keys.length ? { weights: keys.map(() => 0), extras: { targetNames: keys } } : {}) }) - 1;
+      // Its steps are the scale of a node of its own, so that nothing else in the part is scaled. Bones carry theirs.
+      if (grid && !rigged) {
+        const { middle, step } = grid;
+        holds.set(at, nodes.push({ mesh, ...(middle.some((x) => x) ? { translation: middle } : {}), scale: [step, step, step] }) - 1);
+      } else made["mesh"] = mesh;
     }
     // Where it really stands: what the file says, as the file rounds it.
     const written = made as { translation?: Point; rotation?: Place["turn"]; scale?: Point };
@@ -140,7 +175,8 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
     named.set(part.name, named.has(part.name) ? undefined : { at, rest, part });
     const path = group + part.name;
     if (group) paths.set(path, paths.has(path) ? undefined : { at, rest, part });
-    if (part.parts.length) made["children"] = part.parts.map((p) => node(p, rest, `${path}.`));
+    const inside = [...(holds.has(at) ? [holds.get(at)!] : []), ...part.parts.map((p) => node(p, rest, `${path}.`))];
+    if (inside.length) made["children"] = inside;
     nodes[at] = made;
     return at;
   };
@@ -152,7 +188,9 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
     const binds = bones.flatMap((bone) => {
       const way = back(find(bone, who).rest);
       if (!way) throw new Error(`Bone "${bone}" is scaled to nothing, so nothing can follow it. Give it a scale.`);
-      return [0, 1, 2, 3].flatMap((c) => [way[c]!, way[4 + c]!, way[8 + c]!, c === 3 ? 1 : 0]);
+      const grid = bent.get(skeleton);
+      const to = grid ? times(way, placed({ at: grid.middle, scale: [grid.step, grid.step, grid.step] })) : way;
+      return [0, 1, 2, 3].flatMap((c) => [to[c]!, to[4 + c]!, to[8 + c]!, c === 3 ? 1 : 0]);
     });
     return { name: skeleton, joints: bones.map((bone) => find(bone, who).at), inverseBindMatrices: accessor(floats(binds), { componentType: 5126, count: bones.length, type: "MAT4" }) };
   });
@@ -181,44 +219,54 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
         }
       const key = seconds.join();
       if (!inputs.has(key)) inputs.set(key, accessor(floats(seconds), { componentType: 5126, count: seconds.length, type: "SCALAR", min: [seconds[0]!], max: [seconds[seconds.length - 1]!] }));
-      const output = accessor(floats(values), { componentType: 5126, count: size ? seconds.length : values.length, type });
-      return { sampler: samplers.push({ input: inputs.get(key)!, output, interpolation: track.hold ? "STEP" : "LINEAR" }) - 1, target: { node: at, path } };
+      const turns = packed && track.what === "turn";
+      const output = accessor(turns ? new Uint8Array(Int16Array.from(values, (x) => Math.round(x * 32767)).buffer) : floats(values), { componentType: turns ? 5122 : 5126, ...(turns ? { normalized: true } : {}), count: size ? seconds.length : values.length, type });
+      return { sampler: samplers.push({ input: inputs.get(key)!, output, interpolation: track.hold ? "STEP" : "LINEAR" }) - 1, target: { node: track.what === "morphs" ? holds.get(at) ?? at : at, path } };
     });
     if (!channels.length) throw new Error(`${who} moves nothing. Give it a track, or leave it out.`);
     return { name: clip.name, samplers, channels, ...(clip.loop === undefined ? {} : { extras: { loop: clip.loop } }) };
   });
   const images: { image: object; sampler: number }[] = [];
   const kept = new Map<Texture, number>();
-  const texture = (t: Texture) => {
+  const smaller = new Set<string>();
+  const texture = (t: Texture, what: 0 | 1 | 2) => {
     if (!kept.has(t)) {
+      const half = web && web.half !== false ? halved(t, what) : undefined;
+      if (half) smaller.add(`${half.from} → ${half.to}`);
       kept.set(t, images.length);
-      images.push({ image: { name: t.name, mimeType: "image/png", bufferView: store(t.png) }, sampler: t.hard ? 1 : 0 });
+      images.push({ image: { name: t.name, mimeType: "image/png", bufferView: store(half?.png ?? t.png) }, sampler: t.hard ? 1 : 0 });
     }
     return { index: kept.get(t)! };
   };
+  const flat = new Set<string>();
   const looks = [...used.keys()].map((k) => {
     const m = materials[k]!;
     const lit = m.glow.some((x) => x > 0);
     const strength = Math.max(1, ...m.glow);
     const base = [...m.base, 1 - m.glass].map(round);
+    const called = m.name || (m.glass ? "Glass" : lit ? "Glow" : m.metal && !m.finish ? "Metal" : "Paint");
+    const bumps = m.bumps && (!web || (web.bumps ?? shows(m.bumps)));
+    if (m.bumps && !bumps) flat.add(called);
     return {
-      name: m.name || (m.glass ? "Glass" : lit ? "Glow" : m.metal && !m.finish ? "Metal" : "Paint"),
+      name: called,
       pbrMetallicRoughness: {
         ...(base.some((x) => x !== 1) ? { baseColorFactor: base } : {}),
-        ...(m.image ? { baseColorTexture: texture(m.image) } : {}),
+        ...(m.image ? { baseColorTexture: texture(m.image, 0) } : {}),
         metallicFactor: m.metal,
         roughnessFactor: round(m.rough),
-        ...(m.finish ? { metallicRoughnessTexture: texture(m.finish) } : {}),
+        ...(m.finish ? { metallicRoughnessTexture: texture(m.finish, 1) } : {}),
       },
-      ...(m.bumps ? { normalTexture: texture(m.bumps) } : {}),
-      ...(m.finish && m.shaded ? { occlusionTexture: texture(m.finish) } : {}),
-      ...(m.shine ? { emissiveTexture: texture(m.shine) } : {}),
+      ...(bumps ? { normalTexture: texture(m.bumps!, 2) } : {}),
+      ...(m.finish && m.shaded ? { occlusionTexture: texture(m.finish, 1) } : {}),
+      ...(m.shine ? { emissiveTexture: texture(m.shine, 0) } : {}),
       ...(m.glass || m.pane ? { alphaMode: "BLEND" } : m.cut ? { alphaMode: "MASK", alphaCutoff: 0.5 } : {}),
       ...(m.double ? { doubleSided: true } : {}),
       ...(lit ? { emissiveFactor: m.glow.map((x) => round(x / strength)) } : {}),
       ...(strength > 1 ? { extensions: { KHR_materials_emissive_strength: { emissiveStrength: round(strength) } } } : {}),
     };
   });
+  const likes = [...used.keys()].some((k) => Math.max(...materials[k]!.glow) > 1) ? ["KHR_materials_emissive_strength"] : [];
+  const needs = packed && meshes.length ? ["KHR_mesh_quantization"] : [];
   const json = {
     asset: { version: "2.0", generator: "flesh" },
     scene: 0,
@@ -229,7 +277,8 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
     ...(skins.length ? { skins } : {}),
     ...(animations.length ? { animations } : {}),
     ...(images.length ? { textures: images.map(({ sampler }, source) => ({ sampler, source })), images: images.map(({ image }) => image), samplers: SAMPLERS } : {}),
-    ...([...used.keys()].some((k) => Math.max(...materials[k]!.glow) > 1) ? { extensionsUsed: ["KHR_materials_emissive_strength"] } : {}),
+    ...(needs.length + likes.length ? { extensionsUsed: [...likes, ...needs] } : {}),
+    ...(needs.length ? { extensionsRequired: needs } : {}),
     accessors,
     bufferViews: views,
     buffers: [{ byteLength: size }],
@@ -250,5 +299,5 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
   head.setUint32(at + 4, 0x004e4942, true);
   at += 8;
   for (const c of chunks) out.set(c, at), (at += c.length);
-  return { bytes: out, triangles };
+  return { bytes: out, triangles, smaller: [...smaller], flat: [...flat] };
 }

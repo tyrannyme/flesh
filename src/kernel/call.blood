@@ -119,6 +119,8 @@ const LIT: i32 = 59
 const LED: i32 = 60
 const BLENDED: i32 = 61
 const REOPEN: i32 = 62
+const LEANS: i32 = 63
+const HALF: i32 = 64
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -217,8 +219,12 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             out.mesh(if form == 2 { notch(m, width, over, true) } else { bevel(m, width, steps, over, form != 0) })
         }
         EXPORT => {
+            // Where the middle of the numbers lies and how far apart they are, or a step of 0 for floats.
+            let grid = Steps { middle: r.point(), step: r.num() }
+            // Whether places in a picture must stay as they are.
+            let exact = r.int() != 0
             let m = r.mesh()
-            pack(m, mut out)
+            pack(m, grid, exact, mut out)
         }
         MEASURE => {
             let m = r.mesh()
@@ -233,6 +239,8 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         PNG => write_png(mut r, mut out)
         UNPNG => read_png(mut r, mut out)
         THIN => write_thin(mut r, mut out)
+        LEANS => write_steep(mut r, mut out)
+        HALF => write_half(mut r, mut out)
         NORMALS => {
             let m = r.mesh()
             out.mesh(shaded(m))

@@ -81,7 +81,7 @@ test("a small part is as round beside a far one", () => {
 });
 
 test("flat shows the facets of a round edge", () => {
-  const way = (s: Shape) => call(op.export, [], [], [s.mesh]).i[0]!;
+  const way = (s: Shape) => call(op.export, [0, 0, 0, 0], [0], [s.mesh]).i[0]!;
   const round = unit.round(0.1);
   assert.ok(way(round.flat()) > way(round));
 });
@@ -124,7 +124,7 @@ test("a fade of three colours shows the one in the middle", () => {
 });
 
 test("what is round in few sides is shaded round, and its sides are no edges to round off", () => {
-  const ways = (s: Shape) => call(op.export, [], [], [s.mesh]).i[0]!;
+  const ways = (s: Shape) => call(op.export, [0, 0, 0, 0], [0], [s.mesh]).i[0]!;
   // Each point of a rim once for the side and once for the end.
   assert.equal(ways(drum(1, 1, 8)), 32);
   assert.equal(ways(tube([[0, 0, 0], [0, 0, 1]], 1, 9)), 36);

@@ -5,6 +5,7 @@ import type { Part } from "./glb.ts";
 import { Moving } from "./motion.ts";
 import { beside } from "./text.ts";
 import { partsOf, refuse, same } from "./script.ts";
+import { webOf, type Web } from "./web.ts";
 
 const words = new URL("./index.ts", import.meta.url).href;
 const engine = new URL("./", import.meta.url).href;
@@ -30,13 +31,13 @@ export function steady(): void {
   Date.now = today;
 }
 
-/** Runs a script and gives the parts it exports. */
-export async function run(file: string): Promise<{ name: string; parts: Part[]; motion?: Moving }> {
+/** Runs a script and gives the parts it exports, and what it says about `--web`. */
+export async function run(file: string): Promise<{ name: string; parts: Part[]; motion?: Moving; web: Web }> {
   turn++;
   beside(path.dirname(path.resolve(file)));
   const url = pathToFileURL(path.resolve(file)).href;
   within = url.slice(0, url.lastIndexOf("/") + 1);
-  const made = ((await import(url)) as { default?: unknown }).default;
+  const { default: made, web } = (await import(url)) as { default?: unknown; web?: unknown };
   const name = path.basename(file).replace(/\.[^.]+$/, "");
-  return { name, parts: partsOf(made, name), ...(made instanceof Moving ? { motion: made } : {}) };
+  return { name, parts: partsOf(made, name), web: webOf(web), ...(made instanceof Moving ? { motion: made } : {}) };
 }

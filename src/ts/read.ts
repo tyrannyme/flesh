@@ -71,6 +71,8 @@ interface Opened {
   stands: Matrix[];
   /** How far each morph of a node's mesh is on. */
   morphed(node: number): number[];
+  /** The node that only holds the shape of another, by that other: whole numbers need a scale, which is no business of the part. */
+  holds: Map<number, number>;
   /** Where each bone of a skin takes a point of the shape in the pose the parts stand in. */
   pose(skin: any): Matrix[];
   /** How much each bone moves each of the points of a surface, one number for every bone. */
@@ -192,7 +194,13 @@ function opened(file: Uint8Array, stance: Stance = {}): Opened {
     }
     return out;
   };
-  return { json, view, numbers, roots, stands, morphed, pose, pull };
+  const holds = new Map<number, number>();
+  for (const [at, n] of (json.nodes ?? []).entries())
+    for (const c of n.children ?? []) {
+      const { mesh, skin, name, children } = json.nodes[c];
+      if (n.mesh === undefined && mesh !== undefined && skin === undefined && name === undefined && !children && n.name === json.meshes[mesh].name && !holds.has(at)) holds.set(at, c);
+    }
+  return { json, view, numbers, roots, stands, holds, morphed, pose, pull };
 }
 
 /** Where the bones hold point `i`: their matrices added by how much each moves it, and how much that is together. Nothing where none does. */
@@ -217,7 +225,7 @@ function move(a: Float64Array, i: number, m: Matrix, all = 1, one = 1): void {
 const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
 
 function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
-  const { json, view, numbers, roots, stands, morphed, pose: posed, pull: pulled } = opened(file, stance);
+  const { json, view, numbers, roots, stands, holds, morphed, pose: posed, pull: pulled } = opened(file, stance);
   const kept = new Map<string, Texture>();
   const texture = (t: { index: number } | undefined, what: string): { [k: string]: Texture } => {
     if (!t) return {};
@@ -345,10 +353,11 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
 
   // Clips and skeletons find parts by name, so those they use need one that no other part has.
   const names: string[] = json.nodes.map((n: any, at: number) => n.name ?? `Part ${at}`);
+  const holders = new Map([...holds].map(([at, c]) => [c, at]));
   if (!still) {
     const taken = new Map<string, number>();
     for (const n of names) taken.set(n, (taken.get(n) ?? 0) + 1);
-    const meant = new Set<number>([...(json.skins ?? []).flatMap((s: any) => s.joints), ...(json.animations ?? []).flatMap((a: any) => a.channels.map((c: any) => c.target.node))]);
+    const meant = new Set<number>([...(json.skins ?? []).flatMap((s: any) => s.joints), ...(json.animations ?? []).flatMap((a: any) => a.channels.map((c: any) => holders.get(c.target.node) ?? c.target.node))]);
     for (const at of [...meant].sort((a, b) => a - b)) {
       const name = names[at];
       if (name === undefined || taken.get(name) === 1) continue;
@@ -362,12 +371,14 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
 
   const node = (at: number): Part => {
     const n = json.nodes[at];
+    const from = holds.get(at) ?? at;
+    const mesh = json.nodes[from].mesh;
     const skin = json.skins?.[n.skin];
-    const made = n.mesh === undefined ? undefined : shape(n.mesh, skin, still ? morphed(at) : []);
-    const parts: Part[] = (n.children ?? []).map(node);
-    if (still) return { name: names[at]!, ...(made && { shape: skin ? made : made.matrix(stands[at]!) }), parts };
-    const targets: string[] = Array.from({ length: json.meshes?.[n.mesh]?.primitives[0]?.targets?.length ?? 0 }, (_, k) => json.meshes[n.mesh].extras?.targetNames?.[k] ?? `Morph ${k}`);
-    return { name: names[at]!, ...(made && { shape: made }), parts, ...(skin ? { skeleton: skeletons[n.skin]!.name } : { place: own(n) }), ...(targets.length ? { morphs: targets } : {}) };
+    const made = mesh === undefined ? undefined : shape(mesh, skin, still ? morphed(from) : []);
+    const parts: Part[] = (n.children ?? []).filter((c: number) => c !== holds.get(at)).map(node);
+    if (still) return { name: names[at]!, ...(made && { shape: skin ? made : made.matrix(stands[from]!) }), parts };
+    const targets: string[] = Array.from({ length: json.meshes?.[mesh]?.primitives[0]?.targets?.length ?? 0 }, (_, k) => json.meshes[mesh].extras?.targetNames?.[k] ?? `Morph ${k}`);
+    return { name: names[at]!, ...(made && { shape: from === at ? made : made.matrix(placed(own(json.nodes[from]))) }), parts, ...(skin ? { skeleton: skeletons[n.skin]!.name } : { place: own(n) }), ...(targets.length ? { morphs: targets } : {}) };
   };
 
   const WHAT = { translation: "at", rotation: "turn", scale: "scale", weights: "morphs" } as const;
@@ -376,7 +387,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
     const tracks = a.channels.filter((c: any) => c.target.node !== undefined).map(({ sampler, target }: any): Track => {
       const { input, output, interpolation } = a.samplers[sampler];
       if (interpolation === "CUBICSPLINE") throw new Error(`Clip "${name}" moves "${names[target.node]}" along curves, which can't be read. Export it with straight keys.`);
-      return { part: names[target.node]!, what: WHAT[target.path as keyof typeof WHAT], times: numbers(input), values: numbers(output), ...(interpolation === "STEP" ? { hold: true } : {}) };
+      return { part: names[holders.get(target.node) ?? target.node]!, what: WHAT[target.path as keyof typeof WHAT], times: numbers(input), values: numbers(output), ...(interpolation === "STEP" ? { hold: true } : {}) };
     });
     return { name, ...(a.extras?.loop === undefined ? {} : { loop: Boolean(a.extras.loop) }), tracks };
   });
@@ -401,7 +412,7 @@ export interface Surface {
 
 /** The objects of a binary glTF file, the names of its nodes that hold none, and all it says. */
 export function surfaces(file: Uint8Array): { objects: Surface[]; empties: string[]; json: any; bytes(view: number): Uint8Array } {
-  const { json, view, numbers, roots, stands, pose: posed, pull: pulled } = opened(file);
+  const { json, view, numbers, roots, stands, holds, pose: posed, pull: pulled } = opened(file);
   const bones = new Set<number>((json.skins ?? []).flatMap((s: any) => s.joints));
   // The node that holds the bones of a skeleton is the skeleton.
   const rigs = new Set<number>();
@@ -464,7 +475,7 @@ export function surfaces(file: Uint8Array): { objects: Surface[]; empties: strin
       out.co = new Float64Array(from * 3);
       lists.reduce((to, l) => (out.co.set(l, to), to + l.length), 0);
       if (from) objects.push(out);
-    } else if (!bones.has(at) && !rigs.has(at) && n.camera === undefined && !n.extensions?.KHR_lights_punctual) empties.push(named(n.name ?? `Node_${at}`));
+    } else if (!holds.has(at) && !bones.has(at) && !rigs.has(at) && n.camera === undefined && !n.extensions?.KHR_lights_punctual) empties.push(named(n.name ?? `Node_${at}`));
     for (const c of n.children ?? []) visit(c);
   };
   for (const r of roots) visit(r);

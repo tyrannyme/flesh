@@ -4,7 +4,7 @@ namespace flesh
 
 /// The four bones that move each vertex most, and how much, adding up to 1. Says how many bones there are, or 0, and how
 /// many of the mesh's own vertices no bone moves.
-pub fn pack_bones(m: Mesh, from: [u64], mut out: Block) {
+pub fn pack_bones(m: Mesh, from: [u64], small: bool, mut out: Block) {
     let found = m.find(WEIGHT)
     let bones = if found is .Some(l) { m.layers[l].width } else { 0 }
     out.i.push(bones.to_i32())
@@ -35,12 +35,36 @@ pub fn pack_bones(m: Mesh, from: [u64], mut out: Block) {
     let loose: i32 = 0
     for h in held { if !h { loose += 1 } }
     out.i.push(loose)
-    for b in best { out.b.push_u16_le(if b == NONE { 0 } else { b.to_u16() }) }
-    for w in share { out.b.push_u32_le(w.to_f32().to_bits()) }
+    let few = Vec.new<u8>()
+    if small { for v in 0..(share.len() / 4) {
+        // A bone whose share came to nothing is no bone of this place.
+        let much = in_bytes(share[(v * 4)..(v * 4 + 4)])
+        for q in 0..4u64 { if much[q] == 0u8 { best[v * 4 + q] = NONE } }
+        for x in much { few.push(x) }
+    } }
+    for b in best {
+        let k = if b == NONE { 0u64 } else { b }
+        if small && bones <= 256 { out.b.push_byte(k.to_u8()) } else { out.b.push_u16_le(k.to_u16()) }
+    }
+    if small { out.b.push_bytes(few) } else { for w in share { out.b.push_u32_le(w.to_f32().to_bits()) } }
 }
 
-/// How far each morph moves every vertex and turns its normal. Says how many morphs there are. Normals set by hand stay.
-pub fn pack_morphs(m: Mesh, from: [u64], normals: [V3], mut out: Block) {
+/// Four shares as bytes that make 255 together. The first is the largest and takes what the others leave.
+priv fn in_bytes(share: [f64]) -> [u8; 4] {
+    let to = [0u8, 0u8, 0u8, 0u8]
+    let left = 255u64
+    for k in 1..4u64 {
+        let x = std.num.min((share[k] * 255.0 + 0.5).to_u64(), left)
+        to[k] = x.to_u8()
+        left -= x
+    }
+    to[0] = left.to_u8()
+    to
+}
+
+/// How far each morph moves every vertex and turns its normal. Says how many morphs there are, and for each whether its turns are bytes.
+/// Normals set by hand stay.
+pub fn pack_morphs(m: Mesh, from: [u64], normals: [V3], grid: Steps, mut out: Block) {
     let found = m.find(MORPH)
     let count = if found is .Some(l) { m.layers[l].width / 3 } else { 0 }
     out.i.push(count.to_i32())
@@ -51,14 +75,21 @@ pub fn pack_morphs(m: Mesh, from: [u64], normals: [V3], mut out: Block) {
             for v in 0..m.verts() {
                 for x in 0..3u64 { moved.co[v * 3 + x] = moved.co[v * 3 + x] + m.layers[l].data[(v * count + k) * 3 + x] }
             }
+            // A move has no middle.
+            let moves = Steps { middle: v3(0.0, 0.0, 0.0), step: grid.step }
             for c in from {
-                for x in 0..3u64 { out.b.push_u32_le(m.layers[l].data[(m.corners[c] * count + k) * 3 + x].to_f32().to_bits()) }
+                let at = (m.corners[c] * count + k) * 3
+                moves.push(v3(m.layers[l].data[at], m.layers[l].data[at + 1], m.layers[l].data[at + 2]), mut out.b)
             }
             let turned = if m.find(NORMAL).is_some() { normals.to_vec() } else { moved.normals_over(runs) }
+            // A byte holds no more than 1, and a normal that turns right round changes by 2.
+            let small = grid.step != 0.0
             for c in from {
                 let d = turned[c].sub(normals[c])
-                for x in [d.x, d.y, d.z] { out.b.push_u32_le(x.to_f32().to_bits()) }
+                if std.f64.max(d.x.abs(), std.f64.max(d.y.abs(), d.z.abs())) > 1.0 { small = false }
             }
+            out.i.push(if small { 1 } else { 0 })
+            for c in from { push_way(turned[c].sub(normals[c]), small, mut out.b) }
         }
     }
 }

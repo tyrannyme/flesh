@@ -77,6 +77,7 @@ To update, delete the `flesh` folder and do the same again. To remove it, delete
 flesh chair.ts               writes chair.glb and chair.png
 flesh chair.ts --close seat  also draws one part close by
 flesh cannon.ts --at fire    also draws six moments of a clip
+flesh chair.ts --web         for a game that is downloaded: pictures at half their width
 flesh old.glb                shows and measures any finished GLB
 flesh guide                  every word a script can use, with examples
 flesh guide cannon           one of the examples

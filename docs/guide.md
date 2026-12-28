@@ -543,6 +543,15 @@ const cape = tube([[0, neck + 0.03, -0.01], [0, neck - 0.06, -0.02], [0, 1, -0.0
   of their own, and so does every `material("name", …)`. Fewer materials draw faster.
 - **Sizes.** The pictures are 1024 pixels wide, or 2048 where fine drawing asks for it. As PNG in the file that is 0.6 to 4 MB. On the graphics card it is about 16 MB for
   1024 and 64 MB for 2048, unless your engine compresses them. `finish(model, 0.3, { size: 512 })` takes a quarter of that of 1024: use it for whatever is small on the screen.
+- **For a game that is downloaded,** such as one in a browser, build with `flesh chair.ts --web`. Pictures from 1024 pixels on get half their width, which takes a quarter of the memory, and
+  bumps that hardly show are left out. The run says which. A model less than about 700 pixels high on the screen looks the same. One seen up close, such as a weapon in the player's hands,
+  says in its script what stays:
+
+  ```ts
+  export const web = { half: false, bumps: true }; // or only one of them
+  ```
+- **Fewer bytes for the shapes:** `--packed`, alone or with `--web`, writes them as whole numbers, in a little over half the bytes. It needs a loader that knows glTF's extension `KHR_mesh_quantization`:
+  three.js does, and one that doesn't must refuse the file. The mesh of a part then lies in a node without a name inside the part's own, so look for parts by node and not by mesh.
 - **No tangents.** Engines work them out when they load the file.
 - **Clips** by name. `loop: true` is in the clip's `extras` as `loop`, for glTF has no word of its own for it: read it there, or turn looping on in the engine.
 - **Places** made with `socket([x, y, z], [facing])` are empty nodes: export them under a name such as `socket_muzzle`, and `.follow("barrel")` hangs one on a part or a bone.

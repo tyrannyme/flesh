@@ -1,8 +1,41 @@
 namespace flesh
 
+/// How a file holds places: as floats, or with a `step` as whole numbers of 16 bits from `middle`, for KHR_mesh_quantization.
+@derive(Copy)
+pub struct Steps { middle: V3, step: f64 }
+
+pub fn Steps.floats() -> Steps { Steps { middle: v3(0.0, 0.0, 0.0), step: 0.0 } }
+
+/// A place in the numbers of the file.
+@inline(always) priv fn Steps.on(g: Steps, p: V3) -> [f32; 3] {
+    if g.step == 0.0 { return [p.x.to_f32(), p.y.to_f32(), p.z.to_f32()] }
+    let q = p.sub(g.middle)
+    [counted(q.x / g.step, 32767.0).to_f32(), counted(q.y / g.step, 32767.0).to_f32(), counted(q.z / g.step, 32767.0).to_f32()]
+}
+
+@inline(always) priv fn counted(x: f64, most: f64) -> f64 { std.f64.floor(std.f64.clamp(x, -most, most) + 0.5) }
+
+/// Appends a place. In whole numbers it takes 8 bytes, of which 2 are empty, for a file counts in fours.
+pub fn Steps.push(g: Steps, p: V3, mut out: std.bytes.Bytes) {
+    let to = g.on(p)
+    if g.step == 0.0 { for x in to { out.push_u32_le(x.to_bits()) } } else {
+        for x in to { out.push_u16_le((x.to_i32() & 0xffff).to_u16()) }
+        out.push_u16_le(0)
+    }
+}
+
+/// Appends a way of numbers from -1 to 1, in 4 bytes if it is `small`, of which one is empty.
+pub fn push_way(p: V3, small: bool, mut out: std.bytes.Bytes) {
+    if !small { for x in [p.x, p.y, p.z] { out.push_u32_le(x.to_f32().to_bits()) } } else {
+        for x in [p.x, p.y, p.z] { out.push_byte((counted(x * 127.0, 127.0).to_i32() & 0xff).to_u8()) }
+        out.push_byte(0u8)
+    }
+}
+
 /// A mesh as triangles ready for a GLB: one run of vertices, and one run of indices for each material. Corners that
 /// agree on everything share a vertex. Then the bones and morphs that move those vertices.
-pub fn pack(m: Mesh, mut out: Block) {
+pub fn pack(m: Mesh, grid: Steps, exact: bool, mut out: Block) {
+    let small = grid.step != 0.0
     let normals = m.corner_normals()
     one_long(m, mut normals)
     let tris = m.triangles()
@@ -45,15 +78,15 @@ pub fn pack(m: Mesh, mut out: Block) {
     out.i.push(from.len().to_i32())
     out.i.push((most + 1).to_i32())
     out.i.push(if color.is_some() { 1 } else { 0 })
-    out.i.push(if uv.is_some() { 1 } else { 0 })
-    for c in from {
-        let p = m.corner(c)
-        for x in [p.x, p.y, p.z] { out.b.push_u32_le(x.to_f32().to_bits()) }
-    }
-    for c in from {
-        let p = normals[c]
-        for x in [p.x, p.y, p.z] { out.b.push_u32_le(x.to_f32().to_bits()) }
-    }
+    // Places in a picture take 16 bits each if none lies beside it.
+    let within = small && !exact
+    if uv is .Some(l) { for c in from {
+        let at = spot(m, l, c, owner)
+        for x in [m.layers[l].data[at], m.layers[l].data[at + 1]] { if !(x >= 0.0 && x <= 1.0) { within = false } }
+    } }
+    out.i.push(if !uv.is_some() { 0 } else if within { 2 } else { 1 })
+    for c in from { grid.push(m.corner(c), mut out.b) }
+    for c in from { push_way(normals[c], small, mut out.b) }
     if color is .Some(l) {
         for c in from {
             let at = spot(m, l, c, owner)
@@ -66,17 +99,15 @@ pub fn pack(m: Mesh, mut out: Block) {
     if uv is .Some(l) {
         for c in from {
             let at = spot(m, l, c, owner)
-            out.b.push_u32_le(m.layers[l].data[at].to_f32().to_bits())
             // GLB counts V down from the top.
-            out.b.push_u32_le((1.0 - m.layers[l].data[at + 1]).to_f32().to_bits())
+            for x in [m.layers[l].data[at], 1.0 - m.layers[l].data[at + 1]] {
+                if within { out.b.push_u16_le((x * 65535.0 + 0.5).to_u16()) } else { out.b.push_u32_le(x.to_f32().to_bits()) }
+            }
         }
     }
     // The triangles of each material in turn, each in its order. One whose corners meet, in the numbers of the file, is left out.
     let at = Vec.with_capacity<[f32; 3]>(from.len())
-    for c in from {
-        let p = m.corner(c)
-        at.push([p.x.to_f32(), p.y.to_f32(), p.z.to_f32()])
-    }
+    for c in from { at.push(grid.on(m.corner(c))) }
     let runs = Vec.filled<Vec<u32>>(most + 1, [])
     for t in 0..(tris.len() / 3) {
         let (a, b, c) = (place[tris[t * 3]], place[tris[t * 3 + 1]], place[tris[t * 3 + 2]])
@@ -87,8 +118,8 @@ pub fn pack(m: Mesh, mut out: Block) {
         for v in run { out.b.push_u32_le(v) }
         out.i.push(run.len().to_i32())
     }
-    pack_bones(m, from, mut out)
-    pack_morphs(m, from, normals, mut out)
+    pack_bones(m, from, small, mut out)
+    pack_morphs(m, from, normals, grid, mut out)
 }
 
 /// Makes every normal one long, as a file must have it. A face with no area looks nowhere, so its corners take the way of the surface

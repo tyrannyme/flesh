@@ -1,0 +1,117 @@
+namespace flesh
+
+// Pictures of a finished model for a game that is downloaded, such as one in a browser. At half its width a picture takes a quarter of the
+// memory on a graphics card, and a model that is less than about 700 pixels high on the screen looks the same.
+
+/// What a picture holds, as `thin` counts it: colours, how rough, metal and open it is, or bumps.
+const ITS_COLOURS: u64 = 0
+const ITS_FINISH: u64 = 1
+const ITS_BUMPS: u64 = 2
+
+/// How many pixels of a picture of bumps lean more than 8 degrees. Less than that hardly changes the light.
+pub fn write_steep(mut r: Reader, mut out: Block) {
+    let (wide, high, each) = (r.count(), r.count(), r.count())
+    out.i.push(steep(r.bytes(wide * high * each), each).to_i32())
+}
+
+@overflow(wrap) @inline(never) pub fn steep(pixels: [u8], each: u64) -> u64 {
+    let count = 0u64
+    for k in 0..(pixels.len() / each) {
+        let (x, y, z) = (lean(pixels[k * each]), lean(pixels[k * each + 1]), lean(pixels[k * each + 2]))
+        // The square of the tangent of 8 degrees is 0.01975.
+        if z <= 0 || (x * x + y * y) * 10000 > z * z * 198 { count += 1 }
+    }
+    count
+}
+
+/// A number from -255 to 255 out of a byte of a picture of bumps.
+@overflow(wrap) @inline(always) priv fn lean(x: u8) -> i32 { x.to_i32() * 2 - 255 }
+
+/// Takes width, height, how many numbers a pixel has and what the picture holds, then its bytes. Gives the file of the same picture at half
+/// the width and height, which must be even.
+pub fn write_half(mut r: Reader, mut out: Block) {
+    let (wide, high, each, what) = (r.count(), r.count(), r.count(), r.count())
+    let pixels = r.bytes(wide * high * each)
+    let (w, h) = (wide / 2, high / 2)
+    let small = if what == ITS_COLOURS { half_colours(pixels, wide, high, each) } else if what == ITS_BUMPS { half_bumps(pixels, wide, high, each) } else { half_plain(pixels, wide, high, each) }
+    if w == h && each == 3 {
+        let lines = std.bytes.Bytes.with_capacity((w * 3 + 1) * w)
+        foretold(mut small, w, if what == ITS_FINISH { 2 } else { 1 }, what == ITS_BUMPS, mut lines)
+        png_of(lines.view_of(), w, w, 3, 6u8, mut out.b)
+    } else { png(small, w, h, each, mut out.b) }
+}
+
+/// Where the four pixels begin that one of the half picture stands for.
+@overflow(wrap) @inline(always) priv fn block(x: u64, y: u64, wide: u64, each: u64) -> [u64; 4] {
+    let at = (y * 2 * wide + x * 2) * each
+    [at, at + each, at + wide * each, at + (wide + 1) * each]
+}
+
+@overflow(wrap) @inline(never) pub fn half_plain(pixels: [u8], wide: u64, high: u64, each: u64) -> Vec<u8> {
+    let (w, h) = (wide / 2, high / 2)
+    let to = Vec.filled<u8>(w * h * each, 0u8)
+    for y in 0..h { for x in 0..w {
+        let four = block(x, y, wide, each)
+        for c in 0..each {
+            let sum = 2u32
+            for at in four { sum += pixels[at + c].to_u32() }
+            to[(y * w + x) * each + c] = (sum >> 2).to_u8()
+        }
+    } }
+    to
+}
+
+/// The mean of ways a surface looks, one long again.
+@overflow(wrap) @inline(never) pub fn half_bumps(pixels: [u8], wide: u64, high: u64, each: u64) -> Vec<u8> {
+    let (w, h) = (wide / 2, high / 2)
+    let to = Vec.filled<u8>(w * h * each, 255u8)
+    for y in 0..h { for x in 0..w {
+        let way = v3(0.0, 0.0, 0.0)
+        for at in block(x, y, wide, each) { way = way.add(v3(lean(pixels[at]).to_f64(), lean(pixels[at + 1]).to_f64(), lean(pixels[at + 2]).to_f64())) }
+        let long = way.length()
+        way = if long > 1.0 { way.mul(1.0 / long) } else { v3(0.0, 0.0, 1.0) }
+        let at = (y * w + x) * each
+        to[at] = (way.x * 127.5 + 128.0).to_u8()
+        to[at + 1] = (way.y * 127.5 + 128.0).to_u8()
+        to[at + 2] = (way.z * 127.5 + 128.0).to_u8()
+    } }
+    to
+}
+
+/// The mean of the light colours send back, as a graphics card takes it, and not of the numbers that stand for it. What is clear has no say in
+/// the colour.
+@overflow(wrap) @inline(never) pub fn half_colours(pixels: [u8], wide: u64, high: u64, each: u64) -> Vec<u8> {
+    let (w, h) = (wide / 2, high / 2)
+    let to = Vec.filled<u8>(w * h * each, 0u8)
+    let light = Vec.with_capacity<u64>(256)
+    for k in 0..256u64 { light.push((as_light(k.to_f64() / 255.0) * 65535.0 + 0.5).to_u64()) }
+    // The byte that stands for each amount of light: the nearest one.
+    let byte = Vec.with_capacity<u8>(65536)
+    for k in 0..256u64 {
+        let end = if k == 255 { 65536u64 } else { (as_light((k.to_f64() + 0.5) / 255.0) * 65535.0 + 1.0).to_u64() }
+        while byte.len() < end { byte.push(k.to_u8()) }
+    }
+    for y in 0..h { for x in 0..w {
+        let four = block(x, y, wide, each)
+        let much = [1u64, 1, 1, 1]
+        let sum = 4u64
+        if each == 4 {
+            let solid = 0u64
+            for q in 0..4u64 { solid += pixels[four[q] + 3].to_u64() }
+            to[(y * w + x) * 4 + 3] = ((solid + 2) / 4).to_u8()
+            if solid > 0 {
+                sum = solid
+                for q in 0..4u64 { much[q] = pixels[four[q] + 3].to_u64() }
+            }
+        }
+        for c in 0..3u64 {
+            let all = sum / 2
+            for q in 0..4u64 { all += light[pixels[four[q] + c].to_u64()] * much[q] }
+            to[(y * w + x) * each + c] = byte[all / sum]
+        }
+    } }
+    to
+}
+
+/// sRGB, as IEC 61966-2-1 has it.
+priv fn as_light(x: f64) -> f64 { if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) } }

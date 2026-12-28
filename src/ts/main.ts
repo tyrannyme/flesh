@@ -14,9 +14,9 @@ for (const flag of ["--only", "--at", "--from", "--beside"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
-const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version");
+const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed");
 if (stray) {
-  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --facts and --version. For another view, --from front,left,above.`);
+  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --facts and --version. For another view, --from front,left,above.`);
   process.exit(1);
 }
 if (args.includes("--version")) {
@@ -45,6 +45,9 @@ if (!file || args.includes("--help")) {
   --beside old.glb     also this model above that one, at one scale, and how far they are apart
   --only door,frame    also a picture of these parts alone, to see what the others hide
   --from front,left,30 the extra picture from these sides: front, back, left, right, above, below, or degrees around, where 90 is right
+  --web                write the model for a game that is downloaded: pictures at half their width, and no bumps where they hardly show.
+                       A model seen up close says in its script what stays: export const web = { half: false, bumps: true }
+  --packed             write shapes and turns in fewer bytes, for programs that know KHR_mesh_quantization
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
 `);
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
@@ -81,10 +84,15 @@ steady();
 try {
   if (!fs.existsSync(file)) throw new Error("There is no such file.");
   const done = /\.glb$/i.test(file);
-  const { name, parts: still, motion } = done ? { name: path.basename(file, path.extname(file)), parts: read(fs.readFileSync(file)), motion: undefined } : await run(file);
-  const { bytes, triangles } = motion ? glb(name, motion.parts, motion) : glb(name, still);
-  const kit = kitOf(still);
-  const image = png(kit ? pieces(kit) : picture(still));
+  const [light, packed] = [args.includes("--web"), args.includes("--packed")];
+  if (done && (light || packed)) throw new Error(`${light ? "--web" : "--packed"} says how the model of a script is written, and this one is finished. Build it from its script again.`);
+  const { name, parts: still, motion, web } = done ? { name: path.basename(file, path.extname(file)), parts: read(fs.readFileSync(file)), motion: undefined, web: {} } : await run(file);
+  const { bytes, triangles, smaller, flat: bare } = glb(name, motion?.parts ?? still, motion, { ...(light ? { web } : {}), packed });
+  // The pictures show what the file holds.
+  const other = light || packed;
+  const seen = other ? read(bytes) : still;
+  const kit = kitOf(seen);
+  const image = png(kit ? pieces(kit) : picture(seen));
   // A finished model may lie in a folder that is not ours to write in.
   const to = done ? name : path.join(path.dirname(file), name);
   if (!done) fs.writeFileSync(`${to}.glb`, bytes);
@@ -93,6 +101,11 @@ try {
   const big = Math.max(...size);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
   console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${((done ? fs.statSync(file).size : bytes.length) / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
+  if (light) {
+    const kept = [...(web.half === false ? ["the width of all pictures"] : []), ...(web.bumps ? ["all bumps"] : [])];
+    const left = bare.length ? `left out the bumps of ${bare.join(", ")}${web.bumps === false ? ", as the script says" : ", which hardly show. To keep them: export const web = { bumps: true }"}` : "";
+    console.log(`  for the web: ${[smaller.length ? `pictures ${smaller.join(", ")} pixels wide` : "", kept.length ? `kept ${kept.join(" and ")}, as the script says` : "", left].filter(Boolean).join("; ") || "nothing to make smaller"}`);
+  }
   {
     const wide = Math.min(28, Math.max(...list.map((p) => p.name.length)));
     for (const p of list.slice(0, 24)) {
@@ -115,7 +128,7 @@ try {
   const ready = done ? open(fs.readFileSync(file)).clips.map((c) => ({ ...c, long: Math.max(0, ...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0)) })) : [];
   for (const c of ready) console.log(`  clip ${c.name}  ${metres(c.long)} s${c.loop ? ", looping" : ""}`);
   const drawn = [`${to}.png${kit ? `  each piece from the front, then from the back: ${kit.map((p) => p.name).join(", ")}` : ""}`];
-  let parts = still;
+  let parts = seen;
   let strip: Part[][] | undefined;
   if (values["--at"] !== undefined) {
     if (!motion && !ready.length) throw new Error(`--at draws a moment of a clip, and this model has none.${done ? "" : " End it with moving(parts, { clips })."}`);
@@ -127,7 +140,8 @@ try {
     const long = motion ? motion.long(clip) : ready[nth]!.long;
     const loop = motion ? motion.clips.find((c) => c.name === clip)!.loop : ready[nth]!.loop;
     if (seconds < 0 || seconds > long + 1e-6) throw new Error(`--at ${clip},${rest[0]}: the clip is ${metres(long)} s long.`);
-    const stand = (at: number) => (motion ? motion.at(clip, at) : read(fs.readFileSync(file), { clip: nth, at }));
+    const stand = (at: number) =>
+      other ? read(bytes, { clip: motion!.clips.findIndex((c) => c.name === clip), at }) : motion ? motion.at(clip, at) : read(fs.readFileSync(file), { clip: nth, at });
     // The end of a loop is its start again.
     if (!rest.length) strip = Array.from({ length: 6 }, (_, i) => stand((long * i) / (loop ? 6 : 5)));
     else parts = stand(seconds);
@@ -163,8 +177,8 @@ try {
       return sides[side] ?? [Math.sin(turn), 0.3, Math.cos(turn)];
     });
     // One row for each close-up.
-    const seen = { ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }) };
-    const rows = closes.length ? closes.map((c) => picture(only, { ...seen, frame: framed(c) })) : [picture(only, seen)];
+    const how = { ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }) };
+    const rows = closes.length ? closes.map((c) => picture(only, { ...how, frame: framed(c) })) : [picture(only, how)];
     const { width } = rows[0]!;
     const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
     rows.reduce((at, r) => (rgb.set(r.rgb, at), rgb.fill(255, at, at && at + width * 4 * 3), at + r.rgb.length), 0);
@@ -179,23 +193,23 @@ try {
     // Cut wider than the picture, so that the ragged edge stays outside.
     const wider = (low: Point, high: Point) => [low.map((x, a) => x - (high[a]! - x) / 4), high.map((x, a) => x + (x - low[a]!) / 4)] as unknown as [Point, Point];
     // A person who has no hands or no head yet is drawn without.
-    const seen = every.map((l) => ({ ...l, parts: within(l.clip === undefined ? still : motion.at(l.clip, l.at), ...wider(l.low, l.high)) })).filter((l) => l.parts.length);
-    const rows = seen.map((l) => picture(l.parts, { size: 320, from: l.from, frame: l, bare: true }));
+    const views = every.map((l) => ({ ...l, parts: within(l.clip === undefined ? seen : motion.at(l.clip, l.at), ...wider(l.low, l.high)) })).filter((l) => l.parts.length);
+    const rows = views.map((l) => picture(l.parts, { size: 320, from: l.from, frame: l, bare: true }));
     if (rows.length) {
       const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
       rows.reduce((at, r) => (rgb.set(r.rgb, at), at + r.rgb.length), 0);
       fs.writeFileSync(`${to}-hands.png`, png({ width: rows[0]!.width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
-      drawn.push(`${to}-hands.png  rows from the top: ${seen.map((l) => `${l.bone}${l.clip === undefined ? "" : ` at ${+l.at.toFixed(2)} s of ${l.clip}`} (${l.what === "hand" ? "palm, back, thumb side, front" : "front and sides"})`).join("; ")}`);
+      drawn.push(`${to}-hands.png  rows from the top: ${views.map((l) => `${l.bone}${l.clip === undefined ? "" : ` at ${+l.at.toFixed(2)} s of ${l.clip}`} (${l.what === "hand" ? "palm, back, thumb side, front" : "front and sides"})`).join("; ")}`);
     }
   }
   if (values["--beside"] !== undefined) {
     const { both, differs } = await import("./beside.ts");
-    const other = values["--beside"];
-    if (!/\.glb$/i.test(other) || !fs.existsSync(other)) throw new Error(`--beside ${other}: it takes a finished model, a file that ends in .glb.`);
-    const theirs = read(fs.readFileSync(other));
+    const old = values["--beside"];
+    if (!/\.glb$/i.test(old) || !fs.existsSync(old)) throw new Error(`--beside ${old}: it takes a finished model, a file that ends in .glb.`);
+    const theirs = read(fs.readFileSync(old));
     fs.writeFileSync(`${to}-beside.png`, png(both(still, theirs)));
-    drawn.push(`${to}-beside.png  yours above, ${path.basename(other)} below`);
-    for (const line of differs(still, theirs, path.basename(other))) console.log(line);
+    drawn.push(`${to}-beside.png  yours above, ${path.basename(old)} below`);
+    for (const line of differs(still, theirs, path.basename(old))) console.log(line);
   }
   for (const line of motion?.meant ?? []) console.log(`~ unnatural on purpose: ${line}`);
   for (const note of [...notes, ...(motion ? [...motion.notes, ...strays(motion)] : [])]) console.log(`! ${note}`);

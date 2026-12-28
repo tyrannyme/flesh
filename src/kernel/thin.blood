@@ -47,7 +47,7 @@ pub fn write_thin(mut r: Reader, mut out: Block) {
 
 /// The rows of a picture by the PNG specification's fourth filter, Paeth's, with every number off by at most `off`, 1 or 2. The pixels
 /// become what a reader finds. None, all and what is flat in a picture of bumps stay what they are.
-@overflow(wrap) @inline(never) priv fn foretold(mut rgb: Vec<u8>, size: u64, off: u64, bumps: bool, mut out: std.bytes.Bytes) {
+@overflow(wrap) @inline(never) pub fn foretold(mut rgb: Vec<u8>, size: u64, off: u64, bumps: bool, mut out: std.bytes.Bytes) {
     let line = size * 3
     // Pixels are read and written sixteen bytes at a time.
     for _k in 0..16u64 { rgb.push(0u8) }
