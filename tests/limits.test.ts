@@ -1,7 +1,7 @@
 // What a script can ask for that has no good answer, or lies far away, is tiny, or repeats itself.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ball, box, drum, join, loft, material, mesh, plate, ring, tube, type Flat, type Point } from "../src/ts/index.ts";
+import { ball, box, drum, join, lathe, loft, material, mesh, plate, ring, tube, type Flat, type Point } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { call, COLOR, op } from "../src/ts/kernel.ts";
 import type { Shape } from "../src/ts/shape.ts";
@@ -90,6 +90,15 @@ test("the colours of a loft hold where a ring is one point", () => {
   const cone = loft([Array.from({ length: 4 }, (): Point => [0.5, 0.5, 1]), flat(0), flat(-1)], { colors: ["#f00", "#0f0", "#00f"] });
   const { data } = cone.mesh.layers.find((l) => l.id === COLOR)!;
   cone.mesh.corners.forEach((v, c) => assert.deepEqual([...data.slice(c * 4, c * 4 + 3)], v === 0 ? [1, 0, 0] : v < 5 ? [0, 1, 0] : [0, 0, 1]));
+});
+
+test("an outline that ends where it began is turned into a ring, without lids inside", () => {
+  const outline: Flat[] = [[1, 0], [2, 0], [2, 1], [1, 1], [1, 0]];
+  const tyre = lathe(outline, 64);
+  assert.equal(tyre.mesh.starts.length - 1, 4 * 64);
+  near(volume(tyre), 3 * 32 * Math.sin((2 * Math.PI) / 64));
+  const { data } = lathe(outline, 4, ["#f00", "#0f0", "#00f", "#fff"]).mesh.layers.find((l) => l.id === COLOR)!;
+  assert.deepEqual([0, 4, 8, 12].map((face) => [...data.slice(face * 16, face * 16 + 3)]), [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]]);
 });
 
 test("a file says how far its places reach, and no further", () => {

@@ -1414,12 +1414,12 @@ function spread(k: number, count: number, among: number): [number, number] {
 }
 
 type Bands = readonly (Color | readonly Color[])[];
-function bands(what: string, shape: Shape, pole: readonly boolean[], sides: number, colors: Bands | undefined): Shape {
+function bands(what: string, shape: Shape, pole: readonly boolean[], sides: number, colors: Bands | undefined, closed = false): Shape {
   if (!colors) return shape;
   const rings = pole.length;
   if (!colors.length) throw new Error(`${what}: colors is empty. Give one for each ${what === "lathe" ? "point" : "ring"}, or leave it out.`);
   const list = (k: number) => (Array.isArray(colors[k]) && typeof colors[k]![0] !== "number" ? colors[k] : [colors[k]]) as Color[];
-  if (colors.length !== rings - 1) {
+  if (closed || colors.length !== rings - 1) {
     // Any other number of them is spread evenly from the first ring to the last.
     const at = (k: number, i: number): Color => {
       const [from, part] = spread(k, rings, colors.length);
@@ -1446,13 +1446,17 @@ export function box(width: number, height: number, depth: number): Shape {
 }
 
 /** A profile turned around the Y axis. Each point is [radius, height], from the bottom up the outside. A profile that comes
- * back down makes an inside: `[[0.2, 0], [0.2, 1], [0.15, 1], [0.15, 0.1], [0, 0.1]]` is a cup.
+ * back down makes an inside: `[[0.2, 0], [0.2, 1], [0.15, 1], [0.15, 0.1], [0, 0.1]]` is a cup. One that ends where it began is the
+ * outline of a ring, such as a tyre, with a hole through it.
  * `colors` has one for each point, to blend, or one for each step between them, for bands. A list repeats around it. */
 export function lathe(profile: readonly Flat[], sides = 24, colors?: Bands): Shape {
   if (profile.length < 2) throw new Error("lathe: the profile needs at least 2 points.");
   sides = count("lathe", "sides", sides, 3);
   profile.forEach((p, i) => (need("lathe", `the radius of point ${i + 1}`, p[0], 0), need("lathe", `the height of point ${i + 1}`, p[1])));
-  return bands("lathe", roundish(made(op.lathe, profile.flat(), [sides, 0, profile.length]), sides), profile.map((p) => p[0] < 1e-12), sides, colors);
+  const [first, last] = [profile[0]!, profile.at(-1)!];
+  const loop = profile.length > 3 && first[0] === last[0] && first[1] === last[1] && profile.every((p) => p[0] > 1e-12);
+  const rows = loop ? profile.slice(0, -1) : profile;
+  return bands("lathe", roundish(made(op.lathe, rows.flat(), [sides, loop ? 1 : 0, rows.length]), sides), profile.map((p) => p[0] < 1e-12), sides, colors);
 }
 
 /** An upright cylinder, centred. */
@@ -1679,7 +1683,7 @@ export function loft(rings: readonly (readonly Point[])[], options: { closed?: b
   if (odd >= 0) throw new Error(`loft: ring ${odd + 1} has ${rings[odd]!.length} points and the first has ${n}. They must match.`);
   const cap = options.open ? 0 : 1;
   const ridge = ridges("loft", options.folds, rings.length, n);
-  return bands("loft", roundish(made(op.loft, [...rings.flat(2), ...ridge.f], [n, rings.length, options.closed ? 1 : 0, cap, cap, ...ridge.i]), n, options.folds), rings.map((r) => r.every((p) => distance(p, r[0]!) <= 1e-12)), n, options.colors);
+  return bands("loft", roundish(made(op.loft, [...rings.flat(2), ...ridge.f], [n, rings.length, options.closed ? 1 : 0, cap, cap, ...ridge.i]), n, options.folds), rings.map((r) => r.every((p) => distance(p, r[0]!) <= 1e-12)), n, options.colors, options.closed);
 }
 
 /** A ball of even triangles, for rocks and gems: 20 of them, with every edge cut in `split`. 0 and 1 both leave the 20 whole. */

@@ -68,6 +68,32 @@ test("clear pixels cut a face out, and what is behind it shows", () => {
   assert.ok(r > 100 && g < 60, `${r}, ${g} is red`);
 });
 
+test("a triangle thinner than a pixel shows the colour of the place it is seen at, not one from along it", () => {
+  // The left half is red, the right half green, on a square of slivers that all run from one side to the other.
+  const image = { name: "half", hard: true, png: png({ width: 2, height: 1, rgb: Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 255) }) };
+  const n = 300, rows = Array.from({ length: n + 1 }, (_, k) => (2 * k) / n - 1);
+  const triangles = rows.slice(1).flatMap((_, k) => [[2 * k, 2 * k + 1, 2 * k + 3], [2 * k, 2 * k + 3, 2 * k + 2]]);
+  const slivers = new Shape({
+    co: Float64Array.from(rows.flatMap((y) => [-1, y, 0, 1, y, 0])),
+    starts: Int32Array.from({ length: triangles.length + 1 }, (_, k) => 3 * k),
+    corners: Int32Array.from(triangles.flat()),
+    layers: [
+      { id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(triangles.length).fill(store(material("half", "#ffffff", { image }))) },
+      { id: UV, on: 2, width: 2, mixes: true, data: Float64Array.from(triangles.flat().flatMap((v) => [v % 2, 0.5])) },
+    ],
+  }).lean(20);
+  const { rgb } = picture([{ name: "it", shape: slivers, parts: [] }], { size: SIZE, cameras: [front], bare: true, ground: "#000000" });
+  const [s, c] = [Math.sin(Math.PI / 9), Math.cos(Math.PI / 9)], metre = 16;
+  for (let y = 0; y < SIZE; y++)
+    for (let x = 0; x < SIZE; x++) {
+      const [px, py] = [(x + 0.5 - SIZE / 2) / metre, (SIZE / 2 - y - 0.5) / metre];
+      const [along, across] = [px * c - py * s, px * s + py * c];
+      if (Math.abs(along) < 0.15 || Math.abs(along) > 0.9 || Math.abs(across) > 0.9) continue;
+      const [r, g] = rgb.subarray((y * SIZE + x) * 3) as unknown as [number, number];
+      assert.ok(along < 0 ? r > 2 * g : g > 2 * r, `${r}, ${g} at ${x}, ${y}`);
+    }
+});
+
 test("without a floor, the front, the back and the sides of a thing are about as bright, and what faces down is dark", () => {
   const cube = box(1, 1, 1).of(material("grey", "#808080", { rough: 1 }));
   const from = (x: number, y: number, z: number) => seen(cube, { at: [x, y, z], to: [0, 0, 0], wide: 0.4 })[1]!;
