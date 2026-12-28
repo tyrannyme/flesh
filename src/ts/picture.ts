@@ -1,9 +1,10 @@
-import { call, MATERIAL, op } from "./kernel.ts";
+import { call, maths, MATERIAL, op } from "./kernel.ts";
 import { join, lined, linear, materials, Shape, type Color, type Point, type Texture } from "./shape.ts";
 import type { Part } from "./glb.ts";
 import { pixelsOf } from "./png.ts";
 import { cross, unit } from "./spin.ts";
 
+const pow = maths("pow");
 const everything = (parts: Part[]): Shape[] => parts.flatMap((p) => [...(p.shape ? [lined(p.shape)] : []), ...everything(p.parts)]);
 
 /** The front three-quarter view, the side, the back three-quarter view and one from above. */
@@ -174,4 +175,45 @@ export function within(parts: Part[], low: Point, high: Point): Part[] {
     const taken = (on: number, width: number, data: ArrayLike<number>) => Float64Array.from((on === 1 ? kept : turns).flatMap((k) => Array.from({ length: width }, (_, w) => data[k * width + w]!)));
     return [{ name: `${i}`, parts: [], shape: new Shape({ co, starts: Int32Array.from(ends), corners: Int32Array.from(turns, (c) => corners[c]!), layers: layers.map((l) => (l.on === 0 ? l : { ...l, data: taken(l.on, l.width, l.data) })) }) }];
   });
+}
+
+/** For pictures as a console of 1998 made them: nothing but fog behind the model. */
+export const foggy = (fog: Color) => ({ ground: fog, bare: true });
+
+/** The order in which the pixels of a square of four by four go one step up, as those consoles mixed colours they didn't have. */
+const DITHER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const five = (x: number, k: number) => (Math.min(31, Math.floor((Math.min(Math.max(x, 0), 255) * 31) / 255 + (DITHER[k]! + 0.5) / 16)) * 255) / 31;
+/** A drawing as such a console shows it: one pixel for each `step` of them, dim, `haze` of it lost in the fog, and 32 steps of each colour. */
+export function coarse({ width, height, rgb }: { width: number; height: number; rgb: Uint8Array }, fog: Color, step = 3, haze = 0): { width: number; height: number; rgb: Uint8Array } {
+  const back = linear(fog).slice(0, 3).map((x) => Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055)));
+  const out = new Uint8Array(rgb.length);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const [i, j] = [Math.floor(x / step), Math.floor(y / step)];
+      const from = (Math.min(j * step + (step >> 1), height - 1) * width + Math.min(i * step + (step >> 1), width - 1)) * 3;
+      const own = [rgb[from]!, rgb[from + 1]!, rgb[from + 2]!];
+      // The lamps of the drawing are a studio's. What glows stays as bright as it is.
+      const same = own.every((v, c) => Math.abs(v - back[c]!) <= 2);
+      const dim = same || Math.max(...own) > 235 ? 1 : 0.72;
+      own.forEach((v, c) => (out[(y * width + x) * 3 + c] = five(v * dim + (back[c]! - v * dim) * haze, (j % 4) * 4 + (i % 4))));
+    }
+  return { width, height, rgb: out };
+}
+
+/** The model in the fog as someone 1.6 m tall sees it from near, from the middle and from far, each picture 240 lines high. The fog takes `thick` metres to hide almost all. */
+export function inFog(parts: Part[], fog: Color, thick: number): { width: number; height: number; rgb: Uint8Array; far: number[] } {
+  const { low, high } = join(...everything(parts)).bounds;
+  const [tall, wide] = [high[1] - low[1], Math.hypot(high[0] - low[0], high[2] - low[2])];
+  const far = [0.12, 0.28, 0.5].map((share) => Math.max(share * thick, Math.max(tall, wide) * (0.6 + share)));
+  const [x, z] = [(low[0] + high[0]) / 2, (low[2] + high[2]) / 2];
+  const size = 480;
+  const drawn = far.map((d) => {
+    const to: Point = [x, low[1] + tall * 0.5, z];
+    const one = picture(parts, { size, ground: fog as string, bare: true, cameras: [{ at: [x + d * 0.45, Math.max(low[1] + 1.6, to[1]), z + d * 0.893], to, wide: 1 }] });
+    return coarse(one, fog, 2, 1 - pow(Math.E, -3 * pow(d / thick, 1.5)));
+  });
+  const width = size * far.length;
+  const rgb = new Uint8Array(width * size * 3);
+  drawn.forEach((one, k) => { for (let y = 0; y < size; y++) rgb.set(one.rgb.subarray(y * size * 3, (y + 1) * size * 3), (y * width + k * size) * 3); });
+  return { width, height: size, rgb, far };
 }

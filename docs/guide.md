@@ -303,15 +303,28 @@ grain, scratches, stitches, hammered steel. A thousandth of the model's size is 
 paint: say `.wood()` too, and paint only the rest, or leave the word out and paint all of it.
 
 Without a size, a colour goes to each corner, and only what asks for more makes a picture, 1024 wide. `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
-(1 out in the open, 0 deep inside), `rough` and `metal`. `mix(a, b, amount)` blends two
+(1 out in the open, 0 deep inside), `along` (the long way of the piece, for grain and folds), `rough` and `metal`. `mix(a, b, amount)` blends two
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1: mix two near colours with it, for strong clouds look like dirt. `here.material.name` says what is being painted, and
 `paint(model, f, 1024)` paints all the parts of a model in one picture. Keep it quiet: broad, soft changes read better in a game than speckles. A liquid most of all: soup, tea or water is one
 colour, a little darker where it is deep, with a few large drops or bubbles.
 Paint a marking with a hard switch, `y > 0.3 ? "#e8762c" : "#fff4e0"`: its edge is smoothed for you, and a blend of your own only blurs
 it. What stands out or cuts in is a shape, laid on with `.onto()`: the cuts in a loaf, a badge.
 
-**Hard pixels,** as on old consoles: `paint(model, f, { size: 128, hard: true })` with a small size, last of all and in place of `finish`, which would blur them. Games
-show each pixel as a square then. Choose colours in steps, `Math.floor(t * 4) / 4`, not in fades, and few triangles: 6 to 12 sides on what is round.
+**An old console's look,** that of a PlayStation game of 1998, takes `psx` in the place of `finish`:
+
+```ts
+export default psx({ robe, hood, lantern }, { size: 128, wear: 0.5 });
+```
+
+It paints one small picture with hard pixels: folds along cloth, grain along wood, blotches on stone and skin, soft shade, light from above and grime below, in the few colours such a
+console had. There is no other map, and nothing shines. Say what each part is made of, for the brush follows it, and draw on it before with `.paint(f, 256)`: a face, a patch, a rune. `size` is 32 to 256,
+`contrast: 1.4` a stronger brush, `seed` another one. What glows, such as eyes and lit windows, keeps its plain colour. All parts share the picture, so small things that belong
+together are parts of one model: `psx({ bottle, feather, boot }, { size: 128 })`.
+Spend the triangles on the outline: 5 to 8 sides on a limb, 10 on a robe, 300 to 700 for a figure. A limb that bends has a ring of points at the joint: `tube([shoulder, elbow, hand], …)`.
+`flesh customer.ts --psx` draws it as such a game shows it, and a picture more, `customer-fog.png`, in fog from near, further and far: only the outline is left there. `--psx "#22302f,30"` is the fog's colour
+and how many metres one sees. It goes with `--at`, `--close` and `--from`.
+
+For hard pixels of your own, `paint(model, f, { size: 128, hard: true })` does only what `f` says. Choose colours in steps, `Math.floor(t * 4) / 4`, not in fades.
 
 `lathe` and `loft` take `colors`: one for each point or ring to blend between them, or one fewer, for each step, to get clean
 bands. A list in place of a colour repeats around it:

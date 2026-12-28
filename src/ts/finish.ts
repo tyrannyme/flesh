@@ -1,6 +1,7 @@
 import { Moving } from "./motion.ts";
+import { cross, length, plus } from "./spin.ts";
 import { Socket } from "./socket.ts";
-import { aged, crowned, cutOut, drawn, faces, join, parted, Shape, SUN, unit, unlit, type Color, type Here, type Ink, type Material, type Point } from "./shape.ts";
+import { aged, crowned, cutOut, drawn, dull, faces, join, mix, noise, parted, Shape, stepped, SUN, unit, unlit, type Color, type Here, type Ink, type Kind, type Material, type Point } from "./shape.ts";
 
 /** Parts by name, as a script exports them. */
 export type Parts = { [name: string]: Shape | Socket | Parts };
@@ -97,4 +98,48 @@ export function comic<T extends Shape | Parts>(model: T, { light = SUN, shade = 
   const lined = (x: Shape | Socket | Parts): Shape | Socket | Parts =>
     x instanceof Socket ? x : x instanceof Shape ? x.outline(line ?? big * 0.004, ink, toward) : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, lined(v)]));
   return lined(done) as T;
+}
+
+/** How large the surface of a shape is. */
+function areaOf({ mesh: { co, starts, corners } }: Shape): number {
+  const at = (c: number): Point => [co[corners[c]! * 3]!, co[corners[c]! * 3 + 1]!, co[corners[c]! * 3 + 2]!];
+  let sum = 0;
+  for (let f = 0; f + 1 < starts.length; f++) for (let c = starts[f]! + 1; c + 1 < starts[f + 1]!; c++) sum += length(cross(plus(at(c), at(starts[f]!), -1), plus(at(c + 1), at(starts[f]!), -1))) / 2;
+  return sum;
+}
+
+/** What the brush leaves on each kind of surface: how long a stroke is against its width, how many pixels it is wide, and how much it changes the light. */
+const STROKES: { [kind in Kind | "none"]: readonly [long: number, wide: number, much: number] } = {
+  wood: [9, 2.2, 0.85], bark: [6, 2.6, 1], cloth: [7, 5, 0.8], leather: [2.5, 5, 0.6], stone: [1, 5, 0.7], glaze: [1, 9, 0.3], skin: [2, 6, 0.55], leaf: [4, 3, 0.7], none: [2.5, 5, 0.6],
+};
+
+/** Paints a model as the consoles of 1998 had it, in the place of `finish`: one small picture with hard pixels, in which all light, folds, grain and grime are
+ * painted, and no other map. `size` is how many pixels wide it is, `wear` how much grime there is, from 0 to 1, and `contrast` how strong the brush is. Glass and what glows
+ * stay as they are. */
+export function psx<T extends Shape | Parts>(model: T, { size = 128, wear = 0.5, contrast = 1, seed = 0 }: { size?: number; wear?: number; contrast?: number; seed?: number } = {}): T {
+  if (!(size >= 16 && size <= 512 && size % 1 === 0)) throw new Error(`psx: a picture ${size} pixels wide is not one of that time. Give it 32 to 256.`);
+  if (!(wear >= 0 && wear <= 1)) throw new Error(`psx: a wear of ${wear} is not between 0, as new, and 1, dug up.`);
+  if (!(contrast >= 0 && contrast <= 3)) throw new Error(`psx: a contrast of ${contrast} is not between 0, flat, and 3.`);
+  const { big, low, tall } = measured(model);
+  return whole(model, (all) => {
+    // How large a pixel is on the model, where three in five are used.
+    const pixel = Math.sqrt(areaOf(all) / (size * size * 0.6));
+    const [x, y, z] = [seed * 7.31 * pixel, seed * 3.17 * pixel, seed * 5.83 * pixel];
+    const painted = all.paint((p, here) => {
+      const [long, wide, much] = STROKES[here.material.kind ?? "none"];
+      const way = here.along;
+      const far = (p[0] * way[0] + p[1] * way[1] + p[2] * way[2]) * (1 - 1 / long);
+      const stroke: Point = [p[0] - way[0] * far + x, p[1] - way[1] * far + y, p[2] - way[2] * far + z];
+      const height = Math.min(Math.max((p[1] - low) / (tall || 1), 0), 1);
+      const [strokes, dots, cloud] = [noise(stroke, pixel * wide, 1), noise([p[0] + x, p[1] + y, p[2] + z], pixel * 1.2, 2), noise([p[0] + x, p[1] + y, p[2] + z], pixel * 14, 3)];
+      const brush = (strokes - 0.5) * much * 1.9 + (dots - 0.5) * 0.5 + (cloud - 0.5) * 0.5;
+      // Light comes from above, and less of it the lower and the deeper a place lies.
+      const light = (0.45 + 0.55 * here.open) * (0.86 + 0.2 * here.normal[1]) * (0.78 + 0.34 * height) * (1 + 0.5 * here.edge - 0.45 * here.hollow) * (brush < 0 ? 1 / (1 - brush * 1.3 * contrast) : 1 + brush * contrast);
+      const grime = wear * Math.min(1, Math.max(0, (1 - height) ** 2 * 1.1 + here.hollow * 0.7 + (cloud - 0.55) * 1.2)) * (0.4 + dots * 0.8);
+      const c = mix(here.color, "#2a2620", Math.min(grime, 0.8));
+      // Five bits for each colour, as those consoles had.
+      return c.map((v) => stepped(v * Math.max(light, 0.08) * 1.15)) as unknown as Color;
+    }, { size, hard: true, reach: big * 0.05 });
+    return dull(painted);
+  }, dull, (m) => m.glass > 0 || !!m.pane || m.glow.some((v) => v > 0));
 }

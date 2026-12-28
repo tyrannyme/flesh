@@ -22,6 +22,8 @@ export interface Here {
   hollow: number;
   /** 1 in the open, down to 0 deep inside or under something: soft shade, and where weather doesn't come. */
   open: number;
+  /** The long way of the piece it is on, for grain, folds and brush strokes that run along a beam or a sleeve. Straight up where no way is longer. */
+  along: Point;
   rough: number;
   metal: number;
   /** What the surface is made of: `here.material.name`. */
@@ -255,6 +257,7 @@ const again = new WeakMap<Texture, { shape: Shape; use: Use; had: Float64Array }
 /** What `finish` does to all parts at once. Scripts say `finish`. */
 export let aged: (shape: Shape, use: Use) => Shape;
 /** The flat colours and the one darker tone of a drawing for all parts at once. Scripts say `comic`. */
+export let dull: (shape: Shape) => Shape;
 export let drawn: (shape: Shape, how: { size: number; light: Point; shade: Color; reach: number; lift: number }) => Shape;
 /** The same material in its own colour, whatever light falls on it. */
 export let unlit: (shape: Shape) => Shape;
@@ -919,7 +922,7 @@ export class Shape {
     const colored = this.#paint((p, had, face) => {
       if (more) return had;
       const material = this.#made(face);
-      const c = f(p, { color: had, get normal() { return far<Point>([0, 0, 0]); }, get edge() { return far(0); }, get hollow() { return far(0); }, get open() { return far(1); }, rough: material.rough, metal: material.metal, material });
+      const c = f(p, { color: had, get normal() { return far<Point>([0, 0, 0]); }, get edge() { return far(0); }, get hollow() { return far(0); }, get open() { return far(1); }, get along() { return far<Point>([0, 1, 0]); }, rough: material.rough, metal: material.metal, material });
       more ||= typeof c === "object" && !Array.isArray(c);
       return c && !more ? linear(c as Color) : had;
     });
@@ -965,7 +968,8 @@ export class Shape {
     const bright = Math.max(1, ...new Set(before?.data ?? [0]).values().flatMap((m) => materials[m]!.glow));
     const kind = (face: number) => (before ? before.data[face]! : 0);
     const p = new Painted(n, { rougher, glowing, bumpy }, bright, old, base, { NORMAL: asked.has("normal") ? NORMAL : -1, COLORS: even ? -1 : COLORS, EDGE: bends ? EDGE : -1, OLD: was ? OLD : -1, OPEN: soon ? OPEN : -1 }, even ? [tints[0]!, tints[1]!, tints[2]!] : [1, 1, 1], f, alone);
-    for (let k = 0; k < n; k++) p.first(k, under, k * EACH, kind(places[k * 2 + 1]!));
+    if (asked.has("along")) p.ways = longways(ready.mesh);
+    for (let k = 0; k < n; k++) (p.face = places[k * 2 + 1]!), p.first(k, under, k * EACH, kind(places[k * 2 + 1]!));
     let opened = false;
     const open = () => {
       if (opened || !p.rougher) return;
@@ -1037,6 +1041,7 @@ export class Shape {
         quarter(k, of, 1, to % size, across);
         quarter(k, of, size, (to / size) | 0, down);
         sum.fill(0);
+        p.face = places[k * 2 + 1]!;
         for (let s = 0; s < 4; s++) {
           const x = s & 1 ? 1 : -1;
           const y = s & 2 ? 1 : -1;
@@ -1084,6 +1089,7 @@ export class Shape {
     aged = (shape, use) => shape.#aged(use);
     drawn = (shape, how) => shape.#drawn(how);
     unlit = (shape) => shape.#material({ unlit: true });
+    dull = (shape) => shape.#material({ kind: undefined, bumps: undefined, finish: undefined, shaded: undefined, rough: 1, metal: 0 });
     crowned = (cards, rest) => {
       const { corners, layers } = cards.mesh;
       const { f } = call(op.crown, [], cutters(cards), [cards.mesh, rest?.mesh ?? { co: new Float64Array(0), starts: Int32Array.of(0), corners: new Int32Array(0), layers: [] }]);
@@ -1893,7 +1899,7 @@ const LIGHT = Array.from({ length: 256 }, (_, k) => (k / 255 <= 0.04045 ? k / 25
 /** The darkest colours change fastest: the first fiftieth of the light, in as many steps. */
 const DARK = Uint8Array.from({ length: 4097 }, (_, k) => Math.round(255 * (k / 204800 <= 0.0031308 ? (k / 204800) * 12.92 : 1.055 * pow(k / 204800, 1 / 2.4) - 0.055)));
 const STORED = Uint8Array.from({ length: 4097 }, (_, k) => Math.round(255 * (k / 4096 <= 0.0031308 ? (k / 4096) * 12.92 : 1.055 * pow(k / 4096, 1 / 2.4) - 0.055)));
-const HERE = new Set(["color", "normal", "edge", "hollow", "open", "rough", "metal", "material"]);
+const HERE = new Set(["color", "normal", "edge", "hollow", "open", "along", "rough", "metal", "material"]);
 /** What of `here`, its second argument, a function can ask for, by its own text. In doubt it is all of it. */
 export function askedOf(f: (...x: never[]) => unknown): ReadonlySet<string> {
   const text = Function.prototype.toString.call(f);
@@ -1944,6 +1950,41 @@ type Pictures = { image?: Pixels | undefined; finish?: Pixels | undefined; shine
 /** Where the numbers of a place have what was asked for, or -1. */
 interface Spots { NORMAL: number; COLORS: number; EDGE: number; OLD: number; OPEN: number }
 const NOWHERE: Point = [0, 0, 0];
+const UP: Point = [0, 1, 0];
+/** The long way of the piece that each face belongs to: that in which its points lie furthest apart, or up where no way is clearly longer. */
+function longways({ co, starts, corners }: Mesh): Point[] {
+  const own = Int32Array.from({ length: co.length / 3 }, (_, v) => v);
+  const root = (v: number): number => {
+    while (own[v] !== v) v = own[v] = own[own[v]!]!;
+    return v;
+  };
+  for (let f = 0; f + 1 < starts.length; f++) for (let c = starts[f]! + 1; c < starts[f + 1]!; c++) own[root(corners[c]!)] = root(corners[starts[f]!]!);
+  // How many points each piece has, their sum, and the sums of their products.
+  const sums = new Map<number, number[]>();
+  for (let v = 0; v * 3 < co.length; v++) {
+    const s = sums.get(root(v)) ?? new Array<number>(10).fill(0);
+    sums.set(root(v), s);
+    const [x, y, z] = [co[v * 3]!, co[v * 3 + 1]!, co[v * 3 + 2]!];
+    [1, x, y, z, x * x, y * y, z * z, x * y, y * z, x * z].forEach((a, k) => (s[k]! += a));
+  }
+  const ways = new Map<number, Point>();
+  for (const [piece, [n, x, y, z, xx, yy, zz, xy, yz, xz]] of sums as Map<number, [number, number, number, number, number, number, number, number, number, number]>) {
+    const [a, b, c, d, e, f] = [xx - (x * x) / n, yy - (y * y) / n, zz - (z * z) / n, xy - (x * y) / n, yz - (y * z) / n, xz - (x * z) / n];
+    const times = ([p, q, r]: Point): Point => [a * p + d * q + f * r, d * p + b * q + e * r, f * p + e * q + c * r];
+    // The largest of the three grows fastest.
+    let way: Point = a > b && a > c ? [1, 0.1, 0.1] : b > c ? [0.1, 1, 0.1] : [0.1, 0.1, 1];
+    let much = 0;
+    for (let k = 0; k < 24; k++) {
+      const to = times(way);
+      much = Math.hypot(...to);
+      if (!much) break;
+      way = [to[0] / much, to[1] / much, to[2] / much];
+    }
+    // Twice as far spread as the two others together is a third longer than wide.
+    ways.set(piece, much > (a + b + c - much) * 0.9 ? way : UP);
+  }
+  return Array.from({ length: starts.length - 1 }, (_, f) => ways.get(root(corners[starts[f]!]!))!);
+}
 /** The pixels that a script paints, and what it made of each. A class of its own, so that what the computer learns about its functions
  * from one paint holds for the next. */
 class Painted {
@@ -1954,6 +1995,9 @@ class Painted {
   readonly finishes: Uint8Array;
   readonly glows: Uint8Array;
   readonly high: Float32Array;
+  /** The face that is asked about, and the long way of the piece of each face, if that is asked for. */
+  face = 0;
+  ways: readonly Point[] | undefined;
   rougher: boolean;
   glowing: boolean;
   bumpy: boolean;
@@ -2029,7 +2073,7 @@ class Painted {
       ? (this.#f as (p: Point) => Ink)(p)
       : this.#f(p, {
           color: [red, green, blue], normal: NORMAL < 0 ? NOWHERE : [under[at + NORMAL]!, under[at + NORMAL + 1]!, under[at + NORMAL + 2]!],
-          edge: EDGE < 0 ? 0 : under[at + EDGE]!, hollow: EDGE < 0 ? 0 : under[at + EDGE + 1]!, open: OPEN < 0 ? 1 : under[at + OPEN]!, rough, metal, material: m,
+          edge: EDGE < 0 ? 0 : under[at + EDGE]!, hollow: EDGE < 0 ? 0 : under[at + EDGE + 1]!, open: OPEN < 0 ? 1 : under[at + OPEN]!, along: this.ways?.[this.face] ?? UP, rough, metal, material: m,
         });
     let color: Color | undefined | void;
     if (typeof picked === "object" && !Array.isArray(picked)) {
@@ -2112,6 +2156,9 @@ class Painted {
 
 /** Light as a stored value. */
 const stored = (x: number): number => (x >= 1 ? 255 : x <= 0 ? 0 : x < 0.02 ? DARK[Math.round(x * 204800)]! : STORED[Math.round(x * 4096)]!);
+
+/** The nearest of the 32 steps that a colour had on old consoles, as light. */
+export const stepped = (x: number): number => LIGHT[Math.round((Math.round((stored(Math.min(x, 1)) * 31) / 255) * 255) / 31)]!;
 
 /** Between two colours: 0 is all `a`, 1 is all `b`. */
 export function mix(a: Color, b: Color, amount: number): Mixed {
