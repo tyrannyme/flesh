@@ -9,6 +9,7 @@ import test from "node:test";
 import { glb } from "../src/ts/glb.ts";
 import { ball, box, psx, rod, tube } from "../src/ts/index.ts";
 import { pixelsOf } from "../src/ts/png.ts";
+import { coarse } from "../src/ts/picture.ts";
 import { partsOf } from "../src/ts/script.ts";
 import { load, MATERIAL } from "../src/ts/kernel.ts";
 import { materials, type Shape } from "../src/ts/shape.ts";
@@ -76,4 +77,15 @@ test("fog takes a distance in metres, including fractions", () => {
   } finally {
     fs.rmSync(dir, { recursive: true });
   }
+});
+
+test("a short last block samples the edge of the picture and keeps its dither", () => {
+  const rgb = new Uint8Array(4 * 4 * 3);
+  rgb.set([255, 0, 0], 15);
+  rgb.set([0, 255, 0], 21);
+  rgb.set([0, 0, 255], 39);
+  rgb.set([255, 255, 255], 45);
+  const out = coarse({ width: 4, height: 4, rgb }, "#000000", 3, 0.5);
+  const row = [123, 0, 0, 123, 0, 0, 123, 0, 0, 0, 131, 0];
+  assert.deepEqual([...out.rgb], [...row, ...row, ...row, 0, 0, 131, 0, 0, 131, 0, 0, 131, 123, 123, 123]);
 });

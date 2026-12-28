@@ -187,16 +187,27 @@ const five = (x: number, k: number) => (Math.min(31, Math.floor((Math.min(Math.m
 export function coarse({ width, height, rgb }: { width: number; height: number; rgb: Uint8Array }, fog: Color, step = 3, haze = 0): { width: number; height: number; rgb: Uint8Array } {
   const back = linear(fog).slice(0, 3).map((x) => Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055)));
   const out = new Uint8Array(rgb.length);
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const [i, j] = [Math.floor(x / step), Math.floor(y / step)];
-      const from = (Math.min(j * step + (step >> 1), height - 1) * width + Math.min(i * step + (step >> 1), width - 1)) * 3;
-      const own = [rgb[from]!, rgb[from + 1]!, rgb[from + 2]!];
-      // The lamps of the drawing are a studio's. What glows stays as bright as it is.
-      const same = own.every((v, c) => Math.abs(v - back[c]!) <= 2);
-      const dim = same || Math.max(...own) > 235 ? 1 : 0.72;
-      own.forEach((v, c) => (out[(y * width + x) * 3 + c] = five(v * dim + (back[c]! - v * dim) * haze, (j % 4) * 4 + (i % 4))));
+  if (!Number.isSafeInteger(step) || step < 1) throw new RangeError("A pixel must be at least one whole dot across.");
+  // Light and dither one sample per block, then repeat its first row.
+  for (let y = 0; y < height; y += step) {
+    const row = Math.min(y + (step >> 1), height - 1) * width;
+    for (let x = 0; x < width; x += step) {
+      const from = (row + Math.min(x + (step >> 1), width - 1)) * 3;
+      const r = rgb[from]!, g = rgb[from + 1]!, b = rgb[from + 2]!;
+      const same = Math.abs(r - back[0]!) <= 2 && Math.abs(g - back[1]!) <= 2 && Math.abs(b - back[2]!) <= 2;
+      const dim = same || Math.max(r, g, b) > 235 ? 1 : 0.72;
+      const tile = ((y / step) % 4) * 4 + (x / step) % 4;
+      const at = (y * width + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        const v = rgb[from + c]! * dim;
+        out[at + c] = five(v + (back[c]! - v) * haze, tile);
+      }
+      for (let k = 1; k < step && x + k < width; k++) {
+        for (let c = 0; c < 3; c++) out[at + k * 3 + c] = out[at + c]!;
+      }
     }
+    for (let k = 1; k < step && y + k < height; k++) out.copyWithin((y + k) * width * 3, y * width * 3, (y + 1) * width * 3);
+  }
   return { width, height, rgb: out };
 }
 
