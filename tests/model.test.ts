@@ -41,3 +41,15 @@ test("a packed part keeps its hinge even when its middle is elsewhere", () => {
   assert.deepEqual(flap.origin, shape.origin);
   assert.deepEqual(flap.middle, shape.middle);
 });
+
+test("a picture on an edited part keeps its GLB wrap modes without changing other pictures", () => {
+  const pngBytes = png({ width: 1, height: 1, rgb: Uint8Array.of(210, 75, 40) });
+  const image = { name: "atlas", png: pngBytes, wrap: [33071, 33648] as const };
+  const board = box(1, 2, 3).of(material("oak", "#fff", { image })).uv(([x, y]) => [x, y]);
+  const make = (shape: typeof board) => glb("door", [{ name: "panel", shape, parts: [] }]).bytes;
+  const { json } = surfaces(make(model(make(board)).panel!.up(1)));
+  assert.deepEqual(json.samplers[json.textures[0].sampler], { magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33648 });
+  const plain = surfaces(make(board.of(material("tile", "#fff", { image: { name: "tile", png: pngBytes } }))));
+  assert.equal(plain.json.samplers.length, 2);
+  assert.equal(plain.json.textures[0].sampler, 0);
+});

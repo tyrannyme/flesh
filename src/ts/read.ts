@@ -232,13 +232,16 @@ const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.tra
 
 function unpack(file: Uint8Array, still: boolean, stance: Pose = {}): Model {
   const { json, view, numbers, roots, stands, holds, morphed, pose: posed, pull: pulled } = opened(file, stance);
+  const editing = typeof stance === "function";
   const kept = new Map<string, Texture>();
   const texture = (t: { index: number } | undefined, what: string): { [k: string]: Texture } => {
     if (!t) return {};
     const { source, sampler } = json.textures[t.index];
-    const hard = json.samplers?.[sampler]?.magFilter === 9728;
-    const key = `${source} ${hard}`;
-    if (!kept.has(key)) kept.set(key, { name: json.images[source].name ?? `Image ${source}`, png: view(json.images[source].bufferView).bytes.slice(), hard });
+    const { magFilter, wrapS = 10497, wrapT = 10497 } = json.samplers?.[sampler] ?? {};
+    const hard = magFilter === 9728;
+    const wrap = editing && (wrapS !== 10497 || wrapT !== 10497) ? [wrapS, wrapT] as const : undefined;
+    const key = `${source} ${hard} ${wrap}`;
+    if (!kept.has(key)) kept.set(key, { name: json.images[source].name ?? `Image ${source}`, png: view(json.images[source].bufferView).bytes.slice(), hard, ...(wrap && { wrap }) });
     return { [what]: kept.get(key)! };
   };
   // A shape has one set of UVs: the one its material's pictures use, and the first where none does.
@@ -378,7 +381,6 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}): Model {
   }
   const skeletons: Skeleton[] = (still ? [] : json.skins ?? []).map((s: any, at: number) => ({ name: s.name ?? `Skeleton ${at}`, bones: s.joints.map((j: number) => names[j]) }));
 
-  const editing = typeof stance === "function";
   const node = (at: number): Part => {
     const n = json.nodes[at];
     const from = holds.get(at) ?? at;

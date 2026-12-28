@@ -45,6 +45,8 @@ export interface Texture {
   png: Uint8Array;
   /** Shows its pixels as squares instead of blending them. */
   hard?: boolean;
+  /** Wrap modes of a picture brought in from a GLB, for writing it back. */
+  wrap?: readonly [number, number];
 }
 
 /** What `finish` knows how to make, in the order the kernel counts them. */

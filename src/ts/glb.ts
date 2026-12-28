@@ -259,6 +259,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
     return { name: clip.name, samplers, channels, ...said(clip) };
   });
   const images: { image: object; sampler: number }[] = [];
+  const samplers: { magFilter: number; minFilter: number; wrapS?: number; wrapT?: number }[] = [...SAMPLERS];
   const kept = new Map<Texture, number>();
   const smaller = new Set<string>();
   const texture = (t: Texture, what: 0 | 1 | 2) => {
@@ -266,7 +267,14 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
       const half = web && web.half !== false ? halved(t, what) : undefined;
       if (half) smaller.add(`${half.from} → ${half.to}`);
       kept.set(t, images.length);
-      images.push({ image: { name: t.name, mimeType: "image/png", bufferView: store(half?.png ?? t.png) }, sampler: t.hard ? 1 : 0 });
+      let sampler = t.hard ? 1 : 0;
+      if (t.wrap) {
+        const [wrapS, wrapT] = t.wrap;
+        const filter = SAMPLERS[sampler]!;
+        sampler = samplers.findIndex((s) => s.magFilter === filter.magFilter && s.wrapS === wrapS && s.wrapT === wrapT);
+        if (sampler < 0) sampler = samplers.push({ ...filter, wrapS, wrapT }) - 1;
+      }
+      images.push({ image: { name: t.name, mimeType: "image/png", bufferView: store(half?.png ?? t.png) }, sampler });
     }
     return { index: kept.get(t)! };
   };
@@ -310,7 +318,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
     materials: looks,
     ...(skins.length ? { skins } : {}),
     ...(animations.length ? { animations } : {}),
-    ...(images.length ? { textures: images.map(({ sampler }, source) => ({ sampler, source })), images: images.map(({ image }) => image), samplers: SAMPLERS } : {}),
+    ...(images.length ? { textures: images.map(({ sampler }, source) => ({ sampler, source })), images: images.map(({ image }) => image), samplers } : {}),
     ...(needs.length + likes.length ? { extensionsUsed: [...likes, ...needs] } : {}),
     ...(needs.length ? { extensionsRequired: needs } : {}),
     accessors,
