@@ -77,9 +77,10 @@ export function aims(clip: string, look: unknown): [number, Aim][] {
 
 /** Turns all eyes of the model toward what a clip says they look at. `find` gives the place of a name in the model as it was made, and
  * the part of the file that carries it. */
-export function aimed(motion: Moving, clip: string, look: [number, Aim][], eyes: Eyes[], find: (name: string) => { node: string; at: Point }): void {
+export function aimed(motion: Moving, clip: string, look: [number, Aim][], seconds: number, eyes: Eyes[], find: (name: string) => { node: string; at: Point }): void {
   const { loop, tracks } = motion.clips.find((c) => c.name === clip)!;
-  const long = Math.max(look.at(-1)![0], tracks.length ? motion.long(clip) : 0);
+  const long = Math.max(seconds, look.at(-1)![0], tracks.length ? motion.long(clip) : 0);
+  if (long * RATE > 1e6) throw new Error(`moving: look in the clip ${clip} takes too many samples at ${RATE} a second. Give it a shorter time.`);
   const keys: [number, Aim][] = [...look];
   if (loop && keys[0]![0] > 0) keys.unshift([0, keys.at(-1)![1]]);
   if (loop && keys.at(-1)![0] < long) keys.push([long, keys[0]![1]]);

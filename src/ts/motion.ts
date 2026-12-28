@@ -519,7 +519,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
   for (const { name, moves } of script) {
     if (moves.look === undefined) continue;
     if (!eyes.length) throw new Error(`moving: the clip ${name} has a look, and the model has no eyes to look with. Make them with eye(0.04, { apart: 0.12 }).`);
-    aimed(out, name, aims(name, moves.look), eyes, (to) => {
+    aimed(out, name, aims(name, moves.look), moves.seconds ?? 0, eyes, (to) => {
       const joint = joints.find((j) => j.name === to);
       if (joint) return { node: went.get(`\0${to}`)!, at: joint.from.map((x, a) => (x + joint.to[a]!) / 2) as unknown as Point };
       const part = [...shapes.keys()].filter((p) => (p === to || p.endsWith(`.${to}`)) && !held.get(p)?.weights);
@@ -796,6 +796,8 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
     if (!pairs.length) throw new Error(`moving: ${name} in the clip ${clip} has no keys. Give it some, or leave it out.`);
     pairs.sort((a, b) => a[0] - b[0]);
     const at = pairs.map(([t]) => t);
+    if (at.some((t, k) => !Number.isFinite(Math.fround(t)) || (k && Math.fround(t) <= Math.fround(at[k - 1]!))))
+      throw new Error(`moving: give ${name} in the clip ${clip} different seconds. The file holds each time as a 32-bit number. Move the keys further apart.`);
     const poses = pairs.map(([, p]) => p);
     poses.forEach((pose, i) => {
       const where = `${name} at ${at[i]} s in the clip ${clip}`;
@@ -837,6 +839,7 @@ function framed(clip: string, { pose, seconds, loop }: Moves): { [thing: string]
   if (typeof pose !== "function") throw new Error(`moving: pose in the clip ${clip} is ${JSON.stringify(pose)}. It is a function of the moment, from 0 to 1, that gives all poses then: pose: (t) => ({ arm: { turn: [0, 0, 60 * t] } }).`);
   if (seconds === undefined) throw new Error(`moving: the clip ${clip} has a pose for each moment, but not how long it takes. Add seconds: 1.`);
   const count = Math.max(2, Math.ceil(seconds * RATE - 1e-9));
+  if (count > 1e6) throw new Error(`moving: the clip ${clip} needs ${count} poses. Give it a shorter time or write individual keys.`);
   const moments = Array.from({ length: loop ? count : count + 1 }, (_, k) => {
     const all = pose(k / count);
     if (!all || typeof all !== "object") throw new Error(`moving: pose in the clip ${clip} gives ${JSON.stringify(all)} at ${k / count}. It must give poses by name: { arm: { turn: [0, 0, 60] } }.`);
@@ -881,6 +884,8 @@ function written(name: string, moves: Moves, does: Does[], went: (t: Thing) => s
     // Every key, and enough moments between them.
     const moments = (curved: boolean): number[] => {
       if (!curved) return at;
+      if ((at[last]! - at[0]!) * RATE > 1e6 || !Number.isSafeInteger(Math.floor(at[last]! * RATE)))
+        throw new Error(`moving: the clip ${name} takes too many samples at ${RATE} a second. Give it a shorter time.`);
       const out = [...at];
       for (let i = Math.floor(at[0]! * RATE) + 1; i / RATE < at[last]!; i++) if (at.every((t) => Math.abs(t - i / RATE) > 0.2 / RATE)) out.push(i / RATE);
       return out.sort((a, b) => a - b);
@@ -906,6 +911,13 @@ function written(name: string, moves: Moves, does: Does[], went: (t: Thing) => s
       track("scale", three("scale"), ease, (x) => x.every((v) => v === 1), (x) => spun(undo(thing.own), x as unknown as Point).map(Math.abs));
     }
     if (thing.morphs.length) track("morphs", thing.morphs.map((m) => row((p) => (p[m] as number | undefined) ?? 0)), ease, (x) => x.every((v) => v === 0), (x) => x);
+  }
+  // A file ends at its last key. Keep a final pause without changing the easing before it.
+  if (tracks.length && tracks.every((t) => t.times[t.times.length - 1]! < end)) {
+    const t = tracks[0]!;
+    const values = Array.from(t.values);
+    t.values = values.concat(values.slice(-values.length / t.times.length));
+    t.times = [...Array.from(t.times), end];
   }
   if (!tracks.length && moves.look === undefined) throw new Error(`moving: the clip ${name} moves nothing: every pose in it is how the model was made.`);
   return { name, loop, ...(typeof moves.speed === "number" && { speed: moves.speed }), ...(typeof moves.layer === "string" && { layer: moves.layer }), ...((extras) => extras && { extras })(extrasOf(name, moves.extras)), tracks };

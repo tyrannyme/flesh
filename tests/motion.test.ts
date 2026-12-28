@@ -1,6 +1,7 @@
 // Bones, morphs and clips as scripts write them. Run with `node --test tests/motion.test.ts`.
 
 import assert from "node:assert/strict";
+import { eye } from "../src/ts/eye.ts";
 import fs from "node:fs";
 import test from "node:test";
 import { glb, type Part } from "../src/ts/glb.ts";
@@ -306,4 +307,19 @@ test("parts with more and with fewer morphs can be drawn together", () => {
   const m = moving({ one: cube(0).morph("a", wide(cube(0))), two: cube(1).morph("a", wide(cube(1))).morph("b", wide(cube(1))).morph("c", wide(cube(1))) }, { clips: { go: { one: { 0: {}, 1: { a: 1 } } } } });
   const { rgb } = picture(m.at("go", 1), { size: 48 });
   assert.ok(new Set(rgb).size > 10);
+});
+
+test("a clip keeps its last pose until the second it says, also with only a look", () => {
+  const s = box(1, 1, 1);
+  const m = moving({ s }, { clips: { wait: { seconds: 60, s: { 0: {}, 1: { move: [0, 1, 0] } } } } });
+  assert.equal(m.long("wait"), 60);
+  assert.equal(Array.from(open(file(m)).clips[0]!.tracks[0]!.times).at(-1), 60);
+  near(m.at("wait", 30)[0]!.shape!.middle, [0, 1, 0], 1e-6);
+  assert.equal(moving({ eyes: eye(0.1) }, { clips: { see: { seconds: 2, look: [0, 0, 1] } } }).long("see"), 2);
+});
+
+test("keys must be different seconds in the file and sampled poses must fit", () => {
+  const s = box(1, 1, 1);
+  assert.throws(() => moving({ s }, { clips: { blink: { s: { 1: {}, 1.000000001: { scale: 2 } } } } }), /blink.*different seconds/);
+  assert.throws(() => moving({ s }, { clips: { wait: { seconds: 1e20, pose: () => ({}) } } }), /wait.*shorter/);
 });
