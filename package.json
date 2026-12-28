@@ -1,6 +1,6 @@
 {
   "name": "flesh",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A 3D modeling engine without a window: TypeScript in, GLB and pictures out",
   "license": "MIT",
   "repository": "github:tyrannyme/flesh",
