@@ -160,4 +160,4 @@ A script is a program: it can do on your computer whatever you can. Read one fro
 
 ## Licence
 
-[MIT](LICENSE). What you make with Flesh is yours. The built-in letters are [Lilita One](src/fonts/OFL.txt) by Juan Montoreano, under the SIL Open Font License.
+[MIT](LICENSE). What you make with Flesh is yours. The body that `human()` starts from is data of the [MakeHuman](https://static.makehumancommunity.org) project, released as [CC0](src/human/README.md). The built-in letters are [Lilita One](src/fonts/OFL.txt) by Juan Montoreano, under the SIL Open Font License.

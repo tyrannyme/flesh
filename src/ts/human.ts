@@ -497,7 +497,8 @@ export function human(options: HumanOptions = {}): Human {
     bones,
     lines,
     inMouth([x, y, z]) {
-      return Math.abs(x) < wide && y > floor && y < roof && z < fronts()[Math.floor((y - floor) / cell) * across + Math.floor((x + wide) / cell)]! - tall * 0.0018;
+      // The nape lies as far behind the lips, at the same height.
+      return Math.abs(x) < wide && y > floor && y < roof && z > front - tall * 0.068 && z < fronts()[Math.floor((y - floor) / cell) * across + Math.floor((x + wide) / cell)]! - tall * 0.0018;
     },
     lips([x, y, z]) {
       if (z < front) return false;

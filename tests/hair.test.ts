@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ball, blend, hair, join, lock, moving, person, tube, type Hair, type Point, type Shape } from "../src/ts/index.ts";
+import { ball, blend, hair, human, join, lock, moving, person, tube, type Hair, type Point, type Shape } from "../src/ts/index.ts";
 import { check } from "../src/ts/check.ts";
 import { Solids } from "../src/ts/inside.ts";
 
@@ -85,6 +85,11 @@ test("a lock is one closed solid with a pointed end", () => {
   assert.ok(made.size[0] > 0.028 && made.size[0] < 0.06);
   assert.equal(made.points.filter((p) => p[1] < 0.8 + 1e-6).length, 1);
   assert.ok(lock([[0, 1.72, 0.06], [0.03, 1.66, 0.1]], { up: head }).points.length > 0);
+});
+
+test("no lock is inside out, however wild they are", () => {
+  const made = hair(human({ tall: 1.7, sex: "woman", age: 22, ideal: 0.9, face: { headRound: 0.4 } }).skin, { style: "short", bangs: "side", parting: "none", volume: 0.05, locks: 16, loose: 10, ragged: 0.8 });
+  assert.deepEqual(check([{ name: "hairs", shape: made, parts: [] }]).notes.filter((n) => /inside out/.test(n)), []);
 });
 
 test("what it can't do it says, with what to write instead", () => {

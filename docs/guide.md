@@ -345,7 +345,7 @@ export default moving(finish({ chest, lid }, 0.3), {
 });
 ```
 
-`turn` is in degrees around x, y and z. Around x, more than 0 takes the top toward the front, around y it is counter-clockwise from
+`turn` is in degrees around x, then y, then z. Around x, more than 0 takes the top toward the front, around y it is counter-clockwise from
 above, and around z the top goes to the left. What bends needs bones:
 
 ```ts
@@ -385,6 +385,7 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   It needs the clip's `seconds`. A `turn` can be a list, one after the other: `[[0, 0, -75], [-20, 0, 0]]` lowers an arm, then swings it forward.
 - Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
 - `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides, over the ground the model stands on: a foot that hangs in the air has its shadow apart from it.
+  `--at wave --close handR` follows a hand or a face through the six, and `--from right` looks at them from there.
   Every run looks at moments of each clip, too, and says what sinks into the ground, what comes off the rest, which limb goes through another part, and which comes out through its own sleeve.
 - Look at the six moments as someone who doesn't know the clip's name: would they say what happens? A sneeze opens the mouth, and a face and hands act along
   with the body. In a machine follow the force: whatever drives something is joined to it, at every moment.
@@ -631,7 +632,7 @@ export default moving(finish({ skin, brows, jumper, jacket, trousers, boots, eye
 - In a clip, `mood` moves the whole face at once, skin, eyes, lashes and teeth: `talk: { mood: { 0: {}, 0.2: { happy: 0.6, aa: 0.8 }, 0.4: { happy: 1 } } }`. Give the model `who.teeth` and `who.tongue` when
   the mouth opens, and paint what `inMouth(p)` says dark. Where a feeling half shuts the eyes, as `sad` and `lookDown` do, 0.7 of a blink shuts them.
 - What you draw on the face rides on it: `brows.follow(skin)` takes the bones and morphs of the nearest skin. What stands off it says where it is rooted: `lash.follow(skin, (p) => root)`.
-- `fingers: true` gives each finger three bones, `LeftThumb1` to `RightLittle3`, for a clip that closes a hand or points. `{ LeftIndex1: { turn: [0, 0, -65] } }` curls the left one, and `65` the right.
+- `fingers: true` gives each finger three bones, `LeftThumb1` to `RightLittle3`, for a clip that closes a hand or points. `{ LeftIndex1: { turn: [0, 0, -65] } }` curls the left one, and `65` the right. Around y they spread: `{ LeftIndex1: { turn: [0, -10, 0] }, LeftLittle1: { turn: [0, 12, 0] } }`, and the other way round on the right.
 - `hands`: `"relaxed"`, `"open"`, `"fist"`, `"point"` or `{ hold: radius }`, for both or as `{ left, right }`. `handOf(skin)` says where what it holds goes.
 
 ### Places for a game

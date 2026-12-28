@@ -124,9 +124,9 @@ function showing({ key, edge = 0.1, soft = 0.04, shade = ["#a878a8", "#8888c0"],
   return [...lamp, edge, soft, ...of(shade[0]), ...of(shade[1]), rims.length, ...rims.flatMap(({ from: side, color, wide = 0.005, gap = 0.012, strength = 1 }) => [...side, ...of(color, strength), wide, gap])];
 }
 
-/** Moments of a movement side by side, all from the front three-quarter view, at one scale and over one floor: the lowest any of them
- * reaches, or the height the model stands on. */
-export function moments(each: Part[][], floor?: number, size = 480, light: Partial<ReturnType<typeof night>> = {}): { width: number; height: number; rgb: Uint8Array } {
+/** Moments of a movement side by side, all from one side, the front three-quarter view if none is said, at one scale and over one floor: the
+ * lowest any of them reaches, or the height the model stands on. `close` gives each moment a frame of its own instead. */
+export function moments(each: Part[][], floor?: number, size = 480, light: Partial<ReturnType<typeof night>> = {}, from: Point = FOUR[0]!, close?: { low: Point; high: Point }[]): { width: number; height: number; rgb: Uint8Array } {
   const all = each.map((parts) => join(...everything(parts)).bounds);
   const far = (end: "low" | "high", pick: (...x: number[]) => number) => [0, 1, 2].map((a) => pick(...all.map((b) => b[end][a]!))) as unknown as Point;
   const frame = { low: far("low", Math.min), high: far("high", Math.max) };
@@ -135,7 +135,7 @@ export function moments(each: Part[][], floor?: number, size = 480, light: Parti
   const width = size * each.length;
   const rgb = new Uint8Array(width * size * 3);
   each.forEach((parts, k) => {
-    const one = picture(parts, { size, from: [FOUR[0]!], frame, floor: under, ...light });
+    const one = picture(parts, { size, from: [from], frame: close?.[k] ?? frame, floor: under, ...light });
     for (let y = 0; y < size; y++) rgb.set(one.rgb.subarray(y * size * 3, (y + 1) * size * 3), (y * width + k * size) * 3);
   });
   return { width, height: size, rgb };

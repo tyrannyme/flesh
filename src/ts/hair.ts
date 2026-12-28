@@ -131,7 +131,7 @@ class Heap {
   put(face: number[], tones: Color[]) {
     this.faces.push(face), this.tones.push(tones);
   }
-  /** Gives back how much room it takes, in cubic metres. */
+  /** Gives back how much room it takes, in cubic metres. One that turns over on its way, so that a good part of it is inside out, takes none. */
   add(s: Strand, { bend, section: given }: Fine): number {
     const section = s.plain ? Math.max(given, 1) : given;
     const back = BACKS[section]![s.ridges];
@@ -179,7 +179,16 @@ class Heap {
         size += dot(a, cross(b, d));
       }
     if (size < 0) for (let f = first; f < this.faces.length; f++) this.faces[f]!.reverse(), this.tones[f]!.reverse();
-    return Math.abs(size) / 6;
+    // The room between one ring and the next, by which way round the ring goes.
+    const room = { out: 0, in: 0 };
+    ts.forEach((_, k) => {
+      const [from, to] = [this.points[base + k * n]!, this.points[k + 1 < ts.length ? base + (k + 1) * n : tip]!];
+      let area: Point = [0, 0, 0];
+      for (let i = 1; i + 1 < n; i++) area = plus(area, cross(plus(this.points[base + k * n + i]!, from, -1), plus(this.points[base + k * n + i + 1]!, from, -1)));
+      const much = dot(area, plus(to, from, -1));
+      room[much > 0 ? "out" : "in"] += Math.abs(much);
+    });
+    return Math.min(room.out, room.in) > 0.3 * Math.max(room.out, room.in) ? 0 : Math.abs(size) / 6;
   }
   shape(): Shape {
     let k = 0;
@@ -862,6 +871,8 @@ export function hair(skull: Shape, options: Hair = {}): Shape {
   }
   /** All locks. Where two of them would lie in one plane, one moves out by a little more than a game can tell apart. */
   function clean(fine: Fine): Shape {
+    // Finer or coarser, one more may turn over.
+    strands.splice(0, strands.length, ...strands.filter((s) => { bare(); return heap.add(s, fine) > 0; }));
     const [vs, fs]: [number[], number[]] = [[], []];
     for (let times = 0; ; times++) {
       bare();

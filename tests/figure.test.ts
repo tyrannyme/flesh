@@ -150,3 +150,13 @@ test("a belly that is shared out to the legs by hand is told when it is drawn ou
   assert.match(told(animal.follow(([, y, z]) => (y < 0.8 && z > -0.5 ? { Leg: 1 } : { Body: 1 })))[0] ?? "", /^In the clip walk, the skin of body is drawn out by .* follow different bones/);
   assert.deepEqual(told(animal), []);
 });
+
+test("an arm that goes through the wall of a hollow helmet is told, and a hand that reaches in by its opening is not", () => {
+  const bones = { ...person(1.7), Held: { from: [0, 0.4, 0.5], to: [0, 0.5, 0.5], on: "Hips" } } as const;
+  const helmet = tube([[0, 0.26, 0.5], [0, 0.4, 0.5], [0, 0.54, 0.5]], 0.14, 24, { hollow: 0.008 }).follow("Held");
+  const arm = tube(Array.from({ length: 14 }, (_, k): Point => [0.14 + 0.05 * k, 1.36, 0]), 0.035, 12).follow(["LeftUpperArm", "LeftLowerArm", "LeftHand"]);
+  const told = (move: Point) => strays(moving({ helmet, arm }, { bones, clips: { hold: { Held: { 0: { move }, 1: { move } } } } })).filter((s) => s.includes(" into "));
+  // Its wall crosses the arm, and the hand lies in the hollow.
+  assert.match(told([0.72, 0.96, -0.5]).join(), /^In the clip hold, (arm goes .* into helmet|helmet goes .* into arm) at/);
+  assert.deepEqual(told([0.72, 0.4, -0.5]), []);
+});

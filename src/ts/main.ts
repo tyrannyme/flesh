@@ -52,6 +52,7 @@ if (!file || args.includes("--help")) {
   --packed             write shapes and turns in fewer bytes, for programs that know KHR_mesh_quantization
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
                        --at run+aim draws clips of two layers at once
+                       with --close, --only or --from, the six moments show that part or that side
 `);
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
 }
@@ -153,25 +154,23 @@ try {
   }
   // A pose is drawn over the ground the model stands on, so a foot that hangs in the air can be seen to.
   const ground = values["--at"] === undefined ? undefined : standing(still);
-  if (strip) {
-    fs.writeFileSync(`${to}-at.png`, png(moments(strip, ground, 480, room)));
-    drawn.push(`${to}-at.png  six moments of ${values["--at"]}, from its start to its end`);
-  } else if (closes.length || values["--only"] !== undefined || values["--from"] !== undefined || values["--at"] !== undefined) {
-    const all = flat(parts);
-    const named = (text: string) =>
-      text.split(",").flatMap((n) => {
+  if (strip || closes.length || ["--only", "--from", "--at"].some((v) => values[v] !== undefined)) {
+    const named = (text: string, among: Part[]) => {
+      const all = flat(among);
+      return text.split(",").flatMap((n) => {
         const found = all.filter((p) => p.name === n || p.name.startsWith(`${n}.`) || p.name.endsWith(`.${n}`));
         if (!found.length) throw new Error(`There is no part named ${n}. The parts are ${all.map((p) => p.name).join(", ")}.`);
         return found;
       });
-    const only = values["--only"] ? named(values["--only"]).map((p) => ({ name: p.name, shape: p.shape, parts: [] })) : parts;
-    const framed = (close: string) => {
+    };
+    const only = (among: Part[]) => (values["--only"] ? named(values["--only"], among).map((p) => ({ name: p.name, shape: p.shape, parts: [] })) : among);
+    const framed = (close: string, among: Part[]) => {
       const place = close.split(",").map(Number);
       if (place.length === 4 && place.every(Number.isFinite)) {
         const [x, y, z, wide] = place as [number, number, number, number];
         return { low: [x - wide / 2, y - wide / 2, z - wide / 2] as Point, high: [x + wide / 2, y + wide / 2, z + wide / 2] as Point };
       }
-      const near = named(close).map((p) => p.shape.bounds);
+      const near = named(close, among).map((p) => p.shape.bounds);
       const far = (end: "low" | "high", pick: (...x: number[]) => number): Point => [pick(...near.map((b) => b[end][0])), pick(...near.map((b) => b[end][1])), pick(...near.map((b) => b[end][2]))];
       return { low: far("low", Math.min), high: far("high", Math.max) };
     };
@@ -181,15 +180,19 @@ try {
       if (!sides[side] && (!side || !Number.isFinite(turn))) throw new Error(`--from ${side}: it takes front, back, left, right, above, below, or degrees around: --from front,30.`);
       return sides[side] ?? [Math.sin(turn), 0.3, Math.cos(turn)];
     });
-    // One row for each close-up.
+    // One row for each close-up. A clip has a row of moments for each side, too.
     const how = { ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }), ...room };
-    const rows = closes.length ? closes.map((c) => picture(only, { ...how, frame: framed(c) })) : [picture(only, how)];
+    const rows = strip
+      ? (closes.length ? closes : [undefined]).flatMap((c) => (from ?? [undefined]).map((side) => moments(strip!.map(only), ground, 480, room, side, c === undefined ? undefined : strip!.map((now) => framed(c, now)))))
+      : closes.length ? closes.map((c) => picture(only(parts), { ...how, frame: framed(c, parts) })) : [picture(only(parts), how)];
     const { width } = rows[0]!;
     const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
     rows.reduce((at, r) => (rgb.set(r.rgb, at), rgb.fill(255, at, at && at + width * 4 * 3), at + r.rgb.length), 0);
     const extra = `${to}-${values["--at"] && !closes.length && !values["--only"] ? "at" : "close"}.png`;
     fs.writeFileSync(extra, png({ width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
-    drawn.push(rows.length > 1 ? `${extra}  rows from the top: ${closes.join("; ")}` : extra);
+    const what = strip ? `${extra}  six moments of ${values["--at"]}, from its start to its end` : extra;
+    const each = strip && from && from.length > 1 ? (closes.length ? closes : [""]).flatMap((c) => values["--from"]!.split(",").map((side) => `${c ? `${c} from ` : ""}${side}`)) : closes;
+    drawn.push(rows.length > 1 ? `${what}${strip ? "," : " "} rows from the top: ${each.join("; ")}` : what);
   }
   if (motion?.body) {
     // Hands and faces are where a body goes wrong unseen.

@@ -48,3 +48,33 @@ test "an elbow that comes through its sleeve is told, and a hand that leaves by 
     assert out.i.len() == 4 && out.i[0] == 1 && out.i[1] == 1 && out.i[2] == 0
     assert out.f[0] > 0.03 && out.f[0] < 0.045
 }
+
+test "an arm that goes through the wall of a hollow thing is told, and one that reaches in by its opening is not" {
+    // A bucket with a thin wall, open above, and a rod that stands beside it, as high as its middle.
+    let m = lathe([0.0, 0.0, 0.3, 0.0, 0.3, 0.5, 0.3, 1.0, 0.29, 1.0, 0.29, 0.5, 0.29, 0.01, 0.0, 0.01], 24, false)
+    let bucket = m.verts()
+    let profile: Vec<f64> = [0.0, 0.0]
+    for k in 0..11u64 {
+        profile.push(0.05)
+        profile.push(0.1 * k.to_f64())
+    }
+    profile.push(0.0)
+    profile.push(1.0)
+    beside(mut m, lathe(profile, 12, false), v3(0.0, 2.0, 0.0))
+    let of = [if v < bucket { 0u64 } else { 1 } for v in 0..m.verts()]
+    let (inn, across) = (m.co.clone(), m.co.clone())
+    for v in bucket..m.verts() {
+        inn[v * 3 + 1] = m.co[v * 3 + 1] - 1.5
+        // Lying, with its end in the middle of the bucket.
+        across[v * 3] = m.co[v * 3 + 1] - 2.0
+        across[v * 3 + 1] = m.co[v * 3] + 0.5
+    }
+    let none = Block.new()
+    pierced(m, inn, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut none)
+    assert none.i.is_empty()
+    let out = Block.new()
+    pierced(m, across, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut out)
+    assert out.i.len() == 4 && out.i[0] == 0 && out.i[1] == 1 && out.i[2] == 0
+    // Its end is in the middle, 0.29 from the wall all around.
+    assert out.f[0] > 0.2 && out.f[0] < 0.29
+}

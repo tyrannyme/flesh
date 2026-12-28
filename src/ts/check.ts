@@ -94,7 +94,7 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
       const who = p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`;
       const how = p.lean < 0.5 ? "lie in one plane" : `lie nearly in one plane, ${+p.lean.toFixed(1)}° apart,`;
       const by = Math.max(p.half / 400, 0.0005);
-      return `${who} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${+by.toFixed(by < 0.01 ? 4 : 3)} m or more in or out.`;
+      return `${who} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${+by.toFixed(by < 0.01 ? 4 : 3)} m or more in or out${p.lean < 0.5 ? "" : ", or let it end steeper there: a stroke of ink sinks its ends in"}.`;
     }),
     "pairs lie in one plane",
   );

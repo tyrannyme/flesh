@@ -82,6 +82,8 @@ test("fingers have bones when asked, and a place inside the mouth is told from t
   const [mouth, front] = [her.lines.mouth[8]!, her.lines.upperLip[10]!];
   assert.ok(her.inMouth([mouth[0], mouth[1], mouth[2] - 0.02]));
   assert.ok(!her.inMouth(front));
+  // The nape is as high as the mouth.
+  assert.ok(her.skin.points.some((p) => her.inMouth(p)) && her.skin.points.every((p) => p[2] > mouth[2] - 0.12 || !her.inMouth(p)));
 });
 
 test("what follows a shape goes along with it", () => {

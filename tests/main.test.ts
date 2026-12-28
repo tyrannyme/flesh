@@ -32,3 +32,21 @@ test("a script runs in any project, with what it shares with others in the folde
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test("the six moments of a clip can be looked at from near, from a side, and with a part alone", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flesh-"));
+  try {
+    fs.writeFileSync(path.join(dir, "door.ts"), `import { box, moving } from "flesh";\nconst door = box(0.4, 0.8, 0.04).stand();\nexport default moving({ door, post: box(0.05, 0.9, 0.05).stand().right(0.3) }, { clips: { open: { door: { 0: {}, 1: { turn: [0, 80, 0] } } } } });\n`);
+    const look = (...more: string[]) => spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), "door.ts", "--at", "open", ...more], { cwd: dir, encoding: "utf8" });
+    const size = (name: string) => { const b = fs.readFileSync(path.join(dir, name)); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+    assert.match(look().stdout, /door-at.png {2}six moments of open/);
+    const plain = fs.readFileSync(path.join(dir, "door-at.png"));
+    look("--from", "back");
+    assert.ok(!plain.equals(fs.readFileSync(path.join(dir, "door-at.png"))));
+    assert.match(look("--close", "post", "--close", "door", "--from", "front,right").stdout, /door-close.png {2}six moments of open, .* rows from the top: post from front; post from right; door from front; door from right/);
+    assert.deepEqual(size("door-close.png"), [2880, 1920]);
+    assert.match(look("--only", "handle").stderr, /There is no part named handle/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
