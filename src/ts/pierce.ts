@@ -17,11 +17,16 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
     const had = groups.findIndex((g) => g.part === part && g.bone === bone && g.low === low);
     return had >= 0 ? had : groups.push(low ? { part, bone, low } : { part, bone }) - 1;
   };
+  // What hangs on another part is held by the bone that holds that one.
+  const holder = (node: string): string => {
+    const above = node.slice(0, Math.max(node.lastIndexOf("."), 0));
+    return above && partOf(motion.parts, above) ? holder(above) : above;
+  };
   for (const { name, shape } of rest) {
     const node = motion.went.get(name) ?? name;
     const verts = shape.mesh.co.length / 3;
     const pull = partOf(motion.parts, node)?.mesh.layers.find((l) => l.id === WEIGHT);
-    if (!pull) of.push(...new Array<number>(verts).fill(group(name, node.slice(0, Math.max(node.lastIndexOf("."), 0)))));
+    if (!pull) of.push(...new Array<number>(verts).fill(group(name, holder(node))));
     else {
       const known = bones.map((b) => ({ b, id: -1 }));
       for (let v = 0; v < verts; v++) {

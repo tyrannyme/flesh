@@ -385,6 +385,8 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   a part stiffly to one bone. `sleeve.follow(["Chest", "LeftUpperArm", "LeftLowerArm"])` bends a shape softly with those bones and no others: write it for sleeves,
   robes, beards and hair, or they stick to what is beside them. `leg.follow(([x, y, z]) => ({ hip: y, knee: 1 - y }))` shares each point as you say:
   that is for what the bones near it can't know, not for a body and its legs, where one wrong share pulls the belly out into points.
+- A part hangs on another part the same way, in chains too: `handle.follow("lid")` goes wherever `lid` goes, and `ring.follow("handle")` with it. A clip can still
+  move each of them. It needs a part that is stiff: on one that bends, name the bone, or give the shape itself, `badge.follow(coat)`, to ride on the skin.
 - `eyes.morph("blink", ([x, y, z]) => [x, 1.4 + (y - 1.4) * 0.1, z])` gives a shape another form, for a clip to turn on from 0 to 1.
   The form can be the same shape built again from the same pieces, bent in another way: `up.morph("limp", join(stem.along(low), leaf.along(rim)))`. Points go
   there in straight lines, so what turns far, as a leaf does, shrinks on its way: give it a form in between.

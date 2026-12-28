@@ -73,6 +73,43 @@ test("a part held by one bone hangs on it, and moves stiffly", () => {
   near(find(m.at("kick", 1), "boot").shape!.size, [0.1, 0.3, 0.1]);
 });
 
+test("with clips, too, a part hangs on a part, in chains, and goes wherever that goes", () => {
+  const chest = box(1, 0.5, 0.7).up(0.25);
+  const lid = box(1, 0.1, 0.7).up(0.55).pivot(0, 0.5, -0.35);
+  const knob = ball(0.05, 8).at(0, 0.6, 0.35).pivot(0, 0.6, 0.35);
+  const ring = ball(0.03, 8).at(0, 0.6, 0.42);
+  const parts = { ring: ring.follow("knob"), chest, lid, knob: knob.follow("lid"), spot: socket([0, 0.6, 0]).follow("knob") };
+  const open = { lid: { 0: {}, 1: { turn: [-90, 0, 0] } } } as const;
+  const m = moving(parts, { clips: { open } });
+  assert.deepEqual(m.parts.map((p) => p.name), ["chest", "lid"]);
+  assert.deepEqual(find(m.parts, "lid").parts.map((p) => p.name), ["knob"]);
+  assert.deepEqual(find(m.parts, "knob").parts.map((p) => p.name), ["ring", "spot"]);
+  // Shut they are where they were made, and open they went with the lid: 0.42 + 0.35 in front of the hinge is now above it.
+  near(find(m.at("open", 0), "ring").shape!.middle, [0, 0.6, 0.42]);
+  near(find(m.at("open", 1), "ring").shape!.middle, [0, 1.27, -0.45], 1e-6);
+  // Each still moves by itself, on top of that.
+  const twice = moving(parts, { clips: { open: { ...open, knob: { 0: {}, 1: { move: [0.1, 0, 0] } } } } });
+  near(find(twice.at("open", 1), "ring").shape!.middle, [0.1, 1.27, -0.45], 1e-6);
+  // On a bone, with an arm of its own to turn.
+  const held = moving({ leg: limb(), shoe: ball(0.1, 8).follow("knee"), lace: ball(0.02, 8).at(0, 0, 0.1).follow("shoe") }, { bones, clips: { kick } });
+  assert.deepEqual(find(held.parts, "shoe").parts.map((p) => p.name), ["lace"]);
+  near(find(held.at("kick", 1), "lace").shape!.middle, [0, 0.4, -0.5], 1e-6);
+  // A group carries too, and what hangs on something outside its group leaves it.
+  const cart = moving({ cart: { bed: box(1, 0.2, 1).up(0.5), tail: ball(0.1, 8).at(2, 0, 0).follow("pole") }, pole: ball(0.1, 8).at(2, 0.3, 0), sign: ball(0.1, 8).up(1).follow("cart") }, { clips: { go: { cart: { 0: {}, 1: { move: [0, 0, 1] } } } } });
+  near(find(cart.at("go", 1), "sign").shape!.middle, [0, 1, 1]);
+  near(find(cart.at("go", 1), "tail").shape!.middle, [2, 0, 0]);
+  // Where a part and its group have one name, it is the part.
+  const lamp = moving({ lamp: { lamp: ball(0.1, 8).follow("knee"), foot: ball(0.1, 8).follow("hip") }, spot: socket([0, 0, 0]).follow("lamp") }, { bones });
+  assert.deepEqual(find(lamp.parts, "lamp").parts.map((p) => p.name), ["spot"]);
+  // The file has it as the script does.
+  const back = read(file(m));
+  near(all(back).find((p) => p.name === "ring")!.shape!.middle, [0, 0.6, 0.42], 1e-5);
+  assert.throws(() => moving({ lid: lid.follow("knob"), knob: knob.follow("lid") }, { clips: {} }), /follows .*, which follows .* One of them must stand by itself/);
+  assert.throws(() => moving({ leg: limb(), lace: ball(0.02, 8).follow("leg") }, { bones }), /lace follows leg, which bends\. Let it follow a bone: hip, knee\. Or let it ride on the skin/);
+  assert.throws(() => moving({ chest, lid: lid.follow((p) => (p[0] > 0 ? { chest: 1 } : undefined)) }, { bones }), /only a whole part can hang on it/);
+  assert.throws(() => moving({ a: { lid }, b: { lid }, knob: knob.follow("lid") }, { clips: {} }), /2 parts have that name\. Say which: "a\.lid", "b\.lid"/);
+});
+
 test("keys ease, unless the clip says not to", () => {
   const go = (ease?: boolean) => moving({ lid: box(1, 1, 1) }, { clips: { go: { ...(ease === undefined ? {} : { ease }), lid: { 0: {}, 1: { move: [0, 1, 0] } } } } });
   const height = (m: Moving, t: number) => find(m.at("go", t), "lid").shape!.middle[1];
@@ -92,7 +129,7 @@ test("what can't move says why, and what to write", () => {
   no(() => moving({ leg }, { bones, clips: { go: { knee: [{}, { turn: [9, 0, 0] }] } } }), /list of poses.*seconds: 0\.8, knee/);
   no(() => moving({ leg }, { bones, clips: { go: { seconds: -1, knee: { 0: {} } } } }), /seconds in the clip go is -1/);
   no(() => moving({ leg, moon: ball(0.1).up(9) }, { bones }), /moon reaches .* m away from every bone/, /moon\.follow\("hip"\)/);
-  no(() => moving({ leg: leg.follow("ankle") }, { bones }), /leg follows "ankle", which is no bone/, /hip, knee/);
+  no(() => moving({ leg: leg.follow("ankle") }, { bones }), /leg follows "ankle", which is no bone and no part/, /hip, knee/);
   no(() => moving({ leg }, { bones, clips: { go: { loop: true, ...kick } } }), /loops, but knee ends in another pose/);
   no(() => moving({ leg }, { bones, clips: { go: { leg: { 0: { turn: [1, 0, 0] } } } } }), /leg bends with the bones/);
   no(() => moving({ leg }, { bones, clips: { go: { toe: { 0: {} } } } }), /"toe", which is no part and no bone/);

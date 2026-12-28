@@ -300,7 +300,6 @@ function empty(data: Float64Array): boolean {
   return true;
 }
 
-/** What a shape carries for bones and morphs, by name, and the shape without it. */
 /** The one thing that carries a whole shape, as `door.follow("hut")` says it. */
 export function carrierOf(shape: Shape): string | undefined {
   const { bones, chains } = unpacked(shape);
@@ -308,6 +307,7 @@ export function carrierOf(shape: Shape): string | undefined {
   return bones.size === 1 && !chains.size && only![1].every((x) => x === 1) ? only![0] : undefined;
 }
 
+/** What a shape carries for bones and morphs, by name, and the shape without it. */
 function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Array>; chains: Map<string, Float64Array>; morphs: Map<string, Float64Array>; eye?: Float64Array } {
   const [bones, chains, morphs, bare] = [new Map<string, Float64Array>(), new Map<string, Float64Array>(), new Map<string, Float64Array>(), [] as Layer[]];
   let eye: Float64Array | undefined;
@@ -360,20 +360,53 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
   const made = still(parts, "");
   if (!shapes.size) throw new Error("moving: there is no shape in this model.");
 
-  const held = hold(shapes, joints, notes);
+  // What a part or a socket hangs on: a bone by its place in the list, or a part or group by its path.
+  const carrier = new Map<string, number | string>();
+  const named = (path: string, name: string): number | string | undefined => {
+    const bone = joints.findIndex((j) => j.name === name);
+    if (bone >= 0) return bone;
+    const of = (all: Iterable<string>) => [...all].filter((p) => p !== path && (p === name || p.endsWith(`.${name}`)));
+    const parts = of(shapes.keys());
+    const all = parts.length ? parts : of(groups);
+    if (all.length > 1 && !all.includes(name)) throw new Error(`moving: ${path} follows "${name}", but ${all.length} parts have that name. Say which: ${list(all.map((p) => `"${p}"`))}.`);
+    return all.includes(name) ? name : all[0];
+  };
+  for (const [path, s] of shapes) {
+    const name = carrierOf(s);
+    const on = name === undefined ? undefined : named(path, name);
+    if (typeof on === "string") carrier.set(path, on);
+  }
+  const outer = (path: string) => (path.includes(".") ? path.slice(0, path.lastIndexOf(".")) : undefined);
+  /** What it hangs on, and what that hangs on, up to the last. */
+  const upward = (path: string): string[] => {
+    const out = [path];
+    for (let on = carrier.get(path) ?? outer(path); typeof on === "string"; on = carrier.get(on) ?? outer(on)) {
+      if (out.includes(on)) throw new Error(`moving: ${path} follows ${carrier.get(path)}, which follows ${out.at(-1)}. One of them must stand by itself.`);
+      out.push(on);
+    }
+    return out;
+  };
+  const rides = [...carrier.keys()].map((path): [string, string[]] => [path, upward(path)]);
+
+  const held = hold(shapes, joints, notes, new Set(carrier.keys()));
+  if (joints.length)
+    for (const [path, above] of rides) {
+      const on = above.slice(1).find((p) => !carrier.has(p))!;
+      const by = held.get(on);
+      if (!by) throw new Error(`moving: ${path} follows ${on}, a group whose parts are held by bones, each by its own. Let it follow one of them, or a bone: ${list(joints.map((j) => j.name))}.`);
+      if (by.weights) throw new Error(`moving: ${path} follows ${on}, which bends. Let it follow a bone: ${list(joints.map((j) => j.name))}. Or let it ride on the skin there, with the shape itself: .follow(${on.split(".").pop()}).`);
+      held.set(path, { bone: by.bone });
+    }
   const things = new Map<string, Thing>();
   for (const [path, x] of shapes) things.set(path, { path, morphs: [...unpacked(x).morphs.keys()], still: held.get(path)?.weights ? "skin" : undefined, rest: [0, 0, 0], in: STILL, own: STILL });
   for (const path of groups) things.set(path, { path, morphs: [], still: [...held.keys()].some((p) => p.startsWith(`${path}.`)) ? "group" : undefined, rest: [0, 0, 0], in: STILL, own: STILL });
-  // What carries each socket: a bone by its place in the list, or a part by its path.
-  const carrier = new Map<string, number | string>();
   for (const [path, { carrier: name }] of sockets) {
     if (name === undefined) continue;
-    const bone = joints.findIndex((j) => j.name === name);
-    const part = [...shapes.keys()].filter((p) => p === name || p.endsWith(`.${name}`));
-    if (bone < 0 && !part.length) throw new Error(`moving: ${path} follows "${name}", which is no part${joints.length ? ` and no bone. The bones are ${list(joints.map((j) => j.name))}` : ""}. The parts are ${list(shapes.keys())}.`);
-    if (bone < 0 && part.length > 1) throw new Error(`moving: ${path} follows "${name}", but ${part.length} parts have that name. Say which: ${list(part.map((p) => `"${p}"`))}.`);
-    if (bone < 0 && held.get(part[0]!)?.weights) throw new Error(`moving: ${path} follows ${part[0]}, which bends. Let it follow a bone: ${list(joints.map((j) => j.name))}.`);
-    carrier.set(path, bone < 0 ? part[0]! : bone);
+    const on = named(path, name);
+    if (on === undefined) throw new Error(`moving: ${path} follows "${name}", which is no part${joints.length ? ` and no bone. The bones are ${list(joints.map((j) => j.name))}` : ""}. The parts are ${list(shapes.keys())}.`);
+    if (typeof on === "string" && held.get(on)?.weights) throw new Error(`moving: ${path} follows ${on}, which bends. Let it follow a bone: ${list(joints.map((j) => j.name))}.`);
+    if (typeof on === "string" && joints.length && groups.has(on)) throw new Error(`moving: ${path} follows ${on}, a group whose parts are held by bones, each by its own. Let it follow one of them, or a bone: ${list(joints.map((j) => j.name))}.`);
+    carrier.set(path, on);
   }
 
   const layered = shared(layers, joints);
@@ -401,12 +434,23 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
     const to = after(way, turn);
     return { at: spun(way, minus(at, from)), ...(to.some((x, a) => Math.abs(x - STILL[a]!) > 1e-12) && { turn: to }) };
   };
-  const carried = (by: number | string, from: Point, rest: Turn): Part[] =>
-    [...carrier].filter(([, c]) => c === by).map(([path]) => ({ name: path.slice(path.lastIndexOf(".") + 1), place: put(sockets.get(path)!.place, sockets.get(path)!.turned, from, rest), parts: [] }));
-  const place = (path: string, above: Point, name: string, rest: Turn = STILL): Part => {
+  const last = (path: string) => path.slice(path.lastIndexOf(".") + 1);
+  /** What hangs on this bone, part or group, which is `to` in the file. */
+  const carried = (by: number | string, from: Point, rest: Turn, to: string): Part[] => {
+    const all = [...carrier].filter(([, c]) => c === by).map(([path]) => path);
+    return all.map((path) => {
+      const socket = sockets.get(path);
+      if (socket) return { name: last(path), place: put(socket.place, socket.turned, from, rest), parts: [] };
+      // Two huts may each have a "door" that hangs on the same thing.
+      const own = all.some((q) => q !== path && last(q) === last(path)) ? path.replaceAll(".", " ") : called(last(path));
+      return place(path, from, own, `${to}.${own}`, rest);
+    });
+  };
+  const place = (path: string, above: Point, name: string, to: string, rest: Turn = STILL): Part => {
     const { origin } = shapes.get(path)!;
+    went.set(path, to);
     Object.assign(things.get(path)!, { rest: minus(origin, above), in: rest });
-    return { name, ...shape(path, origin), place: put(origin, STILL, above, rest), parts: carried(path, origin, STILL) };
+    return { name, ...shape(path, origin), place: put(origin, STILL, above, rest), parts: carried(path, origin, STILL, to) };
   };
   const tree = (from: Part[], above: Point, script: string, file: string): Part[] =>
     from.flatMap((p): Part[] => {
@@ -415,18 +459,19 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
       const to = file + own;
       if (p.shape) {
         const hung = held.get(path);
-        if (hung && !hung.weights) return [];
+        if (carrier.has(path) || (hung && !hung.weights)) return [];
+        if (!hung) return [place(path, above, own, to)];
         went.set(path, to);
-        return [hung ? { name: own, ...shape(path, [0, 0, 0]), skeleton: "skeleton", parts: [] } : place(path, above, own)];
+        return [{ name: own, ...shape(path, [0, 0, 0]), skeleton: "skeleton", parts: [] }];
       }
       const socket = sockets.get(path);
       if (socket) return carrier.has(path) ? [] : [{ name: own, place: put(socket.place, socket.turned, above, STILL), parts: [] }];
       // A group turns where its first part does.
-      const first = [...shapes].find(([s]) => s.startsWith(`${path}.`));
+      const first = [...shapes].find(([s]) => s.startsWith(`${path}.`) && !carrier.has(s));
       const here = moved.has(path) && first ? first[1].origin : above;
       went.set(path, to);
       things.get(path)!.rest = minus(here, above);
-      const inside = tree(p.parts, here, `${path}.`, `${to}.`);
+      const inside = [...tree(p.parts, here, `${path}.`, `${to}.`), ...carried(path, here, STILL, to)];
       return inside.length ? [{ name: own, place: { at: minus(here, above) }, parts: inside }] : [];
     });
   const file = tree(made, [0, 0, 0], "", "");
@@ -442,15 +487,14 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
       place: put(j.from, j.rest, from, rest),
       parts: [
         ...joints.flatMap((c, i) => (c.on === k ? [grow(i, `${path}${j.name}.`, j.from, j.rest)] : [])),
-        ...[...held].filter(([, h]) => !h.weights && h.bone === k).map(([p]) => {
-          const name = p.slice(p.lastIndexOf(".") + 1);
+        ...[...held].filter(([p, h]) => !h.weights && h.bone === k && !carrier.has(p)).map(([p]) => {
+          const name = last(p);
           // Two hands may each hold a "sword", and one hand two things of one name.
-          const same = [...held].filter(([q, h]) => q !== p && !h.weights && h.bone === k && q.slice(q.lastIndexOf(".") + 1) === name).length;
+          const same = [...held].filter(([q, h]) => q !== p && !h.weights && h.bone === k && !carrier.has(q) && last(q) === name).length;
           const own = same ? p.replaceAll(".", " ") : called(name);
-          went.set(p, `${path}${j.name}.${own}`);
-          return place(p, j.from, own, j.rest);
+          return place(p, j.from, own, `${path}${j.name}.${own}`, j.rest);
         }),
-        ...carried(k, j.from, j.rest),
+        ...carried(k, j.from, j.rest, path + j.name),
       ],
     };
   };
@@ -622,17 +666,21 @@ function sound(out: Moving, joints: Joint[], hands: Worn[], says: { clip?: strin
   }
 }
 
-/** How bones hold each part: stiffly to one of them, or with weights. Nothing for all of them where there are no bones. */
-function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[]): Map<string, { bone: number; weights?: Float64Array }> {
+/** How bones hold each part: stiffly to one of them, or with weights. Nothing for all of them where there are no bones, and nothing for the
+ * parts that `ride` on another part. */
+function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride: Set<string>): Map<string, { bone: number; weights?: Float64Array }> {
   const out = new Map<string, { bone: number; weights?: Float64Array }>();
   const names = joints.map((j) => j.name);
   const count = joints.length;
   const said = new Map<string, Float64Array>();
   const chained = new Set<string>();
   for (const [path, s] of shapes) {
+    if (ride.has(path)) continue;
     const { bones, chains } = unpacked(s);
     const lost = [...bones.keys(), ...[...chains.keys()].flatMap((c) => c.split("\n"))].find((b) => !names.includes(b));
-    if (lost !== undefined) throw new Error(`moving: ${path} follows "${lost}", which is no bone. ${count ? `The bones are ${list(names)}.` : `Say where it is: moving(parts, { bones: { ${lost}: { from: [x, y, z], to: [x, y, z] } } }).`}`);
+    const part = lost !== undefined && [...shapes.keys()].find((p) => p !== path && (p === lost || p.endsWith(`.${lost}`)));
+    if (part) throw new Error(`moving: ${path} follows ${part} with some of its points, or shared with others. ${part} is a part, and only a whole part can hang on it: .follow("${lost}"). Bend it with bones instead.`);
+    if (lost !== undefined) throw new Error(`moving: ${path} follows "${lost}", which is no bone and no part. ${count ? `The bones are ${list(names)}. The parts are ${list(shapes.keys())}.` : `Say where it is: moving(parts, { bones: { ${lost}: { from: [x, y, z], to: [x, y, z] } } }).`}`);
     const weights = new Float64Array((s.mesh.co.length / 3) * count);
     for (const [b, data] of bones) for (let v = 0; v < data.length; v++) weights[v * count + names.indexOf(b)] = data[v]!;
     for (const [chain, data] of chains) {
@@ -660,8 +708,12 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[]): Map
   const size = Math.sqrt(all.size.reduce((sum, x) => sum + x * x, 0));
   let first = 0;
   for (const [path, s] of shapes) {
-    const weights = said.get(path)!;
     const verts = s.mesh.co.length / 3;
+    if (ride.has(path)) {
+      first += verts;
+      continue;
+    }
+    const weights = said.get(path)!;
     const alone: number[] = [];
     for (let v = 0; v < verts; v++) {
       if (!free(weights, v)) continue;
