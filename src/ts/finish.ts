@@ -1,3 +1,4 @@
+import { standApart } from "./gaps.ts";
 import { Moving } from "./motion.ts";
 import { cross, length, plus } from "./spin.ts";
 import { Socket } from "./socket.ts";
@@ -62,8 +63,7 @@ function measured(model: Shape | Parts): { big: number; low: number; tall: numbe
   const all = model instanceof Moving ? none() : measure(model, none());
   const pieces = model instanceof Moving || model instanceof Shape ? [] : Object.values(model as Parts).map((part) => measure(part, none())).filter((b) => b.low[0]! < Infinity);
   // Grain and wear are as large as the thing they are on. The pieces of a kit stand in a row, and none of them is as large as the row.
-  const gap = (a: Box, b: Box) => Math.hypot(...[0, 1, 2].map((k) => Math.max(0, a.low[k]! - b.high[k]!, b.low[k]! - a.high[k]!)));
-  const kit = pieces.length > 1 && pieces.every((a, i) => pieces.every((b, j) => i === j || gap(a, b) > span(all) * 0.002));
+  const kit = standApart(pieces, span(all) * 0.002);
   const largest = kit ? pieces.reduce((a, b) => (span(b) > span(a) ? b : a)) : all;
   const big = span(largest);
   const low = all.low[1]!;

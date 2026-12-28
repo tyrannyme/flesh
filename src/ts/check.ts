@@ -1,3 +1,4 @@
+import { between, gaps, standApart } from "./gaps.ts";
 import { cardNotes } from "./cards.ts";
 import { piercing } from "./pierce.ts";
 import { call, COLOR, MATERIAL, OBJECT, op, UV, type Mesh, type Reply } from "./kernel.ts";
@@ -103,11 +104,6 @@ export interface Report {
   ideas: string[];
 }
 
-type Box = { low: Point; high: Point };
-
-/** How far apart two boxes are. Ones that stay apart are certain to leave a gap. Ones that meet may still. */
-const between = (a: Box, b: Box): number => Math.hypot(...[0, 1, 2].map((k) => Math.max(0, a.low[k]! - b.high[k]!, b.low[k]! - a.high[k]!)));
-
 /** The pieces of a kit: its parts, each with all it holds, when they stand apart from each other. Nothing for a model whose parts
  * meet. */
 export function kitOf(parts: Part[]): Part[] | undefined {
@@ -120,7 +116,7 @@ export function kitOf(parts: Part[]): Part[] | undefined {
     return { low: far("low", Math.min), high: far("high", Math.max) };
   });
   const big = Math.max(...[0, 1, 2].map((a) => Math.max(...each.map((b) => b.high[a]!)) - Math.min(...each.map((b) => b.low[a]!))));
-  return each.every((a, i) => each.every((b, j) => i === j || between(a, b) > big * 0.002)) ? full : undefined;
+  return standApart(each, big * 0.002) ? full : undefined;
 }
 
 /** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
@@ -369,17 +365,17 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     ideas.push(`${triangles.toLocaleString("en")} triangles are more than the 25,000 that CatKit allows by default. ${all[largest]!.name} has the most (${count.toLocaleString("en")}). Unless your budget is higher, use fewer sides${target >= 4 ? ` or try .simplify(${target}) on that part` : ""}.`);
   }
   if (kit) ideas.unshift("The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps.");
-  if (!kit && all.length > 1)
+  if (!kit && all.length > 1) {
+    const near = gaps(all.map(({ shape }) => shape.bounds), big * 0.002);
     for (const [i, { name, shape }] of all.entries()) {
       // Boxes give only a lower bound. A prop can stand by itself in a scene.
-      let gap = Infinity;
-      for (let j = 0; j < all.length && gap > big * 0.002; j++)
-        if (i !== j) gap = Math.min(gap, between(shape.bounds, all[j]!.shape.bounds));
+      const gap = near(i);
       if (gap > big * 0.002) {
         const grounded = shape.bounds.low[1] <= low[1]! + touch;
         (grounded ? ideas : notes).push(`${name} stands at least ${n(gap)} from the other parts. If they should meet, move it against one with .on() or .rightOf().`);
       }
     }
+  }
   // Each piece of a kit stands by itself, and what is a gap in it follows its own size, not that of the whole row.
   if (kit) {
     const groups = kit.map((p) => forms([p]));
