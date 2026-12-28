@@ -357,9 +357,10 @@ export class Shape {
     // Which way a finished file said its faces look is no longer true.
     return new Shape({ ...this.mesh, co: next, layers: layers.filter((l) => l.id !== NORMAL) }, this.origin);
   }
-  #morphs(f: (d: Point, i: number) => Point): Layer[] {
+  #morphs(f: (d: Point, i: number) => Point, packed = false): Layer[] {
     return this.mesh.layers.map((l) => {
-      if (!leads(l)) return l;
+      // A file holds all morphs side by side on each point. A matrix moves each offset as a direction.
+      if (!leads(l) && !(packed && l.id === MORPH)) return l;
       const data = new Float64Array(l.data.length);
       for (let i = 0; i < data.length; i += 3) data.set(f([l.data[i]!, l.data[i + 1]!, l.data[i + 2]!], i), i);
       return { ...l, data };
@@ -547,7 +548,7 @@ export class Shape {
     const way = (d: Point, r: number) => m[r * 4]! * d[0] + m[r * 4 + 1]! * d[1] + m[r * 4 + 2]! * d[2];
     // A line around it grows with it.
     const wider = Math.abs(Math.abs(det) - 1) < 1e-9 ? 1 : pow(Math.abs(det), 1 / 3);
-    const layers = this.#morphs((d) => [way(d, 0), way(d, 1), way(d, 2)]).map((l) => (l.id === NORMAL ? { ...l, data: facing(l.data, m) } : wider !== 1 && carried(l.id)?.kind === "outline" ? { ...l, data: l.data.map((w) => w * wider) } : l));
+    const layers = this.#morphs((d) => [way(d, 0), way(d, 1), way(d, 2)], true).map((l) => (l.id === NORMAL ? { ...l, data: facing(l.data, m) } : wider !== 1 && carried(l.id)?.kind === "outline" ? { ...l, data: l.data.map((w) => w * wider) } : l));
     const mesh = { ...this.mesh, co: next, layers };
     return new Shape(det < 0 ? reversed(mesh) : mesh, [to(ox, oy, oz, 0), to(ox, oy, oz, 1), to(ox, oy, oz, 2)]);
   }

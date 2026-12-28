@@ -150,3 +150,18 @@ test("a smaller file writes only the points that a morph moves, and they come ba
     a.forEach((p, v) => p.forEach((x, k) => assert.ok(Math.abs(x - b[v]![k]!) < 1e-4)));
   }
 });
+
+test("opening and writing a packed model keeps a hanging part's morphs in metres", () => {
+  const lid = box(1, 0.1, 1).up(2);
+  const knob = ball(0.1, 12).up(2.1).follow("lid")
+    .morph("tip", ([x, y, z]) => [x, y, z > 0.08 ? z + 0.02 : z])
+    .morph("lift", ([x, y, z]) => [x, y + 0.03, z]);
+  const model = moving({ lid, knob }, { clips: { open: {
+    lid: { 0: {}, 1: { move: [1, 0, 0] } }, knob: { 0: {}, 1: { lift: 1, tip: 1 } },
+  } } });
+  const packed = glb("box", model.parts, model, { packed: true, web: {} }).bytes;
+  const opened = open(packed);
+  const again = glb("box", opened.parts, opened).bytes;
+  const top = (bytes: Uint8Array) => read(bytes, { clip: 0, at: 1 })[0]!.parts[0]!.shape!.bounds.high;
+  assert.deepEqual(top(again), top(packed));
+});
