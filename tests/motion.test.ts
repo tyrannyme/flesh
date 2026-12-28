@@ -358,3 +358,11 @@ test("a repeated pose still names its first time in each clip", () => {
     "In the clip right, arm comes off body, by 0.2 m at 0.25 s.",
   ]);
 });
+
+test("names repeated under one carrier keep their paths and script order", () => {
+  const peg = box(0.1, 0.1, 0.1);
+  const latch = peg.follow("lid");
+  const m = moving({ lid: peg, left: { latch }, right: { latch }, pin: peg.follow("lid") }, { clips: { lift: { lid: { 0: {}, 1: { move: [0, 1, 0] } } } } });
+  assert.deepEqual(find(m.parts, "lid").parts.map((p) => p.name), ["left latch", "right latch", "pin"]);
+  near(find(find(m.at("lift", 1), "left").parts, "latch").shape!.middle, [0, 1, 0]);
+});

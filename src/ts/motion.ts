@@ -370,12 +370,28 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
 
   // What a part or a socket hangs on: a bone by its place in the list, or a part or group by its path.
   const carrier = new Map<string, number | string>();
+  const jointOf = new Map(joints.map((j, i) => [j.name, i]));
+  // A name may be a whole path or any suffix of it. Build the lists only
+  // when something follows another part, in the same order as the script.
+  const suffixes = (paths: Iterable<string>) => {
+    const index = new Map<string, string[]>();
+    for (const path of paths) for (let k = 0; ; ) {
+      const key = path.slice(k);
+      if (!index.has(key)) index.set(key, []);
+      index.get(key)!.push(path);
+      k = path.indexOf(".", k) + 1;
+      if (!k) break;
+    }
+    return index;
+  };
+  let byPart: Map<string, string[]> | undefined, byGroup: Map<string, string[]> | undefined;
   const named = (path: string, name: string): number | string | undefined => {
-    const bone = joints.findIndex((j) => j.name === name);
-    if (bone >= 0) return bone;
-    const of = (all: Iterable<string>) => [...all].filter((p) => p !== path && (p === name || p.endsWith(`.${name}`)));
-    const parts = of(shapes.keys());
-    const all = parts.length ? parts : of(groups);
+    const bone = jointOf.get(name);
+    if (bone !== undefined) return bone;
+    const of = (index: Map<string, string[]>) => (index.get(name) ?? []).filter((p) => p !== path);
+    if (path !== name && shapes.has(name)) return name;
+    const parts = of(byPart ??= suffixes(shapes.keys()));
+    const all = parts.length ? parts : of(byGroup ??= suffixes(groups));
     if (all.length > 1 && !all.includes(name)) throw new Error(`moving: ${path} follows "${name}", but ${all.length} parts have that name. Say which: ${list(all.map((p) => `"${p}"`))}.`);
     return all.includes(name) ? name : all[0];
   };
@@ -407,7 +423,13 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
     }
   const things = new Map<string, Thing>();
   for (const [path, x] of shapes) things.set(path, { path, morphs: [...unpacked(x).morphs.keys()], still: held.get(path)?.weights ? "skin" : undefined, rest: [0, 0, 0], in: STILL, own: STILL });
-  for (const path of groups) things.set(path, { path, morphs: [], still: [...held.keys()].some((p) => p.startsWith(`${path}.`)) ? "group" : undefined, rest: [0, 0, 0], in: STILL, own: STILL });
+  // Keep every dot-delimited prefix used by group lookup, even for names containing dots.
+  const prefixes = function* (path: string) {
+    for (let at = path.indexOf("."); at >= 0; at = path.indexOf(".", at + 1)) yield path.slice(0, at);
+  };
+  const supported = new Set<string>();
+  for (const path of held.keys()) for (const p of prefixes(path)) supported.add(p);
+  for (const path of groups) things.set(path, { path, morphs: [], still: supported.has(path) ? "group" : undefined, rest: [0, 0, 0], in: STILL, own: STILL });
   for (const [path, { carrier: name }] of sockets) {
     if (name === undefined) continue;
     const on = named(path, name);
@@ -433,7 +455,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
     return { shape: new Shape({ ...s.mesh, layers }).at(-away[0], -away[1], -away[2]), ...(all.length ? { morphs: [...morphs.keys()] } : {}) };
   };
   // In the file, a part named as a bone says that it is the part.
-  const called = (name: string) => (joints.some((j) => j.name === name) ? `${name} mesh` : name);
+  const called = (name: string) => (jointOf.has(name) ? `${name} mesh` : name);
   const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const went = new Map<string, string>();
   /** Something in the place it was made, on something that rests at `from` with its axes turned by `rest`. */
@@ -443,14 +465,32 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
     return { at: spun(way, minus(at, from)), ...(to.some((x, a) => Math.abs(x - STILL[a]!) > 1e-12) && { turn: to }) };
   };
   const last = (path: string) => names.get(path)!;
+  // Keep the two lists separate. A bone's own parts precede its sockets.
+  const hanging = (entries: Iterable<[string, number | string]>) => {
+    const on = new Map<number | string, string[]>();
+    for (const [path, by] of entries) {
+      if (!on.has(by)) on.set(by, []);
+      on.get(by)!.push(path);
+    }
+    return on;
+  };
+  const attached = hanging(carrier);
+  const rigid = hanging([...held].flatMap(([path, h]): [string, number][] => !h.weights && !carrier.has(path) ? [[path, h.bone]] : []));
+  const calledOn = (all: string[]) => {
+    const counts = new Map<string, number>();
+    for (const p of all) counts.set(last(p), (counts.get(last(p)) ?? 0) + 1);
+    return (p: string) => counts.get(last(p))! > 1 ? p.replaceAll(".", " ") : called(last(p));
+  };
   /** What hangs on this bone, part or group, which is `to` in the file. */
   const carried = (by: number | string, from: Point, rest: Turn, to: string): Part[] => {
-    const all = [...carrier].filter(([, c]) => c === by).map(([path]) => path);
+    const all = attached.get(by);
+    if (!all) return [];
+    const name = calledOn(all);
     return all.map((path) => {
       const socket = sockets.get(path);
       if (socket) return { name: last(path), place: put(socket.place, socket.turned, from, rest), parts: [] };
       // Two huts may each have a "door" that hangs on the same thing.
-      const own = all.some((q) => q !== path && last(q) === last(path)) ? path.replaceAll(".", " ") : called(last(path));
+      const own = name(path);
       return place(path, from, own, `${to}.${own}`, rest);
     });
   };
@@ -460,6 +500,10 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
     Object.assign(things.get(path)!, { rest: minus(origin, above), in: rest });
     return { name, ...shape(path, origin), place: put(origin, STILL, above, rest), parts: carried(path, origin, STILL, to) };
   };
+  const origins = new Map<string, Point>();
+  for (const [s, shape] of shapes) if (!carrier.has(s)) {
+    for (const p of prefixes(s)) if (!origins.has(p)) origins.set(p, shape.origin);
+  }
   const tree = (from: Part[], above: Point, script: string, file: string): Part[] =>
     from.flatMap((p): Part[] => {
       const path = script + p.name;
@@ -475,8 +519,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
       const socket = sockets.get(path);
       if (socket) return carrier.has(path) ? [] : [{ name: own, place: put(socket.place, socket.turned, above, STILL), parts: [] }];
       // A group turns where its first part does.
-      const first = [...shapes].find(([s]) => s.startsWith(`${path}.`) && !carrier.has(s));
-      const here = moved.has(path) && first ? first[1].origin : above;
+      const here = moved.has(path) ? origins.get(path) ?? above : above;
       went.set(path, to);
       things.get(path)!.rest = minus(here, above);
       const inside = [...tree(p.parts, here, `${path}.`, `${to}.`), ...carried(path, here, STILL, to)];
@@ -488,19 +531,23 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
   // Bones must have something in common to hang on.
   let above = "";
   if (roots.length > 1) for (above = "skeleton"; file.some((p) => p.name === above) || bones[above]; ) above += "_";
+  const children = new Map<number, number[]>();
+  joints.forEach(({ on }, i) => {
+    if (!children.has(on)) children.set(on, []);
+    children.get(on)!.push(i);
+  });
   const grow = (k: number, path: string, from: Point, rest: Turn): Part => {
     const j = joints[k]!;
+    const ownParts = rigid.get(k) ?? [];
+    const nameOf = calledOn(ownParts);
     went.set(`\0${j.name}`, path + j.name);
     return {
       name: j.name,
       place: put(j.from, j.rest, from, rest),
       parts: [
-        ...joints.flatMap((c, i) => (c.on === k ? [grow(i, `${path}${j.name}.`, j.from, j.rest)] : [])),
-        ...[...held].filter(([p, h]) => !h.weights && h.bone === k && !carrier.has(p)).map(([p]) => {
-          const name = last(p);
-          // Two hands may each hold a "sword", and one hand two things of one name.
-          const same = [...held].filter(([q, h]) => q !== p && !h.weights && h.bone === k && !carrier.has(q) && last(q) === name).length;
-          const own = same ? p.replaceAll(".", " ") : called(name);
+        ...(children.get(k) ?? []).map((i) => grow(i, `${path}${j.name}.`, j.from, j.rest)),
+        ...ownParts.map((p) => {
+          const own = nameOf(p);
           return place(p, j.from, own, `${path}${j.name}.${own}`, j.rest);
         }),
         ...carried(k, j.from, j.rest, path + j.name),
