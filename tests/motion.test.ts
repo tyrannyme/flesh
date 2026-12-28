@@ -98,6 +98,16 @@ test("what can't move says why, and what to write", () => {
   no(() => leg.morph("turn", (p) => p), /means something else in a clip/);
 });
 
+test("a figure that hangs in the air for a while is told, and a jump, a short hop and one that lands nowhere are not", () => {
+  const leg = join(box(0.2, 0.1, 0.3).up(0.05), box(0.1, 1, 0.1).up(0.6));
+  const hung = (high: number, seconds: number, end = 0.7) =>
+    strays(moving({ leg }, { bones: { Leg: { from: [0, 1, 0], to: [0, 0.1, 0] } }, clips: { sit: { seconds, pose: (t: number) => ({ Leg: { move: [0, high * Math.max(0, Math.sin((Math.PI * (t - 0.2)) / (end - 0.2))), 0] } }) } } } as never)).filter((s) => s.includes("too low for a jump"));
+  assert.match(hung(0.03, 1.6).join(), /In the clip sit, nothing touches the ground from 0\.[34]\d? to 1\.\d+ s, and it hangs 0\.0[23]\d* m above it/);
+  assert.deepEqual(hung(0.5, 1.2), []);
+  assert.deepEqual(hung(0.03, 0.3), []);
+  assert.deepEqual(hung(0.03, 1.6, 1.4), []);
+});
+
 test("a foot that slides while it stands is told, and a step, a loop and a thing without bones are not", () => {
   const foot = box(0.2, 0.1, 0.3).up(0.05);
   const leg = box(0.1, 1, 0.1).up(0.6);

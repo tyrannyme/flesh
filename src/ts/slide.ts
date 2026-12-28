@@ -3,12 +3,42 @@ import type { Shape } from "./shape.ts";
 
 type Now = { name: string; shape: Shape }[];
 
+const figure = (motion: Moving) => [...motion.went.keys()].some((k) => k.startsWith("\0"));
+
+/** Where a figure hangs in the air between two stands: how high at most, and from when to when. Who jumps for t seconds comes g·t²/8 high,
+ * so what stays a quarter below that, and near the ground, is no jump: something let go of the ground before the next thing landed. */
+export function hanging(motion: Moving, clip: string, moments: Now[], ground: number, size: number, posed: (at: number) => Now): { by: number; from: number; to: number } | undefined {
+  if (!figure(motion)) return undefined;
+  const step = motion.long(clip) / moments.length;
+  const over = (now: Now) => Math.min(...now.map((p) => p.shape.bounds.low[1])) - ground;
+  const free = size * 0.01;
+  const high = moments.map(over);
+  // The moment between two looks, one on the ground and one off it, at which it lets go or lands.
+  const edge = (on: number, off: number) => {
+    for (let k = 0; k < 4; k++) {
+      const half = (on + off) / 2;
+      if (over(posed(half)) > free) off = half;
+      else on = half;
+    }
+    return off;
+  };
+  for (let k = 1; k < high.length; k++) {
+    if (high[k]! <= free || high[k - 1]! > free) continue;
+    let end = k;
+    while (end < high.length && high[end]! > free) end++;
+    if (end === high.length) return undefined;
+    const by = Math.max(...high.slice(k, end));
+    const [from, to] = [edge((k - 1) * step, k * step), edge(end * step, (end - 1) * step)];
+    if (by < size * 0.05 && by < (0.25 * 9.81 * (to - from) ** 2) / 8) return { by, from, to };
+  }
+  return undefined;
+}
+
 /** The part of a figure that slides over the ground while it stands on it, how far, and from when to when. A foot that carries weight stays
  * where it is, or it steps. In a loop a walk goes nowhere, so its feet have to slide, and nothing is said. `moments` are evenly spread
  * over the clip. */
 export function sliding(motion: Moving, clip: string, moments: Now[], ground: number, size: number, posed: (at: number) => Now): { part: string; by: number; from: number; to: number } | undefined {
-  const figure = [...motion.went.keys()].some((k) => k.startsWith("\0"));
-  if (!figure || motion.clips.find((c) => c.name === clip)!.loop) return undefined;
+  if (!figure(motion) || motion.clips.find((c) => c.name === clip)!.loop) return undefined;
   const long = motion.long(clip);
   const step = long / moments.length;
   const stands = (y: number) => y < ground + size * 0.006;

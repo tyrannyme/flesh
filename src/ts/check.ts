@@ -4,7 +4,7 @@ import { call, COLOR, MATERIAL, op, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
 import { pixelsOf } from "./png.ts";
-import { sliding } from "./slide.ts";
+import { hanging, sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
 import { cutOut, join, materials, type Point, type Shape } from "./shape.ts";
 
@@ -314,7 +314,11 @@ export function strays(motion: Moving): string[] {
     }
     for (const { part, by, k, at } of drawn(rest, moments, size).slice(0, 3))
       said.push(`In the clip ${name}, the skin of ${rest[part]!.name} is drawn out by ${n(by)} into a point at ${+((long * k) / LOOKS).toFixed(2)} s, around ${at.map((x) => metres(x, size)).join(", ")}: neighbours there follow different bones. If .follow(f) shares its points out, leave that away, and each point follows the bones near it, or let the shares change more slowly there.`);
-    const slid = stands === undefined ? undefined : sliding(motion, name, moments, stands, size, (at) => bound(flat(motion.at(name, at))));
+    const posed = (at: number) => bound(flat(motion.at(name, at)));
+    const hung = stands === undefined ? undefined : hanging(motion, name, moments, stands, size, posed);
+    if (hung)
+      said.push(`In the clip ${name}, nothing touches the ground from ${+hung.from.toFixed(2)} to ${+hung.to.toFixed(2)} s, and it hangs ${n(hung.by)} above it: too long for a step, too low for a jump. Keep what carries the weight on the ground until the next thing has landed: lower the body by that, or hold the feet with reach().`);
+    const slid = stands === undefined ? undefined : sliding(motion, name, moments, stands, size, posed);
     if (slid)
       said.push(`In the clip ${name}, ${slid.part} slides ${n(slid.by)} over the ground from ${+slid.from.toFixed(2)} to ${+slid.to.toFixed(2)} s while it stands on it. A foot that carries weight stays where it is, or lifts and steps. If it should slide, leave it.`);
     // Feathers and folds that lie apart at rest can press together in a pose. What lasts flickers, what brushes past in one moment doesn't.
