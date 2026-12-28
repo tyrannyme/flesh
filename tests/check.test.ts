@@ -3,7 +3,7 @@ import test from "node:test";
 import { check, strays } from "../src/ts/check.ts";
 import { facts } from "../src/ts/facts.ts";
 import { glb } from "../src/ts/glb.ts";
-import { box, eye, join, material, mesh, moving, socket } from "../src/ts/index.ts";
+import { ball, box, eye, join, material, mesh, moving, socket } from "../src/ts/index.ts";
 import { partsOf } from "../src/ts/script.ts";
 import { png } from "../src/ts/png.ts";
 
@@ -102,4 +102,11 @@ test("a shared cutout material does not hide different colours on two solids", (
   const parts = partsOf({ plaque }, "m");
   assert.ok(facts(glb("m", parts).bytes).overlaps!.some((o) => !o.sameColor && o.samples >= 3));
   assert.match(check(parts).notes.join(), /plaque .*flickers/);
+});
+
+test("the default triangle limit covers the whole file and names its heaviest part", () => {
+  const large = ball(1, 120).stand();
+  assert.deepEqual(notes({ large }), []);
+  const pair = { large, small: ball(1, 108).stand().right(4) };
+  assert.match(notes(pair).join(), /triangles exceed .*default of 25,000.*large has the most.*simplify\(/);
 });

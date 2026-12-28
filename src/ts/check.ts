@@ -341,6 +341,14 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
   }
+  // CatKit applies this budget to the whole file unless a pack or model declares its own.
+  const triangles = facts.reduce((sum, part) => sum + part.triangles, 0);
+  if (triangles > 25_000) {
+    const largest = facts.reduce((best, p, i) => p.triangles > facts[best]!.triangles ? i : best, 0);
+    const count = facts[largest]!.triangles;
+    const target = Math.floor(count * 25_000 / triangles);
+    notes.push(`${triangles.toLocaleString("en")} triangles exceed CatKit's default of 25,000. ${all[largest]!.name} has the most (${count.toLocaleString("en")}). Unless the model or pack has a higher budget, use fewer sides${target >= 4 ? ` or try .simplify(${target}) on that part` : ""}.`);
+  }
   const ideas: string[] = kit ? ["The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps."] : [];
   if (!kit && all.length > 1)
     for (const [i, { name, shape }] of all.entries()) {
