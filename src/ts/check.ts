@@ -56,9 +56,8 @@ export function kitOf(parts: Part[]): Part[] | undefined {
   return each.every((a, i) => each.every((b, j) => i === j || between(a, b) > big * 0.002)) ? full : undefined;
 }
 
-/** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. `stands` says how far above the lowest point
- * a piece of a kit begins, when that was said already. */
-function faults(all: { name: string; shape: Shape }[], n: (x: number) => string, stands: (part: string) => number | undefined): string[] {
+/** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
+function faults(all: { name: string; shape: Shape }[], n: (x: number) => string): string[] {
   const { mesh } = join(...all.map((p) => p.shape));
   const ends: number[] = [];
   for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
@@ -81,8 +80,6 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
     const [gap, at] = [r.num(), spot()];
     const above = r.num();
     const [low, high] = [spot(), spot()];
-    const from = stands(of);
-    if (from !== undefined && Math.abs(above - from) < 1e-3 * Math.max(...high.map((x, a) => x - low[a]!), from)) continue;
     const middle = place(low.map((l, a) => (l + high[a]!) / 2));
     const rest = near < 0 ? "" : ` The nearest is ${part(near) === of ? "the rest of it" : part(near)}, ${n(gap)} away at ${place(at)}.`;
     air.push(`${pieces === 1 ? "A piece" : `${pieces} pieces`} of ${of} around ${middle} hang${pieces === 1 ? "s" : ""} in the air, ${n(above)} above the ground.${rest} Make them meet.`);
@@ -93,7 +90,8 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
     flush(all, mesh).map((p) => {
       const who = p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`;
       const how = p.lean < 0.5 ? "lie in one plane" : `lie nearly in one plane, ${+p.lean.toFixed(1)}° apart,`;
-      return `${who} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${n(Math.max(p.half / 400, 0.0005))} or more in or out.`;
+      const by = Math.max(p.half / 400, 0.0005);
+      return `${who} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${by < 0.001 ? `${+by.toFixed(4)} m` : n(by)} or more in or out.`;
     }),
     "pairs lie in one plane",
   );
@@ -220,7 +218,8 @@ export function check(parts: Part[], handed = flat(parts).some(({ shape }) => ha
       const gap = Math.min(...all.map(({ shape: other }, j) => (i === j ? Infinity : between(shape.bounds, other.bounds))));
       if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
     }
-  notes.push(...faults(all, n, (part) => (uneven ? begins.get(part.split(".")[0]!)! - low[1]! : undefined)), ...cardNotes(all, Math.hypot(...size), n));
+  // Each piece of a kit stands by itself, and what is a gap in it follows its own size, not that of the whole row.
+  notes.push(...(kit ? kit.map((p) => flat([p])) : [all]).flatMap((each) => faults(each, n)), ...cardNotes(all, Math.hypot(...size), n));
   const ideas: string[] = [];
   const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
   const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));

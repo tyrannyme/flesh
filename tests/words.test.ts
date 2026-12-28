@@ -82,6 +82,14 @@ test("a piece of a kit wears as it does alone, however long the row", () => {
   assert.ok(Math.abs(paint(row(0.2)) - paint(row(4))) < 1, `${paint(row(0.2))} and ${paint(row(4))}`);
 });
 
+test("a gap in a piece of a kit is told by that piece's size, however long the row", () => {
+  const vial = join(box(0.05, 0.05, 0.05).up(0.025), box(0.03, 0.02, 0.03).up(0.0611));
+  const row = Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`vial${k}`, (k === 7 ? vial : box(0.05, 0.08, 0.05).up(0.04)).right(k * 0.15)]));
+  const air = (parts: object) => check(partsOf(parts)).notes.filter((s) => s.includes("in the air"));
+  assert.equal(air({ vial }).length, 1);
+  assert.deepEqual(air(row).map((s) => s.match(/of (\w+) around/)![1]), ["vial7"]);
+});
+
 test("a kit whose floor lies too low hears about the floor, not about every wall", () => {
   const kit = (floor: number, hat = 0) => check(partsOf({ floor: box(2, 0.2, 2).up(0.1 + floor).left(3), wall: join(box(2, 3, 0.3).up(1.5), box(0.2, 0.2, 0.2).up(3.1 + hat)), pillar: box(0.5, 3, 0.5).up(1.5).right(3) }, "kit")).notes;
   assert.deepEqual(kit(0).filter((s) => /ground|air/.test(s)), []);
