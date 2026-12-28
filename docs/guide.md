@@ -278,6 +278,8 @@ export default comic({ body, door, glass, handle });
 colour, and `size` that of the picture, 2048 if you don't say. The tones are painted on, so they stay where they are when a part moves. Glass and what glows stay as they are. The line is a second skin,
 so a model with it has up to twice the triangles. `ball(1).outline(0.02, "#12131a")` gives one shape such a line without the rest, after `finish` too, and
 `material("sign", "#ffd23f", { unlit: true })` is a colour that no light changes.
+`flesh sign.ts --dark` draws a model of flat colours as a comic's night has it: a dark room, one hard shade, a pink edge of light on one side and a blue one on the other. The file stays as it is, such
+light is a game's to make. Take `shade: "#ffffff"` then, so that no tone is painted on.
 
 All parts share that one picture, so what `.paint(f, 1024)` drew on one part is drawn again with the pixels that part gets. The
 picture is 1024 pixels wide, or 2048 where such drawing would go soft. Small, sharp drawing is better made from shapes.
@@ -621,8 +623,15 @@ export default moving(finish({ skin, brows, jumper, jacket, trousers, boots, eye
   `bust`, `waistUp`, `hipWidth`, `hipDepth`, `belly`, `bottom`, `upperArmLength`, `lowerArmLength`, `upperArmFat`, `lowerArmFat`, `upperArmMuscle`, `lowerArmMuscle`,
   `upperLegLength`, `lowerLegLength`, `upperLegFat`, `lowerLegFat`, `upperLegMuscle`, `lowerLegMuscle`, `handSize`, `fingerLength`, `fingerThick`, `footSize`,
   `footWidth`.
-- `mood`, 0 to 1, is what the face does all the time, and `morphs` what a clip can make it do: `blink`, `blinkLeft`, `blinkRight`, `squint`, `wide`, `browsUp`,
-  `browsDown`, `browsInnerUp`, `browsOuterUp`, `smile`, `frown`, `open`, `part`, `kiss`, `press`, `stretch`, `sneer`, `flare`.
+- `mood`, 0 to 1, is what the face does all the time, and `morphs` what a clip or a game can make it do. Expressions, by the names that game formats use: `happy`, `angry`,
+  `sad`, `relaxed`, `surprised`, and `laugh`, `smirk`, `worried`, `annoyed`, `thinking`. Sounds: `aa` as in father, `ih` as in see, `ou` as in you, `ee` as in bed, `oh`, and `mbp` and `fv` for
+  those letters. A sound goes on top of a feeling. `lookUp`, `lookDown`, `lookLeft`, `lookRight`, `blink`, `blinkLeft`, `blinkRight`. `morphs: "all"` takes them all; a talking head with every one is about 1 MB with
+  `--web --packed`, so name those you use. Single movements, to make your own from: `squint`, `wide`, `browsUp`, `browsDown`, `browsInnerUp`, `browsOuterUp`, `smile`, `grin`, `bare`, `frown`, `pout`,
+  `open`, `part`, `kiss`, `lipsForward`, `press`, `stretch`, `sneer`, `flare`, `upperLipUp`, `lowerLipDown`. `expressions: { welcome: { smile: 0.9, "browsUp.left": 0.5 } }` is one of your own, and `.left` or `.right` one half of the face.
+- In a clip, `mood` moves the whole face at once, skin, eyes, lashes and teeth: `talk: { mood: { 0: {}, 0.2: { happy: 0.6, aa: 0.8 }, 0.4: { happy: 1 } } }`. Give the model `who.teeth` and `who.tongue` when
+  the mouth opens, and paint what `inMouth(p)` says dark. Where a feeling half shuts the eyes, as `sad` and `lookDown` do, 0.7 of a blink shuts them.
+- What you draw on the face rides on it: `brows.follow(skin)` takes the bones and morphs of the nearest skin. What stands off it says where it is rooted: `lash.follow(skin, (p) => root)`.
+- `fingers: true` gives each finger three bones, `LeftThumb1` to `RightLittle3`, for a clip that closes a hand or points. `{ LeftIndex1: { turn: [0, 0, -65] } }` curls the left one, and `65` the right.
 - `hands`: `"relaxed"`, `"open"`, `"fist"`, `"point"` or `{ hold: radius }`, for both or as `{ left, right }`. `handOf(skin)` says where what it holds goes.
 
 ### Places for a game
@@ -682,7 +691,7 @@ export default moving(finish({ skin, brows, jumper, jacket, trousers, boots, eye
   of their own, and so does every `material("name", …)`. Fewer materials draw faster.
 - **Sizes.** The pictures are 1024 pixels wide, or 2048 where fine drawing asks for it. As PNG in the file that is 0.6 to 4 MB. On the graphics card it is about 16 MB for
   1024 and 64 MB for 2048, unless your engine compresses them. `finish(model, 0.3, { size: 512 })` takes a quarter of that of 1024: use it for whatever is small on the screen.
-- **For a game that is downloaded,** such as one in a browser, build with `flesh chair.ts --web`. Pictures from 1024 pixels on get half their width, which takes a quarter of the memory, and
+- **For a game that is downloaded,** such as one in a browser, build with `flesh chair.ts --web`. Pictures from 1024 pixels on get half their width, which takes a quarter of the memory, a morph writes only the points it moves, and
   bumps that hardly show are left out. The run says which. A model less than about 700 pixels high on the screen looks the same. One seen up close, such as a weapon in the player's hands,
   says in its script what stays:
 

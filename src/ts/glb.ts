@@ -120,18 +120,34 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
       let from = 0;
       const take = (n: number) => r.bytes.subarray(from, (from += n));
       const points = (bytes: Uint8Array, more: object, stride?: number) => accessor(bytes, { count: verts, ...more }, 34962, stride);
+      // A smile moves a few points of a head: then only those are written, each with its number.
+      const some = (bytes: Uint8Array, more: object, stride?: number) => {
+        const each = bytes.length / verts;
+        const own = (more as { componentType: number }).componentType;
+        const whole = bytes.slice().buffer;
+        const values = own === 5126 ? new Float32Array(whole) : own === 5122 ? new Int16Array(whole) : new Int8Array(whole);
+        const wide = values.length / verts;
+        const at = [...Array(verts).keys()].filter((v) => values[v * wide] || values[v * wide + 1] || values[v * wide + 2]);
+        if (!at.length) at.push(0);
+        const index = verts <= 256 ? Uint8Array : verts <= 65536 ? Uint16Array : Uint32Array;
+        const tight = 3 * values.BYTES_PER_ELEMENT;
+        if (at.length * (tight + index.BYTES_PER_ELEMENT) > bytes.length * 0.8) return points(bytes, more, stride);
+        const kept = new Uint8Array(at.length * tight);
+        at.forEach((v, k) => kept.set(bytes.subarray(v * each, v * each + tight), k * tight));
+        return accessors.push({ count: verts, ...more, sparse: { count: at.length, indices: { bufferView: store(new Uint8Array(index.from(at).buffer)), componentType: index === Uint8Array ? 5121 : index === Uint16Array ? 5123 : 5125 }, values: { bufferView: store(kept) } } }) - 1;
+      };
       for (const [k, x] of [...part.shape.bounds.low, ...part.shape.bounds.high].entries())
         // A 32-bit number is no finer than 6 cm there.
         if (!(Math.abs(x) <= FAR)) throw new Error(`"${part.name}" has a point ${Number.isNaN(x) ? "that is no number" : `at ${x} m on ${"xyz"[k % 3]}`}. A model must lie within ${FAR.toLocaleString("en")} m of the origin.`);
-      const places = () => {
+      const places = (as = points) => {
         const bytes = take(verts * (grid ? 8 : 12));
         // Whole numbers come in fours, of which the last is nothing.
         const all = grid ? new Int16Array(bytes.slice().buffer) : new Float32Array(bytes.slice().buffer);
         const [min, max] = [[all[0]!, all[1]!, all[2]!], [all[0]!, all[1]!, all[2]!]];
         for (let i = 0; i < all.length; i += grid ? 4 : 3) for (let k = 0; k < 3; k++) (min[k] = Math.min(min[k]!, all[i + k]!)), (max[k] = Math.max(max[k]!, all[i + k]!));
-        return points(bytes, { componentType: grid ? 5122 : 5126, type: "VEC3", min, max }, grid && 8);
+        return as(bytes, { componentType: grid ? 5122 : 5126, type: "VEC3", min, max }, grid && 8);
       };
-      const ways = (small: boolean) => (small ? points(take(verts * 4), { componentType: 5120, normalized: true, type: "VEC3" }, 4) : points(take(verts * 12), { componentType: 5126, type: "VEC3" }));
+      const ways = (small: boolean, as = points) => (small ? as(take(verts * 4), { componentType: 5120, normalized: true, type: "VEC3" }, 4) : as(take(verts * 12), { componentType: 5126, type: "VEC3" }));
       const attributes: Record<string, number> = { POSITION: places(), NORMAL: ways(!!grid) };
       if (colors) attributes["COLOR_0"] = points(take(verts * 8), { componentType: 5123, normalized: true, type: "VEC4" });
       if (uvs) attributes["TEXCOORD_0"] = uvs === 2 ? points(take(verts * 4), { componentType: 5123, normalized: true, type: "VEC2" }) : points(take(verts * 8), { componentType: 5126, type: "VEC2" });
@@ -168,7 +184,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
       }
       const keys = part.morphs ?? [];
       if (keys.length !== morphs) throw new Error(`"${part.name}" has ${morphs} morphs and ${keys.length} names for them.`);
-      const targets = keys.map(() => ({ POSITION: places(), NORMAL: ways(r.int() !== 0) }));
+      const targets = keys.map(() => ({ POSITION: places(web || packed ? some : points), NORMAL: ways(r.int() !== 0, web || packed ? some : points) }));
       if (keys.length) for (const p of primitives) (p as Record<string, unknown>)["targets"] = targets;
       const mesh = meshes.push({ name: part.name, primitives, ...(keys.length ? { weights: keys.map(() => 0), extras: { targetNames: keys } } : {}) }) - 1;
       // Its steps are the scale of a node of its own, so that nothing else in the part is scaled. Bones carry theirs.

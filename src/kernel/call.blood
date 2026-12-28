@@ -125,6 +125,7 @@ const SUNLIT: i32 = 65
 const LINES: i32 = 66
 const HULL: i32 = 67
 const COMIC: i32 = 68
+const RIDE: i32 = 69
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -394,6 +395,11 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             out.mesh(hull(m, wide, both, skip))
         }
         COMIC => comic(mut r, mut out)
+        RIDE => {
+            let n = r.count()
+            let at = r.nums(n * 3)
+            ride(r.mesh(), at, mut out)
+        }
         _ => { return false }
     }
     true

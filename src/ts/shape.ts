@@ -361,8 +361,12 @@ export class Shape {
   /** Which bones move it, once the model is `moving`: `sword.follow("hand")` holds it stiffly to one,
    * `sleeve.follow(["LeftUpperArm", "LeftLowerArm"])` bends it softly with these and no others, and
    * `leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] }))` shares each point as you say. Where `f` gives nothing, a point follows the
-   * bones near it, as all do without this. */
-  follow(bones: string | readonly string[] | ((p: Point) => { [bone: string]: number | undefined } | undefined | void)): Shape {
+   * bones near it, as all do without this. `brow.follow(face)` rides on another shape: it takes the bones and the morphs of the nearest place
+   * on it, so it goes along with every face that one makes. What stands off it can say where it is rooted: `lash.follow(face, (p) => root)`. */
+  follow(bones: Shape, root?: (p: Point) => Point): Shape;
+  follow(bones: string | readonly string[] | ((p: Point) => { [bone: string]: number | undefined } | undefined | void)): Shape;
+  follow(bones: Shape | string | readonly string[] | ((p: Point) => { [bone: string]: number | undefined } | undefined | void), root?: (p: Point) => Point): Shape {
+    if (bones instanceof Shape) return this.#rides(bones, root);
     const list = Array.isArray(bones) ? (bones as readonly string[]) : undefined;
     if (list ? !list.length || !list.every((b) => typeof b === "string" && b) : typeof bones !== "string" && typeof bones !== "function") throw new Error('follow: name a bone, as in sword.follow("hand"), or the bones it bends with: sleeve.follow(["LeftUpperArm", "LeftLowerArm"]), or give a function: leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] })).');
     if (list) {
@@ -383,6 +387,21 @@ export class Shape {
     const layers = this.mesh.layers.filter((l) => !held(l));
     for (const [bone, data] of pull) layers.push({ id: layerOf("bone", bone), on: 0, width: 1, mixes: true, data });
     return new Shape({ ...this.mesh, layers }, this.origin);
+  }
+
+  #rides(on: Shape, root: (p: Point) => Point = (p) => p): Shape {
+    const at = this.points.flatMap((p) => root(p).map((x, a) => need("follow", "xyz"[a]!, x)));
+    const n = at.length / 3;
+    const passed = on.mesh.layers.filter((l) => held(l) || carried(l.id)?.kind === "morph");
+    if (!passed.length) throw new Error("follow: the shape to follow has no bones and no morphs of its own to hand on. Let both follow the same bone by its name.");
+    const { f, i } = call(op.ride, at, [n], [{ ...on.mesh, layers: [] }]);
+    const layers = passed.map((l): Layer => {
+      const data = new Float64Array(n * l.width);
+      for (let v = 0; v < n; v++) for (let c = v * 3; c < v * 3 + 3; c++) for (let a = 0; a < l.width; a++) data[v * l.width + a]! += f[c]! * l.data[i[c]! * l.width + a]!;
+      return { ...l, data };
+    }).filter((l) => l.data.some((x) => x !== 0));
+    const own = this.mesh.layers.filter((l) => !held(l) && !layers.some((x) => x.id === l.id));
+    return new Shape({ ...this.mesh, layers: [...own, ...layers] }, this.origin);
   }
 
   /** Another form it can take on, by name, for a clip to turn on and off: `face.morph("blink", (p) => [p[0], p[1] * 0.2, p[2]])`.

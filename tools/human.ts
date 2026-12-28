@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import type { BuildFeature, FaceFeature, Mood } from "../src/ts/human.ts";
+import type { BuildFeature, FaceFeature, Movement } from "../src/ts/human.ts";
 
 const [data, out] = process.argv.slice(2);
 if (!data || !out) throw new Error("node tools/human.ts MAKEHUMAN/data OUT");
@@ -55,10 +55,11 @@ const BUILD: { [word in BuildFeature]: [string, string] } = {
   handSize: ["armslegs/*-hand-scale-decr", "armslegs/*-hand-scale-incr"], fingerLength: ["armslegs/*-hand-fingers-length-decr", "armslegs/*-hand-fingers-length-incr"], fingerThick: ["armslegs/*-hand-fingers-diameter-decr", "armslegs/*-hand-fingers-diameter-incr"],
   footSize: ["armslegs/*-foot-scale-decr", "armslegs/*-foot-scale-incr"], footWidth: ["armslegs/*-foot-scale-horiz-decr", "armslegs/*-foot-scale-horiz-incr"],
 };
-const MOODS: { [word in Mood]: string[] } = {
+const MOODS: { [word in Movement]: string[] } = {
   blink: ["eye-left-closure", "eye-right-closure"], blinkLeft: ["eye-left-closure"], blinkRight: ["eye-right-closure"], squint: ["eye-left-slit", "eye-right-slit"], wide: ["eye-left-opened-up", "eye-right-opened-up"],
   browsUp: ["eyebrows-left-up", "eyebrows-right-up"], browsDown: ["eyebrows-left-down", "eyebrows-right-down"], browsInnerUp: ["eyebrows-left-inner-up", "eyebrows-right-inner-up"], browsOuterUp: ["eyebrows-left-extern-up", "eyebrows-right-extern-up"],
   smile: ["mouth-corner-puller"], frown: ["mouth-depression"], open: ["mouth-open"], part: ["mouth-parling"], kiss: ["mouth-pursing"], press: ["mouth-compression"], stretch: ["mouth-retraction"], sneer: ["nose-left-elevation", "nose-right-elevation"], flare: ["nose-left-dilatation", "nose-right-dilatation"],
+  lipsForward: ["mouth-protusion"], pout: ["mouth-eversion"], upperLipUp: ["mouth-elevation"], lowerLipDown: ["mouth-depression-retraction"], grin: ["mouth-upward-retraction"], bare: ["mouth-part-later"],
 };
 
 const text = (file: string) => fs.readFileSync(path.join(data, file), "utf8");

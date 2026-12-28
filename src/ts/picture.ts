@@ -1,7 +1,8 @@
 import { call, MATERIAL, op } from "./kernel.ts";
-import { join, lined, linear, materials, Shape, type Point, type Texture } from "./shape.ts";
+import { join, lined, linear, materials, Shape, type Color, type Point, type Texture } from "./shape.ts";
 import type { Part } from "./glb.ts";
 import { pixelsOf } from "./png.ts";
+import { cross, unit } from "./spin.ts";
 
 const everything = (parts: Part[]): Shape[] => parts.flatMap((p) => [...(p.shape ? [lined(p.shape)] : []), ...everything(p.parts)]);
 
@@ -35,14 +36,28 @@ function clearness(t: Texture): number {
  * without perspective. */
 export interface Camera { at: Point; to: Point; wide: number }
 
+/** The light of a drawing: a lamp at `key` that throws one shade with a hard edge, which starts at the cosine `edge`, and `rims`, lights from the side that
+ * draw a bright edge `wide` metres broad where nothing stands within `gap` metres behind it. All ways are as the camera has them: right, up and toward it.
+ * `shade` is what a colour is multiplied by in the shade, on the left and on the right of a form. */
+export interface Show { key: Point; edge?: number; soft?: number; shade?: [left: Color, right: Color]; rims?: { from: Point; color: Color; wide?: number; gap?: number; strength?: number }[] }
+
+/** For the pictures of a drawing: a dark room with a pink lamp on one side and a blue one on the other, for a model as large as that. */
+export const night = (big: number) => ({
+  ground: "#1b1624", bare: true,
+  show: { key: [0.42, 0.55, 0.72], edge: -0.12, soft: 0.05, shade: ["#c295ac", "#a694c0"], rims: [
+    { from: [0.92, 0.25, 0], color: "#7fa2ff", wide: big * 0.0021, gap: big * 0.017 },
+    { from: [-0.9, 0.42, 0], color: "#ff3fa8", strength: 1.5, wide: big * 0.0029, gap: big * 0.015 }] } satisfies Show,
+});
+
 /** The model drawn from each direction, side by side. With a `frame`, that box fills the pictures instead of the whole model. With
  * `cameras`, each picture is what one of them sees. `bare` leaves out the floor, `floor` has it at that height instead of under the
  * lowest point, and `sides` what a game doesn't draw: the back of faces
  * whose material has one side. */
-export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string; fitted?: boolean; frame?: { low: Point; high: Point }; cameras?: Camera[]; bare?: boolean; floor?: number; sides?: boolean } = {}): { width: number; height: number; rgb: Uint8Array } {
+export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string; fitted?: boolean; frame?: { low: Point; high: Point }; cameras?: Camera[]; bare?: boolean; floor?: number; sides?: boolean; show?: Show; whole?: boolean } = {}): { width: number; height: number; rgb: Uint8Array } {
   const size = options.size ?? 480;
   const { cameras } = options;
   const from = cameras ? cameras.map(({ at, to }) => [0, 1, 2].map((k) => at[k]! - to[k]!) as unknown as Point) : options.from ?? FOUR;
+  if (options.show && !options.whole) return lampLit(parts, options, from, size);
   const whole = join(...everything(parts));
   // Only the textures this model shows, however many others were made.
   const shown = new Set(whole.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0]);
@@ -61,14 +76,14 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
   const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, options.bare ? 1 : options.floor === undefined ? 0 : 2, looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.length, most];
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0), looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.length, most];
   const drawn = textures.flatMap((t) => pixels(t, cuts.has(t), most));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);
   const { bytes } = call(
     op.draw,
-    [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.unlit ? 1 : m.rough, m.unlit ? 0 : m.metal, ...(m.unlit ? [1, 1, 1] : m.glow), ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide]), ...(options.bare || options.floor === undefined ? [] : [options.floor])],
+    [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.unlit ? 1 : m.rough, m.unlit ? 0 : m.metal, ...(m.unlit ? [1, 1, 1] : m.glow), ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide]), ...(options.bare || options.floor === undefined ? [] : [options.floor]), ...(options.show ? showing(options.show, from[0]!) : [])],
     ints,
     [whole.mesh],
   );
@@ -81,9 +96,37 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   return { width, height: size, rgb };
 }
 
+/** Its lamp goes along with the camera, so each picture is drawn by itself, and twice as fine: ink and rims need smooth edges. */
+function lampLit(parts: Part[], options: Parameters<typeof picture>[1], from: Point[], size: number): { width: number; height: number; rgb: Uint8Array } {
+  const width = size * from.length;
+  const rgb = new Uint8Array(width * size * 3);
+  from.forEach((way, v) => {
+    const { cameras } = options!;
+    const fine = picture(parts, { ...options, size: size * 2, ...(cameras ? { cameras: [cameras[v]!] } : { from: [way] }), whole: true }).rgb;
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++)
+        for (let c = 0; c < 3; c++) {
+          const [up, down] = [((y * 2) * size * 2 + x * 2) * 3 + c, ((y * 2 + 1) * size * 2 + x * 2) * 3 + c];
+          rgb[(y * width + v * size + x) * 3 + c] = (fine[up]! + fine[up + 3]! + fine[down]! + fine[down + 3]! + 2) >> 2;
+        }
+  });
+  return { width, height: size, rgb };
+}
+
+function showing({ key, edge = 0.1, soft = 0.04, shade = ["#a878a8", "#8888c0"], rims = [] }: Show, from: Point): number[] {
+  const of = (c: Color, much = 1) => linear(c).slice(0, 3).map((x) => x * much);
+  // Right and up as the kernel has them, also from straight above.
+  const z = unit(from);
+  const flat = Math.sqrt(z[0] * z[0] + z[2] * z[2]);
+  const x: Point = flat ? [z[2] / flat, 0, -z[0] / flat] : [z[1] > 0 ? 1 : -1, 0, 0];
+  const y = cross(z, x);
+  const lamp = [0, 1, 2].map((a) => x[a]! * key[0] + y[a]! * key[1] + z[a]! * key[2]);
+  return [...lamp, edge, soft, ...of(shade[0]), ...of(shade[1]), rims.length, ...rims.flatMap(({ from: side, color, wide = 0.005, gap = 0.012, strength = 1 }) => [...side, ...of(color, strength), wide, gap])];
+}
+
 /** Moments of a movement side by side, all from the front three-quarter view, at one scale and over one floor: the lowest any of them
  * reaches, or the height the model stands on. */
-export function moments(each: Part[][], floor?: number, size = 480): { width: number; height: number; rgb: Uint8Array } {
+export function moments(each: Part[][], floor?: number, size = 480, light: Partial<ReturnType<typeof night>> = {}): { width: number; height: number; rgb: Uint8Array } {
   const all = each.map((parts) => join(...everything(parts)).bounds);
   const far = (end: "low" | "high", pick: (...x: number[]) => number) => [0, 1, 2].map((a) => pick(...all.map((b) => b[end][a]!))) as unknown as Point;
   const frame = { low: far("low", Math.min), high: far("high", Math.max) };
@@ -92,7 +135,7 @@ export function moments(each: Part[][], floor?: number, size = 480): { width: nu
   const width = size * each.length;
   const rgb = new Uint8Array(width * size * 3);
   each.forEach((parts, k) => {
-    const one = picture(parts, { size, from: [FOUR[0]!], frame, floor: under });
+    const one = picture(parts, { size, from: [FOUR[0]!], frame, floor: under, ...light });
     for (let y = 0; y < size; y++) rgb.set(one.rgb.subarray(y * size * 3, (y + 1) * size * 3), (y * width + k * size) * 3);
   });
   return { width, height: size, rgb };
@@ -100,14 +143,14 @@ export function moments(each: Part[][], floor?: number, size = 480): { width: nu
 
 /** The pieces of a kit, each as large as its picture allows, four in a row or six when there are many: all from the front three-quarter view, and then all from
  * the back one. */
-export function pieces(parts: Part[]): { width: number; height: number; rgb: Uint8Array } {
+export function pieces(parts: Part[], light: Partial<ReturnType<typeof night>> = {}): { width: number; height: number; rgb: Uint8Array } {
   const [size, most] = parts.length > 8 ? [320, 6] : [480, 4];
   const across = Math.min(most, parts.length);
   const down = Math.ceil(parts.length / across);
   const width = size * across;
   const rgb = new Uint8Array(width * size * down * 2 * 3).fill(255);
   parts.forEach((part, k) => {
-    const both = picture([part], { size, from: [FOUR[0]!, FOUR[2]!] });
+    const both = picture([part], { size, from: [FOUR[0]!, FOUR[2]!], ...light });
     for (const [side, first] of [0, down].entries())
       for (let y = 0; y < size; y++) rgb.set(both.rgb.subarray((y * 2 + side) * size * 3, (y * 2 + side + 1) * size * 3), (((first + Math.floor(k / across)) * size + y) * width + (k % across) * size) * 3);
   });

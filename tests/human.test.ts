@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handOf, human, moving, person } from "../src/ts/index.ts";
+import { ball, box, handOf, human, moving, person, tube } from "../src/ts/index.ts";
 
 const size = (n: number) => +n.toFixed(3);
 
@@ -48,4 +48,48 @@ test("cloth lies around the body, ends in a clean hem where it is told to, and b
   const inside = him.skin.points.filter(([x, y, z]) => y > 1.1 && y < 1.2 && Math.abs(x) < 0.3 && z > 0);
   const front = Math.max(...shirt.points.filter(([, y]) => y > 1.1 && y < 1.2).map((p) => p[2]));
   assert.ok(front > Math.max(...inside.map((p) => p[2])));
+});
+
+test("a face has every expression and sound a game asks for, and ones of its own", () => {
+  const her = human({ morphs: "all", expressions: { welcome: { smile: 0.9, "browsUp.left": 1 } } });
+  const model = moving({ head: her.bare("Head"), eyes: her.eyes(), teeth: her.teeth }, { bones: her.bones, clips: {
+    talk: { mood: { 0: {}, 1: { welcome: 1, aa: 0.5 } }, look: "ahead" }, half: { mood: { 0: { blink: 0.5 }, 1: { blink: 0.5 } } } } });
+  const head = model.parts.find((p) => p.name === "head")!;
+  for (const word of ["blink", "happy", "angry", "sad", "relaxed", "surprised", "laugh", "aa", "ih", "ou", "ee", "oh", "mbp", "fv", "lookUp", "lookDown", "welcome"]) assert.ok(head.morphs!.includes(word), word);
+  assert.ok(!head.morphs!.includes("smile"));
+  // Skin, eyes and teeth go along, each with what it has.
+  assert.deepEqual(model.clips[0]!.tracks.filter((t) => t.what === "morphs").map((t) => t.part.split(".").pop()).filter((p) => p !== "eyes").sort(), ["head", "teeth"]);
+  // Half shut, no lid cuts into the eye.
+  const { low, high } = her.eyes().bounds;
+  const r = (high[1] - low[1]) / 2;
+  const middle = [high[0] - r, low[1] + r, high[2] - r] as const;
+  const off = (p: readonly number[]) => Math.hypot(p[0]! - middle[0], p[1]! - middle[1], p[2]! - middle[2]) / r;
+  const [open, half] = [model.still, model.at("half", 0.5)].map((all) => all.find((p) => p.name === "head")!.shape!.points) as unknown as [readonly (readonly number[])[], readonly (readonly number[])[]];
+  // What lies in front of the eye when it is open, and not the pocket behind the lid.
+  const lids = open.flatMap((p, v) => (off(p) > 0.99 && off(p) < 1.3 && p[2]! > middle[2] && off(half[v]!) !== off(p) ? [off(half[v]!)] : []));
+  assert.ok(lids.length > 20, `${lids.length}`);
+  assert.ok(Math.min(...lids) > 0.97, `${Math.min(...lids)}`);
+  assert.throws(() => moving({ head: her.bare("Head") }, { bones: her.bones, clips: { a: { mood: { 0: { hapy: 1 } } } } }), /mood in the clip a has "hapy"/);
+});
+
+test("fingers have bones when asked, and a place inside the mouth is told from the lips", () => {
+  const her = human({ fingers: true });
+  assert.equal(Object.keys(her.bones).length, Object.keys(human({}).bones).length + 30);
+  assert.equal(her.bones.LeftIndex2!.on, "LeftIndex1");
+  const fist = moving({ hand: her.bare("LeftHand") }, { bones: her.bones, clips: { close: { LeftIndex1: { 0: {}, 1: { turn: [0, 0, -70] } } } } });
+  const low = (at: number) => Math.min(...fist.at("close", at)[0]!.shape!.points.map((p) => p[1]));
+  assert.ok(low(1) < low(0) - 0.02);
+  const [mouth, front] = [her.lines.mouth[8]!, her.lines.upperLip[10]!];
+  assert.ok(her.inMouth([mouth[0], mouth[1], mouth[2] - 0.02]));
+  assert.ok(!her.inMouth(front));
+});
+
+test("what follows a shape goes along with it", () => {
+  const face = ball(0.1, 24).at(0, 1, 0).morph("up", ([x, y, z]) => [x, y + (z > 0 ? 0.03 : 0), z]).follow("Head");
+  const brow = box(0.04, 0.004, 0.004).at(0, 1.02, 0.1).follow(face);
+  const horn = tube([[0, 1.02, 0.09], [0, 1.02, -0.3]], 0.004).follow(face, () => [0, 1.02, 0.1]);
+  const model = moving({ face, brow, horn }, { bones: { Head: { from: [0, 0.9, 0], to: [0, 1.1, 0] } }, clips: { a: { mood: { 0: {}, 1: { up: 1 } } } } });
+  const at = (part: string, t: number) => model.at("a", t).flatMap(function all(p): typeof model.still { return [p, ...p.parts.flatMap(all)]; }).find((p) => p.name === part)!.shape!.middle[1];
+  for (const part of ["brow", "horn"]) assert.ok(Math.abs(at(part, 1) - at(part, 0) - 0.03) < 0.001, part);
+  assert.throws(() => brow.follow(ball(1)), /no bones and no morphs/);
 });

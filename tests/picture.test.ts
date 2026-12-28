@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MATERIAL, UV } from "../src/ts/kernel.ts";
-import { picture, type Camera } from "../src/ts/picture.ts";
+import { night, picture, type Camera } from "../src/ts/picture.ts";
 import { png } from "../src/ts/png.ts";
+import * as shapes from "../src/ts/shape.ts";
 import { box, join, material, Shape, store } from "../src/ts/shape.ts";
 
 const SIZE = 64;
@@ -142,4 +143,22 @@ test("a slit between two boxes, and a box that is inside out, show", () => {
   const inner = new Shape({ ...one.mesh, corners: one.mesh.corners.slice() });
   for (let f = 0; f + 1 < inner.mesh.starts.length; f++) inner.mesh.corners.subarray(inner.mesh.starts[f], inner.mesh.starts[f + 1]).reverse();
   assert.ok(green(four(inner, { from: [[0, 0, 1]] }), 0, 120, 120) < green(four(one, { from: [[0, 0, 1]] }), 0, 120, 120) - 40);
+});
+
+test("in the light of a drawing a ball has one hard shade, a bright edge on each side, and ink stays ink", () => {
+  const flat = (color: string) => material(`flat ${color}`, color, { unlit: true });
+  const { ball } = shapes;
+  const look = (color: string, from: [number, number, number]) => picture([{ name: "it", shape: ball(1, 48).of(flat(color)), parts: [] }], { size: 400, from: [from], ...night(6) }).rgb;
+  const at = (rgb: Uint8Array, x: number, y: number) => [...rgb.subarray((y * 400 + x) * 3, (y * 400 + x) * 3 + 3)];
+  // The lamp goes along with the camera: from every side the same.
+  for (const from of [[0, 0, 1], [1, 0, 0], [-1, 0, -1]] as [number, number, number][]) {
+    const rgb = look("#808080", from);
+    const row = Array.from({ length: 400 }, (_, x) => at(rgb, x, 200));
+    const inside = row.flatMap((c, x) => (x > 50 && x < 350 ? [c] : []));
+    const lit = inside.filter(([r, g, b]) => Math.abs(r! - 128) < 3 && Math.abs(g! - 128) < 3 && Math.abs(b! - 128) < 3).length;
+    assert.ok(lit > 160, `${lit}`);
+    assert.ok(row.some(([r, g], x) => x < 80 && r! > 220 && g! < 140), "a pink edge on the left");
+    assert.ok(row.some(([r, , b], x) => x > 320 && b! > 220 && r! < 180), "a blue edge on the right");
+  }
+  assert.ok(Math.max(...at(look("#050305", [0, 0, 1]), 200, 200)) < 12);
 });

@@ -509,7 +509,25 @@ priv fn Openly.of(s: Sky) -> Openly {
 }
 
 /// The sky's light is `sky_share` of what comes through, and `ground` and `lean` say what comes from below.
-struct Light { sky: Sky, open: Openly, sun: Sun, mid: V3, reach: f64, sun_share: f64, sky_share: f64, ground: f64, lean: f64, studio: bool }
+struct Light { sky: Sky, open: Openly, sun: Sun, mid: V3, reach: f64, sun_share: f64, sky_share: f64, ground: f64, lean: f64, studio: bool, show: Show }
+
+/// The light of a drawing, for what is painted in flat colours: a lamp that throws one shade with a hard edge, as `left` and `right` tint it on
+/// the two sides of a form, and lights from behind that draw a bright rim on it. Such a light has a way as the camera has it, right, up and
+/// toward it, a colour, how wide its rim is, in metres, and how much further away what lies beyond must be. Without `on` there is none of it.
+struct Show { on: bool, key: V3, edge: f64, soft: f64, left: V3, right: V3, rims: Vec<Rim> }
+
+@derive(Copy)
+struct Rim { way: V3, color: V3, wide: f64, gap: f64 }
+
+priv fn Show.read(mut r: Reader, on: bool) -> Show {
+    if !on { return Show { on: false, key: v3(0.0, 1.0, 0.0), edge: 0.0, soft: 1.0, left: v3(1.0, 1.0, 1.0), right: v3(1.0, 1.0, 1.0), rims: [] } }
+    let key = r.point().unit()
+    let (edge, soft) = (r.num(), r.num())
+    let (left, right) = (r.point(), r.point())
+    let rims = Vec.new<Rim>()
+    for _i in 0..r.num().to_u64() { rims.push(Rim { way: r.point().unit(), color: r.point(), wide: r.num(), gap: r.num() }) }
+    Show { on: true, key: key, edge: edge, soft: soft, left: left, right: right, rims: move rims }
+}
 
 /// How bright the studio's walls are, from dark below to light above.
 priv fn studio_sky(y: f64) -> f64 { 0.12 + 0.48 * std.f64.smoothstep(-0.3, 0.5, y) }
@@ -805,7 +823,7 @@ priv fn before_camera(t: [V3; 3], z: V3, near: f64) -> Vec<V3> {
 /// what is known of each, four numbers at a time: where it is; its normal; its colour; the way `u` grows on it; the red, the green and the blue of
 /// its four pictures, with how rough and how much metal its material is worked in; and its own glow. And how much sky it gets.
 /// The second red is how open its finish says it is, and below 0 where it doesn't say so.
-struct Batch { n: u64, id: Vec<u32>, x: Vec<f32>, y: Vec<f32>, much: Vec<u32>, to: Vec<u32>, place: Vec<f32>, normal: Vec<f32>, color: Vec<f32>, along: Vec<f32>, red: Vec<f32>, green: Vec<f32>, blue: Vec<f32>, glow: Vec<f32>, sky: Vec<f32> }
+struct Batch { n: u64, id: Vec<u32>, x: Vec<f32>, y: Vec<f32>, much: Vec<u32>, to: Vec<u32>, place: Vec<f32>, normal: Vec<f32>, color: Vec<f32>, along: Vec<f32>, red: Vec<f32>, green: Vec<f32>, blue: Vec<f32>, glow: Vec<f32>, sky: Vec<f32>, rim: Vec<f32> }
 
 const BATCH: u64 = 512
 
@@ -813,7 +831,7 @@ priv fn Batch.new() -> Batch {
     let room = BATCH * 4
     Batch { n: 0, id: Vec.filled<u32>(BATCH, 0u32), x: Vec.filled<f32>(BATCH, 0.0f32), y: Vec.filled<f32>(BATCH, 0.0f32), much: Vec.filled<u32>(BATCH, 0u32), to: Vec.filled<u32>(BATCH, 0u32),
         place: Vec.filled<f32>(room, 0.0f32), normal: Vec.filled<f32>(room, 0.0f32), color: Vec.filled<f32>(room, 0.0f32), along: Vec.filled<f32>(room, 0.0f32),
-        red: Vec.filled<f32>(room, 0.0f32), green: Vec.filled<f32>(room, 0.0f32), blue: Vec.filled<f32>(room, 0.0f32), glow: Vec.filled<f32>(room, 0.0f32), sky: Vec.filled<f32>(BATCH, 0.0f32) }
+        red: Vec.filled<f32>(room, 0.0f32), green: Vec.filled<f32>(room, 0.0f32), blue: Vec.filled<f32>(room, 0.0f32), glow: Vec.filled<f32>(room, 0.0f32), sky: Vec.filled<f32>(BATCH, 0.0f32), rim: Vec.filled<f32>(room, 0.0f32) }
 }
 
 /// The view being coloured, and what it takes.
@@ -998,6 +1016,23 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
     }
 }
 
+/// A painted colour in the light of a drawing. Ink stays ink, and what is brighter than paint can be shines by itself.
+@overflow(wrap) @inline(always) priv fn Light.shown(l: Light, view: View, c: Fours, n: Fours, lit: simd<f32, 4>, rims: [simd<f32, 4>; 4]) -> Fours {
+    let (none, one) = (all4(0.0), all4(1.0))
+    let bright = most4(c.x, most4(c.y, c.z))
+    let paint = step(bright, 0.006, 0.02) * (one - step(bright, 1.02, 1.1))
+    let across = n.along(view.x) * all4(0.5) + all4(0.5)
+    let day = step(n.along(l.show.key), l.show.edge - l.show.soft, l.show.edge + l.show.soft) * step(lit, 0.35, 0.65)
+    let night = (one - day) * paint
+    let tint = Fours { x: all4(l.show.left.x) * (one - across) + all4(l.show.right.x) * across, y: all4(l.show.left.y) * (one - across) + all4(l.show.right.y) * across, z: all4(l.show.left.z) * (one - across) + all4(l.show.right.z) * across }
+    let out = Fours { x: c.x * (one - night + night * tint.x), y: c.y * (one - night + night * tint.y), z: c.z * (one - night + night * tint.z) }
+    for nth in 0..lesser_of(l.show.rims.len(), 4) {
+        let (color, much) = (l.show.rims[nth].color, rims[nth] * paint)
+        out = Fours { x: out.x * (one - much) + all4(color.x) * much, y: out.y * (one - much) + all4(color.y) * much, z: out.z * (one - much) + all4(color.z) * much }
+    }
+    out
+}
+
 /// The colours of a batch, put into the picture. Glass goes over what was drawn behind it.
 @overflow(wrap) @inline(never) priv fn Shot.colored(f: Shot, b: Batch, glass: bool, mut image: [u8]) {
     let (none, one) = (all4(0.0), all4(1.0))
@@ -1020,6 +1055,7 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
         // What a finish calls shut in gets neither, as in a game.
         let got = std.simd.f32x4.load_slice(b.sky, k) * all4(f.light.sky_share) + (all4(0.5) - all4(0.5) * n.y) * (all4(f.light.ground) + all4(f.light.lean) * n.y) * std.simd.f32x4.select(red.y < none, one, red.y)
         let much = n.along(sun.z)
+        let lit = none
         if std.simd.f32x4.reduce_max(much) > 0.0f32 {
             let q = p.and(n.each_by(lift))
             let u = q.along(sun.x) * all4(sun.scale) + all4(half)
@@ -1032,7 +1068,8 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
             for q in 0..4u64 {
                 if std.simd.f32x4.lane(much, q) > 0.0f32 { through[q] = f.light.sun.on(std.simd.f32x4.lane(u, q), std.simd.f32x4.lane(v, q), std.simd.f32x4.lane(far, q), std.simd.f32x4.lane(along, q), std.simd.f32x4.lane(down, q)) }
             }
-            got = got + most4(much, none) * all4(f.light.sun_share) * std.simd.f32x4.from_array(through)
+            lit = std.simd.f32x4.from_array(through)
+            got = got + most4(much, none) * all4(f.light.sun_share) * lit
         }
         let toward = dot4(n, dir)
         let bounce = dir.and(n.each_by(all4(-2.0) * toward))
@@ -1046,6 +1083,10 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
         if f.glows {
             let (glow, _w) = turned4(b.glow, k * 4)
             c = c.and(Fours { x: glow.x * lit4(glow_r), y: glow.y * lit4(glow_g), z: glow.z * lit4(glow_b) })
+        }
+        if f.light.show.on { 
+            let (one, two) = turned4(b.rim, k * 4)
+            c = f.light.shown(f.view, c, n, lit, [one.x, one.y, one.z, two])
         }
         let (red, green, blue) = (std.simd.u32x4.to_array(rooted(c.x)), std.simd.u32x4.to_array(rooted(c.y)), std.simd.u32x4.to_array(rooted(c.z)))
         let last = std.num.min(b.n - k, 4)
@@ -1085,8 +1126,36 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
 /// Which of the 4096 tones light has.
 @overflow(wrap) @inline(always) priv fn rooted(x: simd<f32, 4>) -> simd<u32, 4> { std.simd.f32x4.to_u32(std.simd.f32x4.sqrt(kept4(x, 0.0, 3.99)) * all4(2048.0)) }
 
+/// Where a light from behind draws its rim: near an edge on its side, beyond which nothing stands close. Ameye, "Rim lighting by depth", tells of
+/// it; here the rim also thins out as the surface turns away from the light, so that it ends in a point as a brush does.
+@overflow(wrap) @inline(never) priv fn Shot.rimmed(f: Shot, stage: Stage, mut b: Batch) {
+    let s = f.size.to_f64()
+    for nth in 0..lesser_of(f.light.show.rims.len(), 4) {
+        let rim = f.light.show.rims[nth]
+        let flat = std.f64.sqrt(rim.way.x * rim.way.x + rim.way.y * rim.way.y)
+        let to = f.view.x.mul(rim.way.x / flat).add(f.view.y.mul(rim.way.y / flat))
+        for k in 0..b.n {
+            let p = three_of(b.place, k * 4)
+            let n = three_of(b.normal, k * 4)
+            let far = p.add(f.light.mid).sub(f.view.eye).dot(f.view.z)
+            let faces = std.f64.smoothstep(0.0, 0.6, n.dot(to))
+            let wide = rim.wide * faces * f.view.zoom / greater(far, 1.0e-9)
+            b.rim[k * 4 + nth] = 0.0f32
+            if wide < 0.5 { continue }
+            let (x, y) = (b.x[k].to_f64() + wide * rim.way.x / flat, b.y[k].to_f64() - wide * rim.way.y / flat)
+            let open = if x < 0.0 || y < 0.0 || x >= s || y >= s { true } else {
+                let w = stage.depth[(y.to_u64() * f.size + x.to_u64()) * 4].to_f64()
+                w <= 0.0 || 1.0 / w > far + rim.gap
+            }
+            if open { b.rim[k * 4 + nth] = 1.0f32 }
+        }
+    }
+}
+
+@inline(always) priv fn lesser_of(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
 /// Colours what is in the batch, and empties it.
-@overflow(wrap) @inline(never) priv fn Shot.flush(f: Shot, seen: Seen, lattice: Lattice, mut b: Batch, glass: bool, mut image: [u8]) {
+@overflow(wrap) @inline(never) priv fn Shot.flush(f: Shot, seen: Seen, stage: Stage, lattice: Lattice, mut b: Batch, glass: bool, mut image: [u8]) {
     if b.n == 0 { return }
     // To whole fours. What is added is looked up, and not drawn.
     let n = b.n
@@ -1100,6 +1169,7 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
     f.look_up(seen, mut b)
     f.facing(mut b)
     if f.light.sky.depth.len() > 0 { f.from_sky(lattice, mut b) }
+    if f.light.show.on { f.rimmed(stage, mut b) }
     b.n = n
     f.colored(b, glass, mut image)
     b.n = 0
@@ -1121,10 +1191,10 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
         let from = box[0]
         while from < box[1] {
             from = f.row(stage, y, from, box[1], mut b, mut image)
-            if b.n + 4 > BATCH { f.flush(seen, lattice, mut b, false, mut image) }
+            if b.n + 4 > BATCH { f.flush(seen, stage, lattice, mut b, false, mut image) }
         }
     }
-    f.flush(seen, lattice, mut b, false, mut image)
+    f.flush(seen, stage, lattice, mut b, false, mut image)
 }
 
 /// Adds what is seen in a row from `from` on to the batch, until that is full. Gives where it stopped.
@@ -1199,10 +1269,10 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
             }
             if id == 0u32 { continue }
             b.add(id, x.to_f64().to_f32() + 0.5f32, y.to_f64().to_f32() + 0.5f32, much, y * f.size + x)
-            if b.n + 4 > BATCH { f.flush(seen, lattice, mut b, true, mut image) }
+            if b.n + 4 > BATCH { f.flush(seen, stage, lattice, mut b, true, mut image) }
         }
     }
-    f.flush(seen, lattice, mut b, true, mut image)
+    f.flush(seen, stage, lattice, mut b, true, mut image)
 }
 
 // 6. The sky where no finish says how open a place is
@@ -1450,7 +1520,9 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     // metre away it is wide.
     let framing = r.int()
     // 0 puts the floor under the lowest point, 1 leaves it out, and 2 has it at a height said last.
-    let ground_kind = r.int()
+    // With 4 more, a drawing's light falls on it, which is said last.
+    let kind = r.int()
+    let ground_kind = kind % 4
     let bare = ground_kind == 1
     let looks = Vec.new<Look>()
     for _i in 0..r.count() {
@@ -1486,6 +1558,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     let cameras = Vec.new<(V3, V3, f64)>()
     if framing == 3 { for _i in 0..views { cameras.push((r.point(), r.point(), r.num())) } }
     let given = if ground_kind == 2 { r.num() } else { 0.0 }
+    let show = Show.read(mut r, kind >= 4)
     let m = r.mesh()
 
     let low = v3(1.0e30, 1.0e30, 1.0e30)
@@ -1501,7 +1574,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     if framing == 1 && ground_kind == 2 && floor < low.y { frame.push(v3(mid.x, floor, mid.z)) }
 
     let skin = Drawn.of(m, looks, mid)
-    let light = lit_by(m, skin, looks, pictures, mid, reach, bare, framing >= 2 || size > 640)
+    let light = lit_by(m, skin, looks, pictures, mid, reach, bare, framing >= 2 || size > 640, move show)
     let ground = Floor { at: floor, pool: [], wide: 160, span: reach * 3.2, ink: [] }
     if !bare { ground.lit(m, skin, looks, pictures, light, back) }
 
@@ -1592,7 +1665,7 @@ priv fn view_of(m: Mesh, from: V3, mid: V3, reach: f64, frame: [V3], framing: i3
 
 /// The sky and the sun around a model. A sharp sun has a map fine enough for a close look. The sky gets maps only if a part of the model has no
 /// finish that says how open it is.
-@overflow(wrap) priv fn lit_by(m: Mesh, skin: Drawn, looks: [Look], pictures: [Picture], mid: V3, reach: f64, bare: bool, sharp: bool) -> Light {
+@overflow(wrap) priv fn lit_by(m: Mesh, skin: Drawn, looks: [Look], pictures: [Picture], mid: V3, reach: f64, bare: bool, sharp: bool, move show: Show) -> Light {
     // Evenly spread directions over the upper half, a little brighter overhead.
     let dirs = Vec.with_capacity<Shade>(SKY)
     let all = 0.0f64
@@ -1604,7 +1677,7 @@ priv fn view_of(m: Mesh, from: V3, mid: V3, reach: f64, frame: [V3], framing: i3
         dirs.push(Shade.new(v3(flat * c, y, flat * s), mid, reach * 1.03, MAP, 0))
     }
     let needed = false
-    for k in skin.look { if !looks[k.to_u64()].open { needed = true } }
+    for k in skin.look { if !looks[k.to_u64()].open && !show.on { needed = true } }
     let sky = Sky.new(if needed { SKY } else { 0 })
     sky.n = SKY
     if bare {
@@ -1624,13 +1697,13 @@ priv fn view_of(m: Mesh, from: V3, mid: V3, reach: f64, frame: [V3], framing: i3
     let casts = casts_of(skin, looks)
     let at = Cast.new(m.verts())
     if needed { for k in 0..SKY { shaded_from(m, skin, casts, holes, dirs[k], mut at, mut sky.depth[(k * MAP * MAP)..((k + 1) * MAP * MAP)]) } }
-    let wide = if sharp { 1024 } else { 512 }
-    let sun = Shade.new((if bare { KEY.0 } else { v3(-0.42, 0.72, 0.55) }).unit(), mid, reach * 1.03, wide, 0)
+    let wide = if show.on { 4096 } else if sharp { 1024 } else { 512 }
+    let sun = Shade.new((if show.on { show.key } else if bare { KEY.0 } else { v3(-0.42, 0.72, 0.55) }).unit(), mid, reach * 1.03, wide, 0)
     let depth = Vec.filled<f32>(wide * wide, -1.0e30f32)
     shaded_from(m, skin, casts, holes, sun, mut at, mut depth)
     sun.depth = move depth
     let open = Openly.of(sky)
-    if bare { Light { sky: move sky, open: open, sun: Sun.around(move sun), mid: mid, reach: reach, sun_share: KEY.1, sky_share: 1.0, ground: 0.24, lean: 0.11, studio: true } } else { Light { sky: move sky, open: open, sun: Sun.around(move sun), mid: mid, reach: reach, sun_share: SUN_SHARE, sky_share: SKY_SHARE, ground: 0.26, lean: 0.0, studio: false } }
+    if bare { Light { sky: move sky, open: open, sun: Sun.around(move sun), mid: mid, reach: reach, sun_share: KEY.1, sky_share: 1.0, ground: 0.24, lean: 0.11, studio: true, show: move show } } else { Light { sky: move sky, open: open, sun: Sun.around(move sun), mid: mid, reach: reach, sun_share: SUN_SHARE, sky_share: SKY_SHARE, ground: 0.26, lean: 0.0, studio: false, show: move show } }
 }
 
 /// Which triangles their pictures cut out, if any.

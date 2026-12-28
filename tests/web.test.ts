@@ -10,7 +10,7 @@ import { MORPH, WEIGHT, type Layer } from "../src/ts/kernel.ts";
 import { picture } from "../src/ts/picture.ts";
 import { png, unpng } from "../src/ts/png.ts";
 import { open, read } from "../src/ts/read.ts";
-import { ball, box, material, type Shape } from "../src/ts/index.ts";
+import { ball, box, material, moving, type Shape } from "../src/ts/index.ts";
 import { Shape as Made, type Texture } from "../src/ts/shape.ts";
 import { halved, shows, webOf } from "../src/ts/web.ts";
 
@@ -126,5 +126,22 @@ test("the command says what it made smaller, and draws what the file holds", () 
     assert.match(flesh("ball.glb", "--web").stderr, /this one is finished/);
   } finally {
     fs.rmSync(dir, { recursive: true });
+  }
+});
+
+test("a smaller file writes only the points that a morph moves, and they come back in their places", () => {
+  const face = ball(0.1, 24).morph("wink", ([x, y, z]) => (x > 0.08 ? [x, y * 0.5, z] : [x, y, z])).morph("all", ([x, y, z]) => [x, y + 0.01, z]);
+  const part = moving({ face }, { clips: { a: { seconds: 1, face: { 0: {}, 1: { wink: 1 } } } } });
+  const file = (meant: Meant) => glb("face", part.parts, part, meant).bytes;
+  const [plain, small] = [file({}), file({ web: {} })];
+  const targets = (bytes: Uint8Array) => { const j = json(bytes); return j.meshes[0].primitives[0].targets.map((t: { POSITION: number }) => j.accessors[t.POSITION]); };
+  assert.ok(targets(plain).every((a: object) => !("sparse" in a)));
+  const [wink, all] = targets(small);
+  assert.ok(wink.sparse.count > 3 && wink.sparse.count < wink.count / 3 && !("bufferView" in wink) && !("sparse" in all));
+  assert.ok(small.length < plain.length * 0.9);
+  for (const meant of [{ web: {} }, { packed: true }]) {
+    const [a, b] = [read(plain, { clip: 0, at: 1 }), read(file(meant), { clip: 0, at: 1 })].map((x) => (function first(ps: Part[]): Shape { return ps.map((p) => p.shape ?? first(p.parts)).find(Boolean)!; })(x).points) as unknown as [readonly (readonly number[])[], readonly (readonly number[])[]];
+    assert.equal(a.length, b.length);
+    a.forEach((p, v) => p.forEach((x, k) => assert.ok(Math.abs(x - b[v]![k]!) < 1e-4)));
   }
 });

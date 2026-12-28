@@ -82,7 +82,7 @@ namespace flesh
     last == NONE
 }
 
-@overflow(wrap) priv fn tri_boxes(m: Mesh, tri: [u64]) -> Boxes {
+@overflow(wrap) pub fn tri_boxes(m: Mesh, tri: [u64]) -> Boxes {
     let n = tri.len() / 3
     let low = Vec.with_capacity<V3>(n)
     let high = Vec.with_capacity<V3>(n)

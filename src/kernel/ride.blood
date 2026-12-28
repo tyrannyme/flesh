@@ -1,0 +1,43 @@
+namespace flesh
+
+/// Where each place lies on a surface: the three points of the triangle nearest to it, and the share of each in the nearest spot there. What
+/// the points of the surface carry, such as bones or a movement, can then be handed on to whatever rides on it.
+pub fn ride(m: Mesh, at: [f64], mut out: Block) {
+    let tri = m.triangles()
+    let corners = [[m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2])] for t in 0..(tri.len() / 3)]
+    let boxes = tri_boxes(m, tri)
+    for k in 0..(at.len() / 3) {
+        let p = three_at(at, k * 3)
+        let Some(found) = boxes.nearest(corners, p, std.f64.INFINITY) else { continue }
+        let t = corners[found.tri]
+        let (ab, ac, aq) = (t[1].sub(t[0]), t[2].sub(t[0]), found.at.sub(t[0]))
+        let (d00, d01, d11, d20, d21) = (ab.dot(ab), ab.dot(ac), ac.dot(ac), aq.dot(ab), aq.dot(ac))
+        let whole = d00 * d11 - d01 * d01
+        let v = if whole > 0.0 { std.f64.clamp((d11 * d20 - d01 * d21) / whole, 0.0, 1.0) } else { 0.0 }
+        let w = if whole > 0.0 { std.f64.clamp((d00 * d21 - d01 * d20) / whole, 0.0, 1.0 - v) } else { 0.0 }
+        for c in 0..3u64 { out.i.push(m.corners[tri[found.tri * 3 + c]].to_i32()) }
+        out.f.push(1.0 - v - w)
+        out.f.push(v)
+        out.f.push(w)
+    }
+}
+
+test "a place above a square gets shares of the corners below it" {
+    let m = Mesh.empty()
+    for (x, z) in [(0.0f64, 0.0f64), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)] { m.co.append_copy([x, 0.0, z]) }
+    m.corners.append_copy([0u64, 1, 2, 3])
+    m.starts.push(4)
+    let out = Block.new()
+    ride(m, [0.25, 0.3, 0.75, 2.0, 0.0, 2.0], mut out)
+    let (x, z, all) = (0.0f64, 0.0f64, 0.0f64)
+    for k in 0..3u64 {
+        let v = out.i[k].to_u64()
+        x += out.f[k] * m.co[v * 3]
+        z += out.f[k] * m.co[v * 3 + 2]
+        all += out.f[k]
+    }
+    assert (x - 0.25).abs() < 1.0e-12 && (z - 0.75).abs() < 1.0e-12 && (all - 1.0).abs() < 1.0e-12
+    // One beside the square goes with its nearest corner alone.
+    let most = std.f64.max(std.f64.max(out.f[3], out.f[4]), out.f[5])
+    assert most > 1.0 - 1.0e-12
+}

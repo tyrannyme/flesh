@@ -48,6 +48,9 @@ export type Keys = { [seconds: number]: Pose };
 export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatural | Aim | { [seconds: number]: Aim } | Extras | boolean | number | string | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames; unnatural?: Unnatural;
   /** What every `eye` of the model looks at: a place, a bone or part by name, or "ahead". Or that for each second. */
   look?: Aim | { [seconds: number]: Aim };
+  /** What the face does: morphs by name, for every part that has them. So skin, eyes, lashes, brows and teeth go together:
+   * `mood: { 0: {}, 0.4: { happy: 1 } }`. */
+  mood?: Keys | readonly Pose[];
   /** How fast it goes over the ground, in metres a second, for a walk or a run in place. The file says it, and the feet are checked against it. */
   speed?: number | Keys;
   /** The one of `layers` whose bones it moves. A game can then play it together with a clip of another layer. */
@@ -63,7 +66,7 @@ type Now = Map<string, Partial<Record<Track["what"], number[]>>>;
 /** Moments in a second at which a curve is written down. */
 const RATE = 30;
 /** Words with a meaning of their own, so nothing that moves can have them as its name. */
-const TAKEN = ["loop", "ease", "seconds", "pose", "unnatural", "look"];
+const TAKEN = ["loop", "ease", "seconds", "pose", "unnatural", "look", "mood"];
 const REST = { move: [0, 0, 0], turn: [0, 0, 0], scale: [1, 1, 1] } as const;
 
 /** A model that moves. */
@@ -694,7 +697,7 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
   if (typeof moves.speed !== "object" && moves.speed !== undefined && !(typeof moves.speed === "number" && moves.speed >= 0 && Number.isFinite(moves.speed))) throw new Error(`moving: speed in the clip ${clip} is ${JSON.stringify(moves.speed)}. Say how fast it goes over the ground, in metres a second: speed: 3.5.`);
   const joint = new Map(joints.map((j): [string, Thing] => [j.name, { path: j.name, morphs: [], still: undefined, rest: j.on < 0 ? j.from : (j.from.map((x, a) => x - joints[j.on]!.from[a]!) as unknown as Point), in: joints[j.on]?.rest ?? STILL, own: j.rest, bone: true }]));
   const found = new Set<Thing>();
-  return [...Object.entries(moves).filter(([k, x]) => !TAKEN.includes(k) && !(k === "speed" && typeof x !== "object") && !(k === "layer" && typeof x !== "object") && !(k === "extras" && extrasOf(clip, x))), ...Object.entries(framed(clip, moves))].map(([name, keys]) => {
+  return [...Object.entries(moves).filter(([k, x]) => !TAKEN.includes(k) && !(k === "speed" && typeof x !== "object") && !(k === "layer" && typeof x !== "object") && !(k === "extras" && extrasOf(clip, x))), ...Object.entries(framed(clip, moves)), ...Object.entries(felt(clip, moves, things))].map(([name, keys]) => {
     const same = [...things.values()].filter((t) => t.path.endsWith(`.${name}`));
     if (!joint.has(name) && !things.has(name) && same.length > 1) throw new Error(`moving: the clip ${clip} moves "${name}", but ${same.length} parts have that name. Say which: ${list(same.map((t) => `"${t.path}"`))}.`);
     // A part may be named as the bone that moves it. A morph is the part's then, and all else the bone's.
@@ -734,6 +737,20 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
     });
     return { thing, at, poses: plain(poses) };
   });
+}
+
+/** What the `mood` of a clip says, for each part that has any of its morphs. */
+function felt(clip: string, { mood }: Moves, things: Map<string, Thing>): { [part: string]: Keys | readonly Pose[] } {
+  if (mood === undefined) return {};
+  if (!mood || typeof mood !== "object") throw new Error(`moving: mood in the clip ${clip} is ${JSON.stringify(mood)}. Give it seconds and morphs: mood: { 0: {}, 0.4: { happy: 1 } }.`);
+  const all = [...things.values()].filter((t) => t.morphs.length);
+  const words = [...new Set(Object.values(mood).flatMap((p: Pose) => Object.keys(p ?? {})))];
+  const known = new Set(all.flatMap((t) => t.morphs));
+  const wrong = words.find((w) => !known.has(w));
+  if (wrong !== undefined) throw new Error(`moving: mood in the clip ${clip} has "${wrong}", which is a morph of no part. ${known.size ? `The morphs are ${list(known)}.` : "This model has no morphs."}`);
+  const only = (t: Thing, p: Pose) => Object.fromEntries(Object.entries(p ?? {}).filter(([w]) => t.morphs.includes(w)));
+  return Object.fromEntries(all.filter((t) => words.some((w) => t.morphs.includes(w))).map((t) =>
+    [t.path, Array.isArray(mood) ? mood.map((p) => only(t, p)) : Object.fromEntries(Object.entries(mood).map(([at, p]) => [at, only(t, p)]))]));
 }
 
 /** What the function `pose` of a clip says at every moment, as lists. */

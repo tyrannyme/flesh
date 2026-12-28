@@ -2,6 +2,7 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import { eye, type Eye } from "./eye.ts";
 import { maths } from "./kernel.ts";
+import type { Bone } from "./motion.ts";
 import { person, type Body } from "./person.ts";
 import { back, NOWHERE, times, type Matrix } from "./rig.ts";
 import { gripped, join, mesh, Shape, type Point } from "./shape.ts";
@@ -17,8 +18,37 @@ const RAD = Math.PI / 180;
 export type FaceFeature = "headWidth" | "headHeight" | "headDepth" | "headBack" | "headFat" | "headOval" | "headRound" | "headSquare" | "headLong" | "headHeart" | "headDiamond" | "headTriangle" | "foreheadHeight" | "foreheadOut" | "foreheadRound" | "temples" | "browUp" | "browOut" | "browAngle" | "eyeSize" | "eyeUp" | "eyesApart" | "eyeOpen" | "eyeOpenInner" | "eyeOpenOuter" | "eyeInnerUp" | "eyeOuterUp" | "eyeInnerWide" | "eyeOuterWide" | "eyeFoldUp" | "eyeFoldRound" | "eyeFoldAngle" | "epicanthus" | "eyeBags" | "cheekbones" | "cheeks" | "cheeksUp" | "cheeksInner" | "noseWidth" | "noseHeight" | "noseDepth" | "noseUp" | "noseOut" | "noseBridge" | "noseMiddle" | "noseWings" | "nostrils" | "nostrilsUp" | "noseFlare" | "noseTipUp" | "noseTipWidth" | "noseBaseUp" | "noseHump" | "noseCurve" | "noseGreek" | "noseFull" | "mouthWidth" | "mouthHeight" | "mouthDepth" | "mouthUp" | "mouthOut" | "mouthCorners" | "upperLip" | "lowerLip" | "upperLipHeight" | "lowerLipHeight" | "upperLipWidth" | "lowerLipWidth" | "cupidsBow" | "cupidsBowWidth" | "philtrum" | "laughLines" | "dimples" | "chinWidth" | "chinHeight" | "chinOut" | "chinBones" | "chinCleft" | "chinPointed" | "jawOut" | "jawDrop" | "earSize" | "earsOut" | "earLobes" | "earsPointed" | "earsUp" | "earsTurn";
 /** What a body can be, each from -1 to 1. */
 export type BuildFeature = "neckWidth" | "neckDepth" | "neckLength" | "doubleChin" | "shoulders" | "chestWidth" | "chestDepth" | "torsoLength" | "chestMuscle" | "backMuscle" | "bust" | "waistUp" | "hipWidth" | "hipDepth" | "belly" | "bottom" | "upperArmLength" | "lowerArmLength" | "upperArmFat" | "lowerArmFat" | "upperArmMuscle" | "lowerArmMuscle" | "upperLegLength" | "lowerLegLength" | "upperLegFat" | "lowerLegFat" | "upperLegMuscle" | "lowerLegMuscle" | "handSize" | "fingerLength" | "fingerThick" | "footSize" | "footWidth";
-/** What a face does, from 0 to 1. */
-export type Mood = "blink" | "blinkLeft" | "blinkRight" | "squint" | "wide" | "browsUp" | "browsDown" | "browsInnerUp" | "browsOuterUp" | "smile" | "frown" | "open" | "part" | "kiss" | "press" | "stretch" | "sneer" | "flare";
+/** One thing that a face does, from 0 to 1. `bare` shows the teeth. */
+export type Movement = "blink" | "blinkLeft" | "blinkRight" | "squint" | "wide" | "browsUp" | "browsDown" | "browsInnerUp" | "browsOuterUp" | "smile" | "frown" | "open" | "part" | "kiss" | "press" | "stretch" | "sneer" | "flare" | "lipsForward" | "pout" | "upperLipUp" | "lowerLipDown" | "grin" | "bare";
+/** A whole face that feels, says a sound or looks somewhere. The names are those of the VRM standard, and `laugh`, `smirk`, `worried`, `annoyed`, `thinking`,
+ * `mbp` and `fv` stand beside them. */
+export type Expression = "happy" | "angry" | "sad" | "relaxed" | "surprised" | "laugh" | "smirk" | "worried" | "annoyed" | "thinking" | "aa" | "ih" | "ou" | "ee" | "oh" | "mbp" | "fv" | "lookUp" | "lookDown" | "lookLeft" | "lookRight";
+export type Mood = Movement | Expression;
+/** How much of each movement a face makes, of the whole face or of one half: `{ smile: 0.8, "browsUp.left": 0.5 }`. */
+export type Recipe = { [movement in Movement | `${Movement}.left` | `${Movement}.right`]?: number };
+/** What each is made of. A feeling leaves the lips nearly closed, so that a sound can go on top of it, and a sound leaves the brows and the lids alone. Only
+ * `laugh` opens the mouth. What ends in `.left` or `.right` is done by that half of the face. */
+export const EXPRESSIONS: { [word in Expression]: Recipe } = {
+  happy: { smile: 0.85, squint: 0.4, browsOuterUp: 0.4 },
+  laugh: { grin: 1, upperLipUp: 0.15, open: 0.35, squint: 0.6, browsUp: 0.5 },
+  smirk: { "smile.left": 1, "squint.right": 0.4, "browsUp.left": 0.9, "browsDown.right": 0.3 },
+  relaxed: { smile: 0.35, blink: 0.22, browsUp: 0.3 },
+  surprised: { browsUp: 1.5, wide: 1.2, open: 0.07 },
+  worried: { browsInnerUp: 1.4, wide: 0.3, frown: 0.4, stretch: 0.4 },
+  sad: { browsInnerUp: 1.2, blink: 0.25, frown: 0.8, pout: 0.4 },
+  annoyed: { browsDown: 0.9, squint: 0.7, "press.left": 0.7, "frown.right": 0.5 },
+  angry: { browsDown: 1.6, sneer: 1, wide: 0.4, squint: 0.3, press: 0.3, frown: 0.6 },
+  thinking: { "browsUp.left": 1.2, "browsDown.right": 0.8, "squint.right": 0.5, "press.right": 0.8, kiss: 0.35 },
+  aa: { open: 0.5, upperLipUp: 0.15 },
+  // As the game formats have them, which took them from Japanese: "ih" as in see, "ee" as in bed.
+  ih: { grin: 0.45, stretch: 0.5, lowerLipDown: 0.2 },
+  ee: { open: 0.24, stretch: 0.55, lowerLipDown: 0.3, upperLipUp: 0.2 },
+  oh: { open: 0.3, lipsForward: 0.4, kiss: 0.5 },
+  ou: { kiss: 1, lipsForward: 0.15 },
+  mbp: { press: 0.5, kiss: 0.2 },
+  fv: { upperLipUp: 0.7, pout: -1, press: 0.3, open: -0.14 },
+  lookUp: { wide: 0.4 }, lookDown: { blink: 0.35 }, lookLeft: {}, lookRight: {},
+};
 /** `lidFold` is the crease above the upper lid, and `underEye` the one below the lower. */
 export type FaceLine = "brow" | "upperLid" | "lowerLid" | "lidFold" | "underEye" | "noseWing" | "nostril" | "underNose";
 /** From the right corner to the left: where the lips meet, and the upper and the lower edge of their red. */
@@ -46,9 +76,13 @@ export interface HumanOptions {
   build?: { [word in BuildFeature]?: number };
   /** What the face does all the time: `{ smile: 0.3, browsDown: 0.4 }`. */
   mood?: { [word in Mood]?: number };
-  /** What a clip can make the face do, as morphs: `["blink", "smile"]`. */
-  morphs?: readonly Mood[];
+  /** What a clip or a game can make the face do, as morphs: `["blink", "smile"]`, or `"all"` for every expression and the blinks. */
+  morphs?: readonly (Mood | (string & {}))[] | "all";
+  /** Expressions of its own, or its own way of one that is there: `{ welcome: { smile: 0.9, "browsUp.left": 0.4 } }`. */
+  expressions?: { [word: string]: Recipe };
   hands?: Fingers | { left?: Fingers; right?: Fingers };
+  /** Bones for the fingers too, three each: `LeftThumb1` to `LeftLittle3`, resting as `hands` has them. Without it a hand is one piece. */
+  fingers?: boolean;
 }
 
 export interface WearOptions {
@@ -64,7 +98,8 @@ export interface WearOptions {
 
 /** A grown person, standing with the arms straight out, as `person()` has its bones. */
 export interface Human {
-  bones: Body;
+  /** As `person()` has them, and with `fingers` three for each finger. */
+  bones: Body & { [finger in `${Side}${"Thumb" | "Index" | "Middle" | "Ring" | "Little"}${1 | 2 | 3}`]?: Bone };
   /** The whole skin, from the crown to the toes. */
   skin: Shape;
   /** The skin of these bones only, for what clothes leave bare: `bare("Head", "Neck", "LeftHand", "RightHand")`. */
@@ -79,6 +114,8 @@ export interface Human {
   lines: { [line in FaceLine]: { left: Point[]; right: Point[] } } & { [line in MouthLine]: Point[] };
   /** Whether a place on the skin is within the red of the lips, for `skin.paint((p) => (him.lips(p) ? "#b5534f" : undefined), 1024)`. */
   lips(p: Point): boolean;
+  /** Whether a place on the skin is inside the mouth, to paint it dark. */
+  inMouth(p: Point): boolean;
   /** Cloth that lies around the body wherever `where` says so, hemmed where it ends, and bends with it:
    * `wear(([x, y]) => y > 1 && Math.abs(x) < 0.6, { loose: 0.012 })` is a shirt with half sleeves. It covers all but the head and the hands. */
   wear(where: (p: Point) => boolean, options?: WearOptions): Shape;
@@ -154,8 +191,10 @@ const onto = (m: Matrix, [x, y, z]: Point): Point => [m[0]! * x + m[1]! * y + m[
  * arms straight out, palms down, looking to +Z, and `bones` are those of `person()`, so the clips of one figure play on every other.
  */
 export function human(options: HumanOptions = {}): Human {
-  const { tall = 1.72, sex: said = 0.5, age = 27, muscle = 0.5, weight = 0.5, ideal = 0, from = {}, face = {}, build = {}, mood = {}, morphs = [], hands = "relaxed" } = options;
-  const words = ["tall", "sex", "age", "muscle", "weight", "ideal", "from", "face", "build", "mood", "morphs", "hands"];
+  const { tall = 1.72, sex: said = 0.5, age = 27, muscle = 0.5, weight = 0.5, ideal = 0, from = {}, face = {}, build = {}, mood = {}, morphs: asked = [], expressions = {}, hands = "relaxed", fingers = false } = options;
+  const recipes: { [word: string]: Recipe } = { ...EXPRESSIONS, ...expressions };
+  const morphs: readonly string[] = asked === "all" ? ["blink", "blinkLeft", "blinkRight", ...Object.keys(recipes)] : asked;
+  const words = ["tall", "sex", "age", "muscle", "weight", "ideal", "from", "face", "build", "mood", "morphs", "expressions", "hands", "fingers"];
   const odd = Object.keys(options).find((k) => !words.includes(k));
   if (odd) throw new Error(`human: there is no "${odd}". It has ${words.join(", ")}.`);
   const share = (what: string, x: unknown, low: number, high: number): number => {
@@ -170,7 +209,56 @@ export function human(options: HumanOptions = {}): Human {
   const total = shares.reduce((a, b) => a + b);
   const base = data();
   const wordsOf = (kind: string) => [...new Set(base.shapes.filter((s) => s.startsWith(kind)).map((s) => s.slice(kind.length).replace(/[-+]$/, "")))];
-  const [faces, builds, moods] = [wordsOf("face/"), wordsOf("build/"), wordsOf("mood/")];
+  const [faces, builds, moods] = [wordsOf("face/"), wordsOf("build/"), [...wordsOf("mood/"), ...Object.keys(recipes)]];
+  // The base leaves the tongue where it lies when the jaw drops. It goes with the lower teeth, most at its tip.
+  const [teeth, tongue] = ["teeth", "tongue"].map((n) => base.parts.find((p) => p.name === n)!) as [Data["parts"][0], Data["parts"][0]];
+  const jaw = new Float64Array(base.co.length);
+  base.add("mood/open", 1, jaw);
+  const lower = Array.from({ length: teeth.points }, (_, k) => teeth.from + k).filter((p) => jaw[p * 3 + 1]! < -0.05);
+  const deep = Array.from({ length: tongue.points }, (_, k) => base.co[(tongue.from + k) * 3 + 2]!);
+  const [root, tip] = [Math.min(...deep), Math.max(...deep)];
+  // A morph goes straight, and a lid goes around the eye. So that it clears the eye halfway, it ends as much further out as its straight way cuts off.
+  const [ball, lash] = ["eyes", "lashes"].map((n) => base.parts.find((p) => p.name === n)!) as [Data["parts"][0], Data["parts"][0]];
+  const spotOf = (p: number, from: ArrayLike<number>): Point => [from[p * 3]!, from[p * 3 + 1]!, from[p * 3 + 2]!];
+  const lids = ([1, -1] as const).flatMap((s) => {
+    const own = Array.from({ length: ball.points }, (_, k) => spotOf(ball.from + k, base.co)).filter((p) => p[0] * s > 0);
+    const [low, high] = [Math.min, Math.max].map((f) => [0, 1, 2].map((a) => f(...own.map((p) => p[a]!)))) as [number[], number[]];
+    const middle = low.map((v, a) => (v + high[a]!) / 2) as unknown as Point;
+    const near = (high[0]! - low[0]!) * 0.5 * 1.6;
+    return [...Array(base.parts[0]!.points).keys(), ...Array.from({ length: lash.points }, (_, k) => lash.from + k)].filter((p) => length(plus(spotOf(p, base.co), middle, -1)) < near).map((p) => ({ p, middle }));
+  });
+  /** Adds what a face does, `much` of it. */
+  const does = (word: string, much: number, to: Float64Array): void => {
+    const own = new Float64Array(to.length);
+    doing(word, 1, own);
+    const way = [0, 1, 2].map((a) => lower.reduce((sum, p) => sum + own[p * 3 + a]!, 0) / lower.length);
+    deep.forEach((z, k) => way.forEach((d, a) => (own[(tongue.from + k) * 3 + a] = d * (0.4 + (0.6 * (z - root)) / (tip - root)))));
+    for (const { p, middle } of lids) {
+      const [from, d] = [plus(spotOf(p, base.co), middle, -1), spotOf(p, own)];
+      const half = plus(from, d, 0.5);
+      const cut = Math.min(length(from), length(plus(from, d))) - length(half);
+      if (cut > 0) unit(half).forEach((x, a) => (own[p * 3 + a]! += x * cut * 2));
+    }
+    for (let k = 0; k < to.length; k++) to[k]! += own[k]! * much;
+  };
+  const doing = (word: string, much: number, to: Float64Array): void => {
+    const parts = recipes[word];
+    if (!parts) return base.add(`mood/${word}`, much, to);
+    for (const [part, own] of Object.entries(parts)) {
+      const [movement, half] = part.split(".") as [string, string?];
+      if (!half) {
+        base.add(`mood/${movement}`, much * own, to);
+        continue;
+      }
+      // One half of it, that fades out over the middle of the face.
+      const all = new Float64Array(to.length);
+      base.add(`mood/${movement}`, much * own, all);
+      for (let p = 0; p < all.length; p += 3) {
+        const x = Math.min(Math.max((base.co[p]! * (half === "left" ? 1 : -1)) / 0.3 + 0.5, 0), 1);
+        for (let a = 0; a < 3; a++) to[p + a]! += all[p + a]! * x * x * (3 - 2 * x);
+      }
+    }
+  };
 
   // 1. The form: a blend of what people modelled, in the pose they modelled it in.
   const co = base.co.slice();
@@ -191,7 +279,7 @@ export function human(options: HumanOptions = {}): Human {
     }
   for (const [word, much] of Object.entries(mood)) {
     if (!moods.includes(word)) throw new Error(`human: mood has no "${word}". It has ${moods.join(", ")}.`);
-    base.add(`mood/${word}`, share(`mood.${word}`, much, 0, 1), co);
+    does(word, share(`mood.${word}`, much, 0, 1), co);
   }
   // Who is tall has longer legs, and not a larger head. The two forms say how much, and what is left over makes all of him larger.
   const skin = base.parts[0]!;
@@ -326,8 +414,16 @@ export function human(options: HumanOptions = {}): Human {
     LeftToesTip: set(ends.get("LeftToes")!),
   });
 
+  if (fingers)
+    for (const side of ["Left", "Right"] as Side[])
+      for (const finger of ["Thumb", "Index", "Middle", "Ring", "Little"])
+        for (const k of [1, 2, 3]) {
+          const [from, to] = [set(onto(moved.get(`${side}${finger}${k}`)!, joint(`${side}${finger}${k}`))), set(k < 3 ? onto(moved.get(`${side}${finger}${k}`)!, joint(`${side}${finger}${k + 1}`)) : ends.get(`${side}${finger}`)!)];
+          (bones as { [bone: string]: Bone })[`${side}${finger}${k}`] = { from, to, on: k > 1 ? `${side}${finger}${k - 1}` : `${side}Hand` };
+        }
+
   // 3. What goes out of here: shapes whose points know the bones that hold them.
-  const merged = base.bones.map((b) => (/Wrist$/.test(b) ? b.replace("Wrist", "LowerArm") : /(Thumb|Index|Middle|Ring|Little)\d$/.test(b) ? b.replace(/(Thumb|Index|Middle|Ring|Little)\d$/, "Hand") : b));
+  const merged = base.bones.map((b) => (/Wrist$/.test(b) ? b.replace("Wrist", "LowerArm") : !fingers && /(Thumb|Index|Middle|Ring|Little)\d$/.test(b) ? b.replace(/(Thumb|Index|Middle|Ring|Little)\d$/, "Hand") : b));
   const pull = (p: number) => {
     const out: { [bone: string]: number } = {};
     for (const { bone, share } of base.holds[p]!) out[merged[bone]!] = (out[merged[bone]!] ?? 0) + share;
@@ -347,7 +443,7 @@ export function human(options: HumanOptions = {}): Human {
     let shape = mesh(used.map((p) => points[p]!), kept).follow(() => pull(used[k++]!));
     for (const word of morphs) {
       const to = new Float64Array(base.co.length);
-      base.add(`mood/${word}`, 1, to);
+      does(word, 1, to);
       if (!used.some((p) => to[p * 3] || to[p * 3 + 1] || to[p * 3 + 2])) continue;
       let j = 0;
       shape = shape.morph(word, (at) => {
@@ -371,9 +467,38 @@ export function human(options: HumanOptions = {}): Human {
   })) as unknown as Human["lines"];
   const red = [...lines.upperLip, ...lines.lowerLip.slice(1, -1).reverse()];
   const front = Math.min(...red.map((p) => p[2])) - tall * 0.003;
+  // How far forward the skin comes around the mouth, on a grid. What lies behind it is inside.
+  const cell = tall * 0.0008;
+  const wide = Math.max(...lines.mouth.map((p) => p[0])) * 1.4;
+  const [floor, roof] = [Math.min(...red.map((p) => p[1])) - tall * 0.012, Math.min(...lines.underNose.left.map((p) => p[1])) - tall * 0.001];
+  const across = Math.ceil((2 * wide) / cell);
+  let ahead: Float64Array | undefined;
+  const fronts = () => {
+    if (ahead) return ahead;
+    const up = Math.ceil((roof - floor) / cell);
+    ahead = new Float64Array(across * up).fill(-Infinity);
+    for (let f = 0; f < skin.faces.length; f += 4)
+      for (const [i, j, k] of [[0, 1, 2], [0, 2, 3]] as const) {
+        const [a, b, c] = [points[skin.faces[f + i]!]!, points[skin.faces[f + j]!]!, points[skin.faces[f + k]!]!];
+        const twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if (!twice) continue;
+        const range = (axis: 0 | 1, from: number, most: number) => [Math.max(0, Math.floor((Math.min(a[axis], b[axis], c[axis]) - from) / cell - 0.5)), Math.min(most - 1, Math.ceil((Math.max(a[axis], b[axis], c[axis]) - from) / cell - 0.5))] as const;
+        const [[x0, x1], [y0, y1]] = [range(0, -wide, across), range(1, floor, up)];
+        for (let v = y0; v <= y1; v++)
+          for (let h = x0; h <= x1; h++) {
+            const [x, y] = [-wide + (h + 0.5) * cell, floor + (v + 0.5) * cell];
+            const q = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / twice, r = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / twice;
+            if (q >= 0 && r >= 0 && q + r <= 1) ahead[v * across + h] = Math.max(ahead[v * across + h]!, a[2] + (b[2] - a[2]) * q + (c[2] - a[2]) * r);
+          }
+      }
+    return ahead;
+  };
   return {
     bones,
     lines,
+    inMouth([x, y, z]) {
+      return Math.abs(x) < wide && y > floor && y < roof && z < fronts()[Math.floor((y - floor) / cell) * across + Math.floor((x + wide) / cell)]! - tall * 0.0018;
+    },
     lips([x, y, z]) {
       if (z < front) return false;
       let inside = false;
@@ -389,7 +514,7 @@ export function human(options: HumanOptions = {}): Human {
     bare(...which) {
       const wrong = which.find((b) => !names.includes(b));
       if (wrong || !which.length) throw new Error(`human: bare("${wrong ?? ""}") names no bone. The bones are ${names.join(", ")}.`);
-      const own = (p: number) => Object.entries(pull(p)).reduce((s, [b, much]) => s + (which.includes(b) ? much : 0), 0);
+      const own = (p: number) => Object.entries(pull(p)).reduce((s, [b, much]) => s + (which.includes(b) || which.includes(b.replace(/(Thumb|Index|Middle|Ring|Little)\d$/, "Hand")) ? much : 0), 0);
       return skinOf((f) => f.some((p) => own(p) > 0.04));
     },
     eyes(look = {}) {

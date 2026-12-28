@@ -15,9 +15,9 @@ for (const flag of ["--only", "--at", "--from", "--beside"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
-const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed");
+const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed" && a !== "--dark");
 if (stray) {
-  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --facts and --version. For another view, --from front,left,above.`);
+  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --dark, --facts and --version. For another view, --from front,left,above.`);
   process.exit(1);
 }
 if (args.includes("--version")) {
@@ -46,6 +46,7 @@ if (!file || args.includes("--help")) {
   --beside old.glb     also this model above that one, at one scale, and how far they are apart
   --only door,frame    also a picture of these parts alone, to see what the others hide
   --from front,left,30 the extra picture from these sides: front, back, left, right, above, below, or degrees around, where 90 is right
+  --dark               the pictures in a dark room, with one hard shade and a pink and a blue edge of light, as a comic's night has them. Meant for ink and flat colours
   --web                write the model for a game that is downloaded: pictures at half their width, and no bumps where they hardly show.
                        A model seen up close says in its script what stays: export const web = { half: false, bumps: true }
   --packed             write shapes and turns in fewer bytes, for programs that know KHR_mesh_quantization
@@ -77,7 +78,7 @@ if (args.includes("--facts")) {
 }
 const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
-const { moments, picture, pieces, within } = await import("./picture.ts");
+const { moments, night, picture, pieces, within } = await import("./picture.ts");
 const { png } = await import("./png.ts");
 const { check, flat, kitOf, metres, sockets, standing, strays } = await import("./check.ts");
 const { open, read } = await import("./read.ts");
@@ -94,13 +95,14 @@ try {
   const other = light || packed;
   const seen = other ? read(bytes) : still;
   const kit = kitOf(seen);
-  const image = png(kit ? pieces(kit) : picture(seen));
+  const { size, parts: list, notes, ideas } = check(still, motion?.handed || !!motion?.body || undefined, !!motion);
+  const big = Math.max(...size);
+  const room = args.includes("--dark") ? night(big) : {};
+  const image = png(kit ? pieces(kit, room) : picture(seen, room));
   // A finished model may lie in a folder that is not ours to write in.
   const to = done ? name : path.join(path.dirname(file), name);
   if (!done) fs.writeFileSync(`${to}.glb`, bytes);
   fs.writeFileSync(`${to}.png`, image);
-  const { size, parts: list, notes, ideas } = check(still, motion?.handed || !!motion?.body || undefined, !!motion);
-  const big = Math.max(...size);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
   console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${((done ? fs.statSync(file).size : bytes.length) / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
   if (light) {
@@ -152,7 +154,7 @@ try {
   // A pose is drawn over the ground the model stands on, so a foot that hangs in the air can be seen to.
   const ground = values["--at"] === undefined ? undefined : standing(still);
   if (strip) {
-    fs.writeFileSync(`${to}-at.png`, png(moments(strip, ground)));
+    fs.writeFileSync(`${to}-at.png`, png(moments(strip, ground, 480, room)));
     drawn.push(`${to}-at.png  six moments of ${values["--at"]}, from its start to its end`);
   } else if (closes.length || values["--only"] !== undefined || values["--from"] !== undefined || values["--at"] !== undefined) {
     const all = flat(parts);
@@ -180,7 +182,7 @@ try {
       return sides[side] ?? [Math.sin(turn), 0.3, Math.cos(turn)];
     });
     // One row for each close-up.
-    const how = { ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }) };
+    const how = { ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }), ...room };
     const rows = closes.length ? closes.map((c) => picture(only, { ...how, frame: framed(c) })) : [picture(only, how)];
     const { width } = rows[0]!;
     const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
