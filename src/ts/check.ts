@@ -337,6 +337,17 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     const which = kit ? "" : lowest;
     if (Math.abs(y) > big * (rim ? 0.02 : 0.005)) notes.push(y < 0 ? `The model reaches ${n(-y)} below the ground${more(which)}.${deep(which) ? "" : " If it should, say how deep: export const sunk = " + Math.ceil(-y * 100) / 100 + "."}` : `The model floats ${n(y)} above the ground.`);
   }
+  // The file has no record of sunk. Even when the intended bases line up, a kit's lowest
+  // vertex sets the support plane for the whole file. Check contact before calling a piece loose.
+  const touch = Math.max(0.001, Math.hypot(...size) / 2) * 0.01;
+  if (kit && !uneven && low[1]! < 0 && kit.some((p) => under(p) > low[1]! + touch)) {
+    const loose = new Set(apart(all).map(({ part }) => part));
+    for (const p of kit) {
+      const y = under(p);
+      if (y > low[1]! + touch && forms([p]).some(({ name }) => loose.has(name)))
+        notes.push(`${p.name} begins at y = ${n(y)}, ${n(y - low[1]!)} above the kit's lowest point. The GLB does not store sunk, so CatKit sees it as floating. Use .stand() on each piece before arranging the row, or list the floating parts in acceptance.separateParts.`);
+    }
+  }
   for (const { shape } of all) {
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
@@ -357,7 +368,7 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
       for (let j = 0; j < all.length && gap > big * 0.002; j++)
         if (i !== j) gap = Math.min(gap, between(shape.bounds, all[j]!.shape.bounds));
       if (gap > big * 0.002) {
-        const grounded = shape.bounds.low[1] <= low[1]! + Math.hypot(...size) * 0.005;
+        const grounded = shape.bounds.low[1] <= low[1]! + touch;
         (grounded ? ideas : notes).push(`${name} stands at least ${n(gap)} from the other parts. If they should meet, move it against one with .on() or .rightOf().`);
       }
     }
