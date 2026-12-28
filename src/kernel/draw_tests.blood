@@ -1,0 +1,73 @@
+namespace flesh
+
+/// Numbers from 0 to 1 that look like chance.
+priv fn Dice.next(mut d: Dice) -> f64 {
+    d.at += 1
+    grain(d.at.to_u32())
+}
+struct Dice { at: u64 }
+
+test "triangles that share their sides leave no sample out, and large ones see the samples that small ones do" {
+    let dice = Dice { at: 7 }
+    let n = 25u64
+    let size = 96u64
+    // A net of corners, moved about, that reaches past every edge of the picture. They sit where samples can, so many samples lie on a side.
+    let pins = Vec.new<Pin>()
+    for j in 0..n { for i in 0..n { pins.push(Pin { x: ((i.to_f64() * 5.0 - 12.0 + dice.next() * 3.5) * 8.0).to_i32() * 32i32, y: ((j.to_f64() * 5.0 - 12.0 + dice.next() * 3.5) * 8.0).to_i32() * 32i32, w: 1.0f32 }) } }
+    let stage = Stage.new(size)
+    let alone = Stage.new(size)
+    let other = Stage.new(size)
+    let hits = 0u64
+    for j in 0..(n - 1) {
+        for i in 0..(n - 1) {
+            let k = j * n + i
+            for half in 0..2u64 {
+                let (a, b, c) = if half == 0 { (pins[k], pins[k + 1], pins[k + n + 1]) } else { (pins[k + n + 1], pins[k + n], pins[k]) }
+                let id = (k * 2 + half + 1).to_u32()
+                stage.mark(a, b, c, id)
+                let edge = size.to_i32()
+                let x0 = std.num.max(std.num.min(a.x, std.num.min(b.x, c.x)) >> 8, 0i32)
+                let x1 = std.num.min((std.num.max(a.x, std.num.max(b.x, c.x)) >> 8) + 1i32, edge)
+                let y0 = std.num.max(std.num.min(a.y, std.num.min(b.y, c.y)) >> 8, 0i32)
+                let y1 = std.num.min((std.num.max(a.y, std.num.max(b.y, c.y)) >> 8) + 1i32, edge)
+                if x0 >= x1 || y0 >= y1 { continue }
+                alone.mark_small(a, b, c, id, x0, x1, y0, y1)
+                other.mark_large(a, b, c, id, x0.to_u64(), x1.to_u64(), y0.to_u64(), y1.to_u64())
+            }
+        }
+    }
+    for k in 0..stage.id.len() {
+        assert stage.id[k] > 0u32
+        if alone.id[k] == other.id[k] { hits += 1 }
+    }
+    assert hits == stage.id.len()
+}
+
+test "a map for shadows has a triangle on every square whose middle it covers, also at its rim, and on no other" {
+    let dice = Dice { at: 90 }
+    let size = 64u64
+    for _go in 0..400u64 {
+        let wide = 2.0 + dice.next() * 40.0
+        let (x, y) = (dice.next() * 80.0 - 8.0, dice.next() * 80.0 - 8.0)
+        let m = Mesh.empty()
+        for _k in 0..3u64 { m.vert(v3(x + dice.next() * wide, y + dice.next() * wide, dice.next())) }
+        let at = Cast.new(3)
+        at.onto(m, v3(1.0, 0.0, 0.0), 0.0, v3(0.0, 1.0, 0.0), 0.0, v3(0.0, 0.0, 1.0), 0.0)
+        let depth = Vec.filled<f32>(size * size, -9.0f32)
+        at.all([0u32, 1u32, 2u32], [1u8], 1.0f32, size, mut depth)
+        let (a, b, c) = (m.at(0), m.at(1), m.at(2))
+        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+        if area.abs() < 1.0 { continue }
+        for j in 0..size {
+            for i in 0..size {
+                let (px, py) = (i.to_f64() + 0.5 - a.x, j.to_f64() + 0.5 - a.y)
+                let u = (px * (c.y - a.y) - py * (c.x - a.x)) / area
+                let v = (py * (b.x - a.x) - px * (b.y - a.y)) / area
+                let least = lesser(lesser(u, v), 1.0 - u - v)
+                let got = depth[j * size + i].to_f64()
+                if least > 0.001 { assert (got - (a.z + (b.z - a.z) * u + (c.z - a.z) * v)).abs() < 0.001 }
+                if least < -0.001 { assert got == -9.0 }
+            }
+        }
+    }
+}

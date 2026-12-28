@@ -8,11 +8,11 @@ const everything = (parts: Part[]): Shape[] => parts.flatMap((p) => [...(p.shape
 /** The front three-quarter view, the side, the back three-quarter view and one from above. */
 export const FOUR: Point[] = [[0.62, 0.38, 1], [1, 0.12, 0.001], [-0.62, 0.38, -1], [-0.35, 1.5, 0.75]];
 
-/** A texture the way the kernel takes it: its size, how many numbers a pixel has, whether it has hard pixels or holds amounts, and its
- * bytes. */
-function pixels(t: Texture, amounts: boolean, cuts: boolean): Int32Array[] {
-  const { width, height, each, data } = pixelsOf(t.png);
-  const facts = Int32Array.of(width, height, each, (t.hard ? 1 : 0) + (amounts ? 2 : 0) + (cuts && each === 4 ? 4 : 0));
+/** A texture the way the kernel takes it, at most `most` across if that is at hand: its size, how many numbers a pixel has, whether it has
+ * hard pixels or cuts something out, and its bytes. */
+function pixels(t: Texture, cuts: boolean, most: number): Int32Array[] {
+  const { width, height, each, data } = pixelsOf(t.png, cuts ? Infinity : most);
+  const facts = Int32Array.of(width, height, each, (t.hard ? 1 : 0) + (cuts && each === 4 ? 4 : 0));
   const whole = data.length % 4 === 0 && data.byteOffset % 4 === 0;
   const bytes = whole ? data : new Uint8Array(Math.ceil(data.length / 4) * 4);
   if (!whole) bytes.set(data);
@@ -47,12 +47,9 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   // Only the textures this model shows, however many others were made.
   const shown = new Set(whole.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0]);
   const textures: Texture[] = [];
-  const amounts = new Set<Texture>();
   const cuts = new Set<Texture>();
   const looks = materials.map((m, k) => {
     const at = (t: Texture | undefined) => (!t || !shown.has(k) ? 0 : (textures.includes(t) || textures.push(t), textures.indexOf(t) + 1));
-    if (m.finish) amounts.add(m.finish);
-    if (m.bumps) amounts.add(m.bumps);
     // Only a picture with clear pixels cuts anything out.
     const cut = m.cut && m.image && shown.has(k) && clear(m.image);
     if (cut) cuts.add(m.image!);
@@ -64,8 +61,8 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
   const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, options.bare ? 1 : options.floor === undefined ? 0 : 2, looks.length, ...looks.map(({ m, cut }) => (m.double || !options.sides ? 1 : 0) + (cut ? 2 : 0)), textures.length, most];
-  const drawn = textures.flatMap((t) => pixels(t, amounts.has(t), cuts.has(t)));
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, options.bare ? 1 : options.floor === undefined ? 0 : 2, looks.length, ...looks.map(({ m, cut }) => (m.double || !options.sides ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0)), textures.length, most];
+  const drawn = textures.flatMap((t) => pixels(t, cuts.has(t), most));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);

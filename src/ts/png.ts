@@ -7,8 +7,16 @@ export interface Pixels {
   rgba: Uint8Array;
 }
 
+/** Three or four numbers for each pixel. `small` is the same picture a few times narrower, where somebody has it. */
+interface Known {
+  width: number;
+  height: number;
+  rgb: Uint8Array;
+  small?: { width: number; rgb: Uint8Array };
+}
+
 /** The pixels of the files written here, for as long as anyone holds the file. */
-const written = new WeakMap<Uint8Array, { width: number; height: number; rgb: Uint8Array }>();
+const written = new WeakMap<Uint8Array, Known>();
 
 /** Pixels as a PNG: three numbers each, or four with clear ones. The pixels may not be changed after. */
 export function png(p: { width: number; height: number; rgb: Uint8Array }): Uint8Array {
@@ -28,14 +36,18 @@ export function thin(size: number, what: 0 | 1 | 2, done: Uint8Array, rgb: Uint8
   bytes.set(rgb, 8 + halved);
   const r = call(op.thin, [], all);
   const wide = r.int();
-  const file = r.bytes.slice(wide * wide * 3);
-  written.set(file, { width: wide, height: wide, rgb: r.bytes.subarray(0, wide * wide * 3) });
+  const end = wide * wide * 3 + r.int();
+  const file = r.bytes.slice(wide * wide * 3, end);
+  const small = r.int();
+  written.set(file, { width: wide, height: wide, rgb: r.bytes.subarray(0, wide * wide * 3), ...(small < wide && { small: { width: small, rgb: r.bytes.subarray(end) } }) });
   return file;
 }
 
-/** The pixels of a PNG as they are at hand, three numbers each or four. */
-export function pixelsOf(file: Uint8Array): { width: number; height: number; each: 3 | 4; data: Uint8Array } {
+/** The pixels of a PNG as they are at hand, three numbers each or four. If at most `most` across will do, it may be a smaller copy, but none that
+ * is narrower than halving it as often as needed would make it. */
+export function pixelsOf(file: Uint8Array, most = Infinity): { width: number; height: number; each: 3 | 4; data: Uint8Array } {
   const known = written.get(file);
+  if (known?.small && known.width > most && known.small.width * 2 > most) return { width: known.small.width, height: known.small.width, each: 3, data: known.small.rgb };
   if (known) return { width: known.width, height: known.height, each: known.rgb.length === known.width * known.height * 4 ? 4 : 3, data: known.rgb };
   const { width, height, rgba } = unpng(file);
   // Unpacked once: a picture is asked about many times.

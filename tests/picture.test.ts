@@ -75,3 +75,45 @@ test("without a floor, the front, the back and the sides of a thing are about as
   assert.ok(Math.max(...sides) - Math.min(...sides) < 20, `${sides}`);
   assert.ok(from(0, 10, 0) > Math.max(...sides) && from(0, -10, 0) < Math.min(...sides) - 30);
 });
+
+const four = (shape: Shape, options = {}) => picture([{ name: "it", shape, parts: [] }], { size: 240, sides: true, ...options });
+/** The green of a pixel in the picture of one of the four sides. */
+const green = (p: { width: number; height: number; rgb: Uint8Array }, view: number, x: number, y: number) => p.rgb[(y * p.width + view * p.height + x) * 3 + 1]!;
+
+test("the same model gives the same picture, byte for byte", () => {
+  const some = join(box(1, 1, 1).of(material("grey", "#808080")), box(3, 0.1, 3).down(0.6).of(material("clear", "#80c0ff", { glass: 0.5 })));
+  assert.deepEqual(four(some).rgb, four(some).rgb);
+});
+
+test("a flat side has one shade, also where the sun only grazes it", () => {
+  const p = four(box(0.8, 0.8, 0.8).up(0.55).of(material("violet", "#9060b0")), { size: 360, floor: 0 });
+  // The right side of the box as the third picture shows it, from behind.
+  let steps = 0;
+  for (let y = 120; y < 220; y++) for (let x = 240; x < 300; x++) if (Math.abs(green(p, 2, x, y) - green(p, 2, x + 1, y)) > 1) steps++;
+  assert.equal(steps, 0);
+});
+
+test("the shade of the floor along the foot of a box is even", () => {
+  const p = four(box(2.01, 1, 1).up(0.5).of(material("green", "#60a060")), { size: 360, from: [[-0.62, 0.38, -1]] });
+  const at = (x: number, y: number, c: number) => p.rgb[(y * p.width + x) * 3 + c]!;
+  // Where the box ends in each column, going up from below: the floor is grey and the box is not.
+  const foot = Array.from({ length: 170 }, (_, i) => {
+    let y = 359;
+    while (y > 1 && at(70 + i, y, 1) - at(70 + i, y, 0) < 12) y--;
+    return at(70 + i, y + 1, 1);
+  });
+  const mean = (i: number, r: number) => foot.slice(i - r, i + r + 1).reduce((a, b) => a + b) / (2 * r + 1);
+  for (let i = 14; i < foot.length - 14; i++) assert.ok(Math.abs(mean(i, 2) - mean(i, 14)) < 6, `${i}: ${foot}`);
+  assert.ok(mean(80, 14) < 130, "the foot has a shade");
+});
+
+test("a slit between two boxes, and a box that is inside out, show", () => {
+  const sand = material("sand", "#c0a060");
+  const whole = green(four(box(2, 1, 1).of(sand), { from: [[0, 0, 1]] }), 0, 120, 120);
+  const slit = green(four(join(box(1, 1, 1).at(-0.51, 0, 0), box(1, 1, 1).at(0.51, 0, 0)).of(sand), { from: [[0, 0, 1]] }), 0, 120, 120);
+  assert.ok(Math.abs(slit - whole) > 20, `${slit} is a line on ${whole}`);
+  const one = box(1, 1, 1).of(sand);
+  const inner = new Shape({ ...one.mesh, corners: one.mesh.corners.slice() });
+  for (let f = 0; f + 1 < inner.mesh.starts.length; f++) inner.mesh.corners.subarray(inner.mesh.starts[f], inner.mesh.starts[f + 1]).reverse();
+  assert.ok(green(four(inner, { from: [[0, 0, 1]] }), 0, 120, 120) < green(four(one, { from: [[0, 0, 1]] }), 0, 120, 120) - 40);
+});

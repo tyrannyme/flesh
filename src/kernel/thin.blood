@@ -13,11 +13,15 @@ const RELIEF: u64 = 2
 /// From this width on, roughness is stored at half of it. Bumps are not: the weave of cloth would go flat.
 const LARGE: u64 = 2048
 
+/// Four pictures of 480 pixels show no more than this of it.
+const SEEN: u64 = 512
+
 /// How hard the packer looks at these. 3 takes half the time for 15% more, 9 more than twice the time for 3% less.
 const FINAL: u8 = 6
 
 /// Takes the width of a square picture, what it holds, which pixels are painted if it is to be halved, and three bytes for each. Gives
-/// the width it is stored at and the length of its file, and as bytes the pixels in it and the file.
+/// the width it is stored at, the length of its file and the width of a small copy, and as bytes the pixels in it, the file and the pixels of
+/// that copy, which is what pictures of the model are drawn with.
 pub fn write_thin(mut r: Reader, mut out: Block) {
     let size = r.count()
     let what = r.count()
@@ -36,6 +40,9 @@ pub fn write_thin(mut r: Reader, mut out: Block) {
     png_of(lines.view_of(), size, size, 3, FINAL, mut out.b)
     out.i.push(size.to_i32())
     out.i.push((out.b.len() - from).to_i32())
+    let by = less_by(size, size, SEEN)
+    out.i.push((size / by).to_i32())
+    if by > 1 { out.b.push_bytes(lessened(rgb, size, size, by)) }
 }
 
 /// The rows of a picture by the PNG specification's fourth filter, Paeth's, with every number off by at most `off`, 1 or 2. The pixels

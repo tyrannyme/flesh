@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import zlib from "node:zlib";
-import { pixelsOf, png, unpng } from "../src/ts/png.ts";
+import { pixelsOf, png, thin, unpng } from "../src/ts/png.ts";
 import { random } from "../src/ts/index.ts";
 
 const wide = 13;
@@ -70,4 +70,17 @@ test("a picture from elsewhere is unpacked once, however often its pixels are as
   const file = png({ width: 2, height: 1, rgb: Uint8Array.of(1, 2, 3, 4, 5, 6) }).slice();
   assert.equal(pixelsOf(file).data, pixelsOf(file).data);
   assert.deepEqual([...pixelsOf(file).data], [1, 2, 3, 255, 4, 5, 6, 255]);
+});
+
+test("the small copy that comes with a stored picture is that picture, each pixel the mean of those it stands for", () => {
+  const next = random(8);
+  const rgb = Uint8Array.from({ length: 1024 * 1024 * 3 }, () => next() * 256);
+  const file = thin(1024, 0, new Uint8Array(1024 * 1024).fill(1), rgb);
+  const [all, small] = [pixelsOf(file), pixelsOf(file, 600)];
+  assert.deepEqual([all.width, small.width, pixelsOf(file, 400).width], [1024, 512, 512]);
+  for (const [x, y] of [[0, 0], [511, 0], [200, 311], [511, 511]] as const)
+    for (const c of [0, 1, 2]) {
+      const sum = [0, 1, 1024, 1025].reduce((n, k) => n + all.data[((y * 2 * 1024 + x * 2 + k) * 3) + c]!, 0);
+      assert.ok(Math.abs(small.data[(y * 512 + x) * 3 + c]! - sum / 4) <= 0.5, `${x},${y}`);
+    }
 });

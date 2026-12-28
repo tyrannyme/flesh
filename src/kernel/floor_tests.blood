@@ -7,7 +7,7 @@ test "the floor's shade fades evenly under a floating ball, and is sharp where s
     let sky = Sky.around(ball, tri, Vec.filled<bool>(tri.len() / 3, false), Holes.none())
     let middle = v3(0.0, 0.0, 0.0)
     let wide = 160u64
-    let lit = sky.floor(ball, tri, Vec.filled<bool>(tri.len() / 3, true), Holes.none(), middle, 0.0, 5.0, wide)
+    let lit = sky.floor(ball, [ball.corners[k].to_u32() for k in tri], Vec.filled<u8>(tri.len() / 3, 1u8), Holes.none(), middle, 0.0, 5.0, wide)
     // Outward from the middle it only gets lighter, in any direction.
     for way in [1u64, wide, wide + 1] {
         let last = lit[wide / 2 * wide + wide / 2]
@@ -24,7 +24,7 @@ test "the floor's shade fades evenly under a floating ball, and is sharp where s
     // Under a post that stands on the floor there is no light, and two squares away there is.
     let post = box(1.0, 1.0, 1.0)
     for v in 0..8u64 { post.co[v * 3 + 1] = if post.co[v * 3 + 1] > 0.0 { 1.0 } else { 0.0 } }
-    let under = sky.floor(post, post.triangles(), Vec.filled<bool>(12, true), Holes.none(), middle, 0.0, 5.0, wide)
+    let under = sky.floor(post, [post.corners[k].to_u32() for k in post.triangles()], Vec.filled<u8>(12, 1u8), Holes.none(), middle, 0.0, 5.0, wide)
     let row = wide / 2 * wide
     assert under[row + wide / 2 + 6] < 0.1
     assert under[row + wide / 2 + 10] > 0.3

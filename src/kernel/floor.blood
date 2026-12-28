@@ -9,7 +9,7 @@ priv const BREADTH: f64 = 0.28
 
 /// How much of the sky reaches each of `wide` by `wide` squares of the floor, `span` to each side of `mid`: 1 in the open.
 /// What hangs low over the floor shades it with a sharp edge, and what hangs high with a soft one, since no part of the sky is a point.
-@overflow(wrap) pub fn Sky.floor(s: Sky, m: Mesh, tri: [u64], casts: [bool], holes: Holes, mid: V3, floor: f64, span: f64, wide: u64) -> Vec<f64> {
+@overflow(wrap) pub fn Sky.floor(s: Sky, m: Mesh, tri: [u32], casts: [u8], holes: Holes, mid: V3, floor: f64, span: f64, wide: u64) -> Vec<f64> {
     let squares = wide * wide
     let scale = wide.to_f64() / (2.0 * span)
     let half = wide.to_f64() / 2.0
@@ -17,18 +17,17 @@ priv const BREADTH: f64 = 0.28
     let layers = Vec.filled<f64>(squares * (RADII.len() + 1), 0.0)
     let soft: Vec<f64> = [0.0]
     for r in RADII { soft.push(soft[soft.len() - 1] + (r * (r + 1)).to_f64() * 2.0 / 3.0) }
-    let at = Vec.filled<Landed>(m.verts(), Landed { p: v3(0.0, 0.0, 0.0), x: 0i32, y: 0i32 })
+    let at = Cast.new(m.verts())
     let low = Vec.filled<f32>(squares, 0.0f32)
     for k in 0..s.n {
         let (dx, dy, dz) = (s.dx[k].to_f64(), s.dy[k].to_f64(), s.dz[k].to_f64())
         if dy <= 0.0 { continue }
-        for v in 0..at.len() {
-            let p = m.at(v)
-            let high = p.y - floor
-            at[v] = landed(v3((p.x - high * dx / dy - mid.x) * scale + half, (p.z - high * dz / dy - mid.z) * scale + half, 0.0 - high))
-        }
+        // Down along its way to the floor. The nearest is the lowest.
+        let (ex, ez) = (0.0 - dx / dy * scale, 0.0 - dz / dy * scale)
+        at.onto(m, v3(scale, ex, 0.0), half - mid.x * scale - floor * ex, v3(0.0, ez, scale), half - mid.z * scale - floor * ez, v3(0.0, -1.0, 0.0), floor)
         for i in 0..squares { low[i] = -1.0e30f32 }
-        cover_all(m, tri, casts, holes, at, wide, mut low, 0)
+        at.all(tri, casts, -1.0f32, wide, mut low)
+        at.cut_ones(tri, casts, holes, wide, mut low)
         let share = s.weight[k].to_f64() * dy
         for i in 0..squares {
             if low[i] == -1.0e30f32 { continue }
