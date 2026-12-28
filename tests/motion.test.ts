@@ -340,3 +340,10 @@ test("a root part is a full path even when another group uses its name", () => {
   near(top!.shape!.middle, [0, 1, 0]);
   near(group!.parts[0]!.shape!.middle, [0, 2, 0]);
 });
+
+test("another part moving cannot hide malformed keys in a mood", () => {
+  const arm = box(1, 1, 1);
+  const face = arm.morph("up", arm.up(1));
+  for (const mood of [{ 0: null, 1: { up: 1 } }, { later: {} }, {}])
+    assert.throws(() => moving({ arm, face }, { clips: { go: { arm: { 0: {}, 1: { scale: 2 } }, mood: mood as never } } }), /mood in the clip go.*seconds and morphs/);
+});

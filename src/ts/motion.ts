@@ -826,7 +826,9 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
 /** What the `mood` of a clip says, for each part that has any of its morphs. */
 function felt(clip: string, { mood }: Moves, things: Map<string, Thing>): { [part: string]: Keys | readonly Pose[] } {
   if (mood === undefined) return {};
-  if (!mood || typeof mood !== "object") throw new Error(`moving: mood in the clip ${clip} is ${JSON.stringify(mood)}. Give it seconds and morphs: mood: { 0: {}, 0.4: { happy: 1 } }.`);
+  if (!mood || typeof mood !== "object" || !Object.keys(mood).length || Object.entries(mood).some(([t, p]) =>
+    !t.trim() || !Number.isFinite(Number(t)) || Number(t) < 0 || !p || typeof p !== "object" || Array.isArray(p)))
+    throw new Error(`moving: mood in the clip ${clip} is ${JSON.stringify(mood)}. Give it seconds and morphs: mood: { 0: {}, 0.4: { happy: 1 } }.`);
   const all = [...things.values()].filter((t) => t.morphs.length);
   const words = [...new Set(Object.values(mood).flatMap((p: Pose) => Object.keys(p ?? {})))];
   const known = new Set(all.flatMap((t) => t.morphs));
