@@ -121,6 +121,7 @@ const BLENDED: i32 = 61
 const REOPEN: i32 = 62
 const LEANS: i32 = 63
 const HALF: i32 = 64
+const SUNLIT: i32 = 65
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -359,6 +360,18 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let at = r.nums(n * 6)
             let m = r.mesh()
             shelter(m, at, reach, rays, mut out.f)
+        }
+        SUNLIT => {
+            let size = r.count()
+            let n = r.count()
+            let places = Vec.with_capacity<u64>(n)
+            for _k in 0..n { places.push(r.count()) }
+            let toward = r.point()
+            let reach = r.num()
+            let lift = r.num()
+            let at = r.nums(n * 6)
+            let m = r.mesh()
+            sunlit(m, at, places, size, toward, reach, lift, mut out.f)
         }
         _ => { return false }
     }

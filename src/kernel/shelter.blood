@@ -4,15 +4,7 @@ namespace flesh
 /// faces. `at` has a place and a direction, six numbers for each. The rays leave from a hair above the surface.
 @overflow(wrap) pub fn shelter(m: Mesh, at: [f64], reach: f64, rays: u64, mut out: Vec<f64>) {
     let tri = m.triangles()
-    let n = tri.len() / 3
-    let low = Vec.with_capacity<V3>(n)
-    let high = Vec.with_capacity<V3>(n)
-    for t in 0..n {
-        let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
-        low.push(a.least(b).least(c))
-        high.push(a.most(b).most(c))
-    }
-    let boxes = Boxes.new(move low, move high, Vec.filled<u64>(n, NONE))
+    let boxes = tri_boxes(m, tri)
     // Spread over the half ball so that each stands for as much light: sunflower order on the disc below it.
     let ways = Vec.with_capacity<V3>(rays)
     for k in 0..rays {
@@ -38,6 +30,68 @@ namespace flesh
         }
         out.push(free / rays.to_f64())
     }
+}
+
+/// How much of the light from far away in the direction `toward` reaches the pixels of a picture on `m`, 0 to 1, where nothing but what stands
+/// within `reach` is in its way. `at` has a place and the way the surface faces, six numbers for each pixel, and `places` which pixel of
+/// `size` by `size` it is. What faces away is asked too, for a drawing decides itself where its dark side begins. Where a pixel and the one beside it differ, more rays
+/// go out between them, so that the edge of a shadow has no steps. A ray starts `lift` above the surface: flat faces that stand for a round form
+/// would throw shadows on each other.
+@overflow(wrap) pub fn sunlit(m: Mesh, at: [f64], places: [u64], size: u64, toward: V3, reach: f64, lift: f64, mut out: Vec<f64>) {
+    let tri = m.triangles()
+    let boxes = tri_boxes(m, tri)
+    let d = toward.unit()
+    let n = places.len()
+    let spot = Vec.filled<u32>(size * size, 0u32)
+    let first = Vec.with_capacity<u8>(n)
+    let last = NONE
+    for k in 0..n {
+        spot[places[k]] = (k + 1).to_u32()
+        first.push(if reached(m, tri, boxes, three_at(at, k * 6), three_at(at, k * 6 + 3), d, reach, lift, mut last) { 1u8 } else { 0u8 })
+    }
+    for k in 0..n {
+        let (x, y) = (places[k] % size, places[k] / size)
+        let sides: [u64; 4] = [if x + 1 < size { spot[places[k] + 1].to_u64() } else { 0 }, if x > 0 { spot[places[k] - 1].to_u64() } else { 0 }, if y + 1 < size { spot[places[k] + size].to_u64() } else { 0 }, if y > 0 { spot[places[k] - size].to_u64() } else { 0 }]
+        let same = true
+        for s in sides { if s != 0 && first[s - 1] != first[k] { same = false } }
+        if same {
+            out.push(first[k].to_f64())
+            continue
+        }
+        // Three steps toward each neighbour, up to halfway and past it, and the place itself.
+        let (sum, all) = (first[k].to_f64(), 1.0f64)
+        let (p, up) = (three_at(at, k * 6), three_at(at, k * 6 + 3))
+        for s in sides {
+            if s == 0 { continue }
+            let (q, w) = (three_at(at, (s - 1) * 6), three_at(at, (s - 1) * 6 + 3))
+            for part in [0.25f64, 0.5, 0.75] {
+                sum = sum + (if reached(m, tri, boxes, p.add(q.sub(p).mul(part)), up.add(w.sub(up).mul(part)), d, reach, lift, mut last) { 1.0 } else { 0.0 })
+                all = all + 1.0
+            }
+        }
+        out.push(sum / all)
+    }
+}
+
+@inline(always) priv fn three_at(v: [f64], at: u64) -> V3 { v3(v[at], v[at + 1], v[at + 2]) }
+
+@overflow(wrap) @inline(always) priv fn reached(m: Mesh, tri: [u64], boxes: Boxes, p: V3, up: V3, d: V3, reach: f64, lift: f64, mut last: u64) -> bool {
+    let from = p.add(up.unit().mul(lift))
+    if last != NONE && stops(m, tri, last, from, d, reach) { return false }
+    last = blocked(m, tri, boxes, from, d, reach)
+    last == NONE
+}
+
+@overflow(wrap) priv fn tri_boxes(m: Mesh, tri: [u64]) -> Boxes {
+    let n = tri.len() / 3
+    let low = Vec.with_capacity<V3>(n)
+    let high = Vec.with_capacity<V3>(n)
+    for t in 0..n {
+        let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+        low.push(a.least(b).least(c))
+        high.push(a.most(b).most(c))
+    }
+    Boxes.new(move low, move high, Vec.filled<u64>(n, NONE))
 }
 
 @inline(always) priv fn stops(m: Mesh, tri: [u64], t: u64, p: V3, d: V3, reach: f64) -> bool {

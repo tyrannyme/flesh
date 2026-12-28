@@ -16,3 +16,30 @@ test "a place at the foot of a wall sees half the sky, and none of it from under
     shelter(m, up, 0.3, 256, mut near)
     assert near[2] == 1.0
 }
+
+test "a roof keeps the sun from what is under it, and the edge of its shadow runs through a pixel" {
+    // A floor of 8 by 8 pixels, a metre each, and a metre above it a roof over the half with x below 3.7.
+    let m = Mesh.empty()
+    m.co = [-9.0, 1.0, -9.0, -9.0, 1.0, 99.0, 3.7, 1.0, 99.0, 3.7, 1.0, -9.0]
+    m.face([0, 1, 2, 3])
+    let at = Vec.new<f64>()
+    let places = Vec.new<u64>()
+    for y in 0..8u64 {
+        for x in 0..8u64 {
+            for v in [x.to_f64(), 0.0, y.to_f64(), 0.0, 1.0, 0.0] { at.push(v) }
+            places.push(y * 8 + x)
+        }
+    }
+    let out = Vec.new<f64>()
+    sunlit(m, at, places, 8, v3(0.0, 1.0, 0.0), 50.0, 0.001, mut out)
+    for y in 0..8u64 {
+        for x in 0..3u64 { assert out[y * 8 + x] == 0.0 }
+        assert out[y * 8 + 3] > 0.0 && out[y * 8 + 3] < 0.5
+        assert out[y * 8 + 4] > 0.5 && out[y * 8 + 4] < 1.0
+        for x in 5..8u64 { assert out[y * 8 + x] == 1.0 }
+    }
+    // What stands further off than the light is felt for throws no shadow.
+    let near = Vec.new<f64>()
+    sunlit(m, at, places, 8, v3(0.0, 1.0, 0.0), 0.5, 0.001, mut near)
+    assert near[0] == 1.0
+}

@@ -20,7 +20,9 @@ const LAMPS: [(V3, f64); 2] = [(V3 { x: -0.802, y: 0.535, z: 0.267 }, 0.66), (V3
 @derive(Copy)
 struct Look { cloth: u64, rough: f64, metal: f64, glow: V3, base: V3, clear: f64, picture: u64, shine: u64, finish: u64, bumps: u64,
     /// Whether its faces are seen from behind too, whether its picture cuts them out, and whether its finish says how open it is.
-    both: bool, cut: bool, open: bool }
+    both: bool, cut: bool, open: bool,
+    /// Whether it stands in the way of light. A line drawn around a shape doesn't.
+    casts: bool }
 
 // 1. Textures
 
@@ -1453,7 +1455,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
         let finish = r.num().to_u64()
         let bumps = r.num().to_u64()
         let sides = r.int()
-        looks.push(Look { cloth: 0, rough: rough, metal: metal, glow: glow, base: base, clear: clear, picture: picture, shine: shine, finish: finish, bumps: bumps, both: sides % 2 != 0, cut: sides / 2 % 2 != 0, open: sides >= 4 && finish > 0 })
+        looks.push(Look { cloth: 0, rough: rough, metal: metal, glow: glow, base: base, clear: clear, picture: picture, shine: shine, finish: finish, bumps: bumps, both: sides % 2 != 0, cut: sides / 2 % 2 != 0, open: sides / 4 % 2 != 0 && finish > 0, casts: sides < 8 })
     }
     let textures = r.count()
     let most = r.count()
@@ -1644,7 +1646,7 @@ priv fn casts_of(skin: Drawn, looks: [Look]) -> Vec<u8> {
     let out = Vec.with_capacity<u8>(skin.n)
     for t in 0..skin.n {
         let look = looks[skin.look[t].to_u64()]
-        out.push(if look.clear > 0.0 { 0u8 } else if look.cut { 3u8 } else if skin.shut[t] { 2u8 } else { 1u8 })
+        out.push(if look.clear > 0.0 || !look.casts { 0u8 } else if look.cut { 3u8 } else if skin.shut[t] { 2u8 } else { 1u8 })
     }
     out
 }
