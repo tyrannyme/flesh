@@ -352,3 +352,9 @@ test("following a rigid surface keeps the whole weight on its part", () => {
   const parts = partsOf({ kit: { handle }, lid, base: box(1, 1, 1) }, "m");
   assert.deepEqual(flat(parts).map((p) => p.name), ["base", "base.handle", "base.lid"]);
 });
+
+test("an emptied group leaves no socket behind when its part moves away", () => {
+  const lid = box(1, 1, 1);
+  const parts = partsOf({ kit: { fittings: { handle: lid.follow("lid") } }, lid, socket_key: socket([0, 0, 0]) }, "m");
+  assert.deepEqual(sockets(read(glb("m", parts).bytes)).map((s) => s.name), ["socket_key"]);
+});

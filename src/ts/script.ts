@@ -62,7 +62,12 @@ function hung(parts: Part[], carried: Map<Part, string>): Part[] {
     if (holds(p, on)) throw new Error(`${p.name} follows ${on.name}, which follows ${p.name}. One of them must stand by itself.`);
     on.parts.push(p);
   }
-  return left;
+  // Once its last part has gone to its carrier, an empty group would be read as a socket.
+  const keep = (part: Part): boolean => {
+    part.parts = part.parts.filter(keep);
+    return !!(part.shape || part.place || part.parts.length);
+  };
+  return left.filter(keep);
 }
 
 function shapedPart(name: string, shape: Shape, path: string): Part {
