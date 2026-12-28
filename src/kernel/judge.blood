@@ -10,7 +10,8 @@ priv struct Loose { pieces: u64, face: u64, near: u64, gap: f64, at: V3, above: 
 const TOUCH: f64 = 0.01
 const FLICKER: f64 = 0.0005
 
-/// The loose groups and wrong shells of a whole model. Replies with how many there are of each, then each: its numbers, and its places.
+/// Loose groups, then shells with reversed faces. A pose needs only the groups: the winding of the faces
+/// is checked once on the model, with each object's vertex end and double-sided flag on its faces.
 @overflow(wrap) pub fn judge(m: Mesh, mut out: Block) {
     let tri = m.triangles()
     let n = tri.len() / 3
@@ -49,38 +50,61 @@ const FLICKER: f64 = 0.0005
         for _k in 0..2u64 { out.i.push(0) }
         return
     }
-    let half = std.f64.max(high.sub(low).length() / 2.0, 1.0e-9)
+    let half = std.f64.max(high.sub(low).length() / 2.0, 1.0e-3)
     let touch = half * TOUCH
-    let thin = half * FLICKER
-    let grow = v3(thin / 2.0, thin / 2.0, thin / 2.0)
-    let tree = Boxes.new([c[0].least(c[1]).least(c[2]).sub(grow) for c in corners], [c[0].most(c[1]).most(c[2]).add(grow) for c in corners], of)
+    let loose = Vec.new<Loose>()
+    let above = false
+    for p in piece_low { if p.y > low.y + touch { above = true } }
+    // When every piece stands, none needs a search for support.
+    if above {
+        let thin = half * FLICKER
+        let grow = v3(thin / 2.0, thin / 2.0, thin / 2.0)
+        let tree = Boxes.new([c[0].least(c[1]).least(c[2]).sub(grow) for c in corners], [c[0].most(c[1]).most(c[2]).add(grow) for c in corners], of)
 
-    let hold = Vec.with_capacity<u64>(count)
-    for k in 0..count { hold.push(k) }
-    // What two pieces have that hang together already is not looked into.
-    tree.each_pair() { (x: u64, y: u64, p: Pair) -> bool =>
-        let a = top_of(mut hold, x)
-        let b = top_of(mut hold, y)
-        if a != b && p.a != NONE && close(corners[p.a], corners[p.b], thin) { hold[b] = a }
-        a != b
+        let hold = Vec.with_capacity<u64>(count)
+        for k in 0..count { hold.push(k) }
+        // What two pieces have that hang together already is not looked into.
+        tree.each_pair() { (x: u64, y: u64, p: Pair) -> bool =>
+            let a = top_of(mut hold, x)
+            let b = top_of(mut hold, y)
+            if a != b && p.a != NONE && close(corners[p.a], corners[p.b], thin) { hold[b] = a }
+            a != b
+        }
+        loose = loose_of(tree, corners, of, owner, tri, mut hold, piece_low, piece_high, low.y, touch)
     }
-    let loose = loose_of(tree, corners, of, owner, tri, mut hold, piece_low, piece_high, low.y, touch)
-
-    let wrong = wrong_of(m, piece, count)
 
     out.i.push(loose.len().to_i32())
-    out.i.push((wrong.len() / 3).to_i32())
     for l in loose {
         out.i.push(l.pieces.to_i32())
         out.i.push(l.face.to_i32())
         out.i.push(if l.near == NONE { -1 } else { l.near.to_i32() })
         for x in [l.gap, l.at.x, l.at.y, l.at.z, l.above, l.low.x, l.low.y, l.low.z, l.high.x, l.high.y, l.high.z] { out.f.push(x) }
     }
-    for k in 0..(wrong.len() / 3) {
-        out.i.push(wrong[k * 3].to_i32())
-        out.i.push(wrong[k * 3 + 1].to_i32())
-        out.i.push(wrong[k * 3 + 2].to_i32())
-    }
+    if m.find(OBJECT) is .Some(layer) {
+        // Faces of each object are consecutive, as are its vertices. Weld the splits at seams
+        // within that object only, exactly as for a finished file.
+        let data = m.layers[layer].data
+        let start = Vec.new<u64>()
+        let points = Vec.new<u64>()
+        let made = Vec.with_capacity<f64>(n)
+        let cut = Mesh.empty()
+        cut.co = m.co.clone()
+        let end = 0u64
+        for t in 0..n {
+            let f = owner[tri[t * 3]]
+            let to = data[f * 2].to_u64()
+            if to != end {
+                start.push(t)
+                points.push(to - end)
+                end = to
+            }
+            made.push(data[f * 2 + 1])
+            for k in 0..3u64 { cut.corners.push(m.corners[tri[t * 3 + k]]) }
+            cut.starts.push(cut.corners.len())
+        }
+        let skins = [Matter { double: both, card: false, image: NONE, clear: false, base: v3(1.0, 1.0, 1.0) } for both in [false, true]]
+        inside_out(pieces_of(cut, points, start, made, skins, true), skins, mut out)
+    } else { out.i.push(0) }
 }
 
 /// The groups of pieces that hang in the air. A piece buried in another is held by it.
@@ -177,68 +201,6 @@ const FLICKER: f64 = 0.0005
         }
         for at in begin[g]..begin[g + 1] { mine[members[at]] = false }
         out.push(move l)
-    }
-    out
-}
-
-/// Closed shells that look inward, and edges whose two faces disagree about which side is out: for each piece a face of it, how
-/// many edges disagree, and whether it is closed but for those.
-@overflow(wrap) priv fn wrong_of(m: Mesh, piece: [u64], count: u64) -> Vec<u64> {
-    let twin = m.twins()
-    let owner = m.owners()
-    let n = m.corners.len()
-    let open = Vec.filled<u64>(count, 0u64)
-    let odd = Vec.filled<u64>(count, 0u64)
-    let place = Vec.filled<u64>(count, NONE)
-    let volume = Vec.filled<f64>(count, 0.0)
-    let origin = Vec.filled<u64>(count, NONE)
-    for f in 0..m.faces() {
-        let k = piece[f]
-        if origin[k] == NONE { origin[k] = f }
-        volume[k] = volume[k] + m.corner(m.starts[f]).sub(m.corner(m.starts[origin[k]])).dot(m.area2(f))
-    }
-    // The edges without a twin, by the corner they leave.
-    let head = Vec.filled<u64>(m.verts(), NONE)
-    let next = Vec.filled<u64>(n, NONE)
-    let tip = Vec.filled<u64>(n, NONE)
-    for f in 0..m.faces() {
-        for c in m.starts[f]..m.starts[f + 1] {
-            if twin[c] != NONE { continue }
-            tip[c] = m.corners[if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }]
-            next[c] = head[m.corners[c]]
-            head[m.corners[c]] = c
-        }
-    }
-    for c in 0..n {
-        if tip[c] == NONE { continue }
-        let (same, back) = (0u64, 0u64)
-        let k = head[m.corners[c]]
-        while k != NONE {
-            if tip[k] == tip[c] { same += 1 }
-            k = next[k]
-        }
-        k = head[tip[c]]
-        while k != NONE {
-            if tip[k] == m.corners[c] { back += 1 }
-            k = next[k]
-        }
-        let p = piece[owner[c]]
-        if same == 2 && back == 0 {
-            odd[p] = odd[p] + 1
-            if place[p] == NONE { place[p] = owner[c] }
-        } else { open[p] = open[p] + 1 }
-    }
-    let out = Vec.new<u64>()
-    for k in 0..count {
-        if odd[k] > 0 {
-            out.push(place[k])
-            out.push(odd[k] / 2)
-            out.push(if open[k] == 0 { 1 } else { 0 })
-        } else if open[k] == 0 && volume[k] < 0.0 {
-            out.push(origin[k])
-            out.push(0)
-            out.push(1)
-        }
     }
     out
 }

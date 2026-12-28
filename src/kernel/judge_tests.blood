@@ -7,11 +7,19 @@ priv fn beside(mut a: Mesh, b: Mesh, by: V3) {
     for f in 0..b.faces() { a.face([b.corners[c] + from for c in b.starts[f]..b.starts[f + 1]]) }
 }
 
+/// The faces of one object, visible from outside only.
+priv fn single_shell(move m: Mesh) -> Mesh {
+    let data = Vec.filled<f64>(2 * m.faces(), 0.0)
+    for f in 0..m.faces() { data[f * 2] = m.verts().to_f64() }
+    m.layers.push(Layer { id: OBJECT, on: ON_FACE, width: 2, mixes: false, data: move data })
+    m
+}
+
 /// How many loose groups and wrong shells.
 priv fn found(m: Mesh) -> (i32, i32) {
     let out = Block.new()
-    judge(m, mut out)
-    (out.i[0], out.i[1])
+    judge(single_shell(m.clone()), mut out)
+    (out.i[0], out.i[1 + 3 * out.i[0].to_u64()])
 }
 
 test "a sound model has nothing wrong with it" {
@@ -47,11 +55,11 @@ test "a shell that looks inward and a face that disagrees are told apart" {
         one.face(if f == 0 { back } else { loop_ })
     }
     let out = Block.new()
-    judge(inward, mut out)
-    assert out.i[1] == 1 && out.i[3] == 0
+    judge(single_shell(move inward), mut out)
+    assert out.i[1] == 1 && out.i[3] == 12 && out.i[4] == 12
     let other = Block.new()
-    judge(one, mut other)
-    assert other.i[1] == 1 && other.i[3] == 4
+    judge(single_shell(move one), mut other)
+    assert other.i[1] == 1 && other.i[3] == 12 && other.i[4] == 2
 }
 
 test "the nearest triangle of the other pieces is the one that asking every triangle gives, the first of those as near" {

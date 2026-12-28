@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { check } from "../src/ts/check.ts";
-import { box, material, socket } from "../src/ts/index.ts";
+import { facts } from "../src/ts/facts.ts";
+import { glb } from "../src/ts/glb.ts";
+import { box, join, material, mesh, socket } from "../src/ts/index.ts";
 import { partsOf } from "../src/ts/script.ts";
 import { png } from "../src/ts/png.ts";
 
@@ -42,4 +44,19 @@ test("a card needs both sides and a picture with holes, and a cutout must not bl
   assert.ok(!said([0, 255]).some((s) => /invisible|no holes|glass|vanishes|no UVs/.test(s)));
   assert.deepEqual(said([0, 255], false, 0.6, "pane"), []);
   assert.deepEqual(said([255], false, 0, "patch").filter((s) => /no holes|vanishes/.test(s)), []);
+});
+
+test("seams do not hide inside-out shells or make a two-sided shell show holes", () => {
+  const points = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]] as const;
+  const faces = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
+  const split = join(...faces.map((face) => mesh(face.map((i) => points[i]!), [[0, 1, 2]])));
+  const shell = mesh(points, faces);
+  for (const cover of [shell, split]) {
+    const parts = partsOf({ cover }, "m");
+    assert.equal(facts(glb("m", parts).bytes).inverted![0]!.inverted, 4);
+    assert.match(check(parts).notes.join(), /cover is inside out at .*Reverse each face/);
+    assert.deepEqual(notes({ cover: cover.of(material("foil", "#fff", { double: true })) }), []);
+  }
+  assert.match(notes({ cover: mesh(points, faces.map((f, i) => i ? f.toReversed() : f)) }).join(), /cover look the other way.*counter-clockwise/);
+  assert.deepEqual(notes({ cover: mesh(points, faces.map((f) => f.toReversed())) }), []);
 });

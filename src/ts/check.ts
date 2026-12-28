@@ -1,6 +1,6 @@
 import { cardNotes } from "./cards.ts";
 import { piercing } from "./pierce.ts";
-import { call, COLOR, MATERIAL, op, UV, type Mesh, type Reply } from "./kernel.ts";
+import { call, COLOR, MATERIAL, OBJECT, op, UV, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
 import { pixelsOf } from "./png.ts";
@@ -112,10 +112,21 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
   const ends: number[] = [];
   for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
   const part = (face: number) => all[ends.findIndex((e) => face < e)]!.name;
-  const r = call(op.judge, [], [], [mesh]);
+  // Rest geometry only. Splits along a material seam still belong to the same shell.
+  const data = new Float64Array((mesh.starts.length - 1) * 2);
+  const made = mesh.layers.find((l) => l.id === MATERIAL)?.data;
+  let f = 0, vertices = 0;
+  for (const [i, end] of ends.entries()) {
+    vertices += all[i]!.shape.mesh.co.length / 3;
+    for (; f < end; f++) {
+      data[f * 2] = vertices;
+      data[f * 2 + 1] = materials[made?.[f] ?? 0]!.double ? 1 : 0;
+    }
+  }
+  const r = call(op.judge, [], [], [{ ...mesh, layers: [{ id: OBJECT, on: 1, width: 2, mixes: false, data }] }]);
   const spot = () => [r.num(), r.num(), r.num()] as const;
   const place = (p: readonly number[]) => p.map((x) => +x.toFixed(3)).join(", ");
-  const [loose, wrong] = [r.int(), r.int()];
+  const loose = r.int();
   const said: string[] = [];
   const more = (list: string[], what: string) => said.push(...list.slice(0, 4), ...(list.length > 4 ? [`${list.length - 4} more ${what}.`] : []));
 
@@ -147,12 +158,15 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
   );
 
   const inward: string[] = [];
-  for (let k = 0; k < wrong; k++) {
-    const [face, odd, closed] = [r.int(), r.int(), r.int()];
-    const c = [...mesh.corners.subarray(mesh.starts[face]!, mesh.starts[face + 1]!)];
-    const at = place([0, 1, 2].map((a) => c.reduce((s, v) => s + mesh.co[v * 3 + a]!, 0) / c.length));
-    if (odd) inward.push(`Some faces of ${part(face)} look the other way than those beside them, such as at ${at}. List their points counter-clockwise from outside.`);
-    else if (closed) inward.push(`A piece of ${part(face)} is inside out, at ${at}: its faces look inward, so a game shows holes.`);
+  const objects = all.filter(({ shape }) => shape.mesh.corners.length);
+  for (let k = r.int(); k > 0; k--) {
+    const [name, faces, reversed, closed, both] = [objects[r.int()]!.name, r.int(), r.int(), r.int(), r.int()];
+    const at = place(spot());
+    r.num(); // size of the shell
+    if (both) continue;
+    if (closed && faces === reversed)
+      inward.push(`A piece of ${name} is inside out at ${at}. A game shows holes. Reverse each face in mesh() so its points run counter-clockwise from outside.`);
+    else inward.push(`Some faces of ${name} look the other way than those beside them, such as at ${at}. List their points counter-clockwise from outside.`);
   }
   more(inward, "pieces look inward");
   return said;
@@ -238,8 +252,8 @@ function apart(all: { name: string; shape: Shape }[]): { part: string; from: str
   const ends: number[] = [];
   for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
   const part = (face: number) => all[ends.findIndex((e) => face < e)]!.name;
-  const r = call(op.judge, [], [], [mesh]);
-  const [loose] = [r.int(), r.int()];
+  const r = call(op.judge, [], [], [{ ...mesh, layers: [] }]);
+  const loose = r.int();
   const out: { part: string; from: string; gap: number }[] = [];
   for (let k = 0; k < loose; k++) {
     const [, of, near] = [r.int(), part(r.int()), r.int()];
