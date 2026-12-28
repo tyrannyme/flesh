@@ -39,11 +39,15 @@ namespace flesh
     let found = Vec.new<u64>()
     // Which piece covers a point, and was not in its flesh to begin with.
     let covers: Vec<(u64, u64)> = []
+    // The second look at a thigh asks only what comes out. A group with no clothing
+    // to check cannot supply a covered point, whichever way its surface faces.
+    let inward = std.slice.any(may) { (yes: bool) -> bool => yes }
+    let clothed = [std.slice.any(wears[(g * groups)..((g + 1) * groups)]) { (yes: bool) -> bool => yes } for g in 0..groups]
     let way = ways_out(m)
     let reach = least * 10.0
     let hits: Vec<(u64, f64, bool)> = []
     for v in 0..n {
-        if !used[v] || way[v].length() <= 0.0 { continue }
+        if !used[v] || !clothed[of[v]] || way[v].length() <= 0.0 { continue }
         crossings(m, tri, still, part, m.at(v), way[v], reach, mut found, mut hits)
         let over = Vec.new<u64>()
         for (b, _, _) in hits { if whole[b] && !over.contains(b) && wears[of[v] * groups + of[b]] { over.push(b) } }
@@ -57,6 +61,7 @@ namespace flesh
             if end > 0.0 && beyond && within_flesh(hits, own[v], b) <= 0.0 { covers.push((v, b)) }
         }
     }
+    if !inward && covers.is_empty() { return }
     // The pieces that a point was inside of to begin with, for those that were asked.
     let (first_least, first_most) = boxes_of(m, own)
     let asked = Vec.filled<bool>(n, false)
@@ -66,20 +71,21 @@ namespace flesh
     let place_out = Vec.filled<V3>(groups * groups, v3(0.0, 0.0, 0.0))
     let now = m.clone()
     now.layers.clear()
-    let (edges, _) = m.edges()
+    let edges = if inward { m.edges().0 } else { [] }
     // What lay across a wall when the figure was made belongs there.
     let belong = Belong { groups: groups, wears: wears, of: [], made: [] }
     // They come in the order of their pairs.
-    for cut in cuts(m, tri, still, part, edges, own, whole, first_least, first_most, belong, mut found, mut hits) {
-        if belong.made.is_empty() || belong.made[belong.made.len() - 1] != (cut.a, cut.b) { belong.made.push((cut.a, cut.b)) }
+    if inward {
+        for cut in cuts(m, tri, still, part, edges, own, whole, first_least, first_most, belong, mut found, mut hits) {
+            if belong.made.is_empty() || belong.made[belong.made.len() - 1] != (cut.a, cut.b) { belong.made.push((cut.a, cut.b)) }
+        }
+        belong.of = groups_of(m, of, own)
     }
-    belong.of = groups_of(m, of, own)
     for k in 0..(moves.len() / (n * 3)) {
         for i in 0..(n * 3) { now.co[i] = moves[k * n * 3 + i] }
         let tree = tree_of(now, tri, part)
         let corners = [[now.corner(tri[t * 3]), now.corner(tri[t * 3 + 1]), now.corner(tri[t * 3 + 2])] for t in 0..count]
         let out_of = ways_out(now)
-        let (least_of, most_of) = boxes_of(now, own)
         let not = Vec.filled<bool>(n, true)
         for (v, b) in covers {
             crossings(now, tri, tree, part, now.at(v), out_of[v].mul(-1.0), reach * 10.0, mut found, mut hits)
@@ -99,6 +105,8 @@ namespace flesh
             when_out[pair] = k
             place_out[pair] = now.at(v)
         }
+        if !inward { continue }
+        let (least_of, most_of) = boxes_of(now, own)
         // The points inside each piece, piece by piece.
         let inside: Vec<(u64, u64)> = []
         for v in 0..n {
@@ -196,6 +204,8 @@ priv struct Belong { groups: u64, wears: [bool], of: Vec<Vec<u64>>, made: Vec<(u
 @overflow(wrap) priv fn cuts(m: Mesh, tri: [u64], tree: Boxes, part: [u64], edges: [(u64, u64)], own: [u64], whole: [bool], low: [V3], high: [V3], belong: Belong, mut found: Vec<u64>, mut hits: Vec<(u64, f64, bool)>) -> Vec<Through> {
     let out = Vec.new<Through>()
     let solid = [b for b in 0..low.len() if whole[b] && low[b].x <= high[b].x]
+    let boxes = Boxes.new([low[b] for b in solid], [high[b] for b in solid], Vec.filled<u64>(solid.len(), NONE))
+    let candidates = Vec.new<u64>()
     let (a, near) = (NONE, Vec.new<u64>())
     for e in 0..edges.len() {
         let (u, v) = edges[e]
@@ -203,9 +213,10 @@ priv struct Belong { groups: u64, wears: [bool], of: Vec<Vec<u64>>, made: Vec<(u
         if own[u] != a {
             a = own[u]
             near.clear()
-            for b in solid {
-                if b == a || !meets(low[a], high[a], low[b], high[b]) { continue }
-                if !belong.has(a, b) { near.push(b) }
+            boxes.touching(low[a], high[a], mut candidates)
+            for index in candidates {
+                let b = solid[index]
+                if b != a && !belong.has(a, b) { near.push(b) }
             }
         }
         let (p, q) = (m.at(u), m.at(v))

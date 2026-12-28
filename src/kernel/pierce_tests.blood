@@ -47,6 +47,11 @@ test "an elbow that comes through its sleeve is told, and a hand that leaves by 
     pierced(m, aside, of, 2, [false, false, true, false], [false, false, false, false], 0.02, 0.05, mut out)
     assert out.i.len() == 4 && out.i[0] == 1 && out.i[1] == 1 && out.i[2] == 0
     assert out.f[0] > 0.03 && out.f[0] < 0.045
+    // Asking about the other direction as well gives the same account of the sleeve.
+    let both = Block.new()
+    pierced(m, aside, of, 2, [false, false, true, false], [false, true, false, false], 0.02, 0.05, mut both)
+    let last = both.i.len() - 4
+    for k in 0..4u64 { assert out.i[k] == both.i[last + k] && out.f[k] == both.f[last + k] }
 }
 
 test "an arm that goes through the wall of a hollow thing is told, and one that reaches in by its opening is not" {
