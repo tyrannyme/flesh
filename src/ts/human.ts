@@ -247,6 +247,9 @@ export function human(options: HumanOptions = {}): Human {
     if (!parts) return base.add(`mood/${word}`, much, to);
     for (const [part, own] of Object.entries(parts)) {
       const [movement, half] = part.split(".") as [string, string?];
+      if (!base.shapes.includes(`mood/${movement}`) || !/^[^.]+(\.(left|right))?$/.test(part))
+        throw new Error(`human: ${word} uses "${part}". Name a movement such as smile, smile.left or smile.right.`);
+      if (!Number.isFinite(own)) throw new Error(`human: ${word} needs a number for ${part}. Try 0.5.`);
       if (!half) {
         base.add(`mood/${movement}`, much * own, to);
         continue;

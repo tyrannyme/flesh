@@ -119,3 +119,9 @@ test("cloth needs a finite number of passes, a real hem and room on the body", (
   assert.throws(() => who.wear(legs, { loose: () => NaN }), /wear.*loose.*metres/);
   assert.throws(() => who.wear(([x, y]) => x > 0 && y < -0.5), /wear.*covers nothing/);
 });
+
+test("an expression names a movement and the half of the face that makes it", () => {
+  const face = (part: string) => human({ expressions: { wave: { [part]: 1 } }, morphs: ["wave"] }).skin;
+  assert.throws(() => face("smile.levt"), /wave.*smile.levt.*left.*right/);
+  assert.throws(() => face("smill.left"), /wave.*smill.*smile/);
+});
