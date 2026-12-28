@@ -92,8 +92,9 @@ export interface WearOptions {
   thick?: number;
   /** How often its bumps are evened out: a few times for a shirt, 20 for a stiff jacket that shows no muscle. */
   even?: number;
-  /** `skirt` hangs from the waist around both legs. */
-  cut?: "body" | "skirt";
+  /** `skirt` hangs from the waist around both legs. `straight` is for trousers: from the calf down they fall straight, over the shoe, and don't
+   * follow the ankle and the foot. */
+  cut?: "body" | "straight" | "skirt";
 }
 
 /** A grown person, standing with the arms straight out, as `person()` has its bones. */
@@ -538,9 +539,13 @@ export function human(options: HumanOptions = {}): Human {
     },
     wear(where, { loose = 0.008, thick = 0.003, even = 4, cut = "body" } = {}) {
       if (typeof where !== "function") throw new Error("human: wear needs to know where the cloth is, as in wear(([x, y]) => y > 1 && Math.abs(x) < 0.6).");
-      if (cut !== "body" && cut !== "skirt") throw new Error(`human: wear cuts "body" or "skirt", and not ${JSON.stringify(cut)}.`);
+      if (cut !== "body" && cut !== "straight" && cut !== "skirt") throw new Error(`human: wear cuts "body", "straight" or "skirt", and not ${JSON.stringify(cut)}.`);
       const { from, points: n, faces } = partOf(cut === "skirt" ? "skirt" : "suit");
-      return sewn(points.slice(from, from + n), faces, where, typeof loose === "function" ? loose : () => loose, thick, even, (p) => pull(from + p));
+      const off = typeof loose === "function" ? loose : () => loose;
+      const body = points.slice(from, from + n);
+      if (cut !== "straight") return sewn(body, faces, where, off, thick, even, (p) => pull(from + p));
+      const { above, by } = straight(body, bones);
+      return sewn(body, faces, (p) => above(p) && where(p), off, thick, even, (p) => by(p, pull(from + p)));
     },
   };
 }
@@ -608,6 +613,47 @@ function bent(grip: Fingers, finger: string, chain: Point[], s: number, tall: nu
     const way = atan2(y, x) + side * asin(Math.min(r / off, 1));
     return [cos(way) * s, sin(way), 0];
   }
+}
+
+/** Moves the points of both lower legs to where the cloth of trousers falls: straight down from the calf, around the ankle and down to the
+ * heel, a little higher in front, where it lies on the shoe. Says whether a place is above that hem, and what bones pull a point then. */
+function straight(body: Point[], bones: Body): { above: (p: Point) => boolean; by: (p: number, pulls: { [bone: string]: number }) => { [bone: string]: number } } {
+  const legs = body.map((): Side | undefined => undefined);
+  let hem = (_: number) => 0;
+  for (const side of ["Left", "Right"] as const) {
+    const [knee, ankle] = [bones[`${side}LowerLeg`].from, bones[`${side}Foot`].from];
+    const s = Math.sign(ankle[0]);
+    const [end, calf] = [ankle[1] * 1.6, ankle[1] + (knee[1] - ankle[1]) * 0.72];
+    const own = body.flatMap((p, k) => (p[0] * s > 0 && p[1] < knee[1] ? [k] : []));
+    /** The middle and half the size of the leg at a height, front to back and from side to side. */
+    const section = (y: number) => {
+      const at = own.map((k) => body[k]!).filter((p) => Math.abs(p[1] - y) < (knee[1] - ankle[1]) * 0.05);
+      const [xs, zs] = [at.map((p) => p[0]), at.map((p) => p[2])];
+      const [a, b, c, d] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+      return [(a + b) / 2, (c + d) / 2, (b - a) / 2, (d - c) / 2] as const;
+    };
+    const [thin, wide] = [section(end + (knee[1] - ankle[1]) * 0.05), section(calf)];
+    const lowest = (front: number) => ankle[1] * (0.55 + 0.4 * Math.min(Math.max(front, -1), 1));
+    hem = (z) => lowest((z - wide[1]) / wide[3]);
+    for (const k of own) {
+      const [x, y, z] = body[k]!;
+      legs[k] = side;
+      const t = Math.min(Math.max((y - end) / (calf - end), 0), 1);
+      const now = thin.map((a, i) => a + (wide[i]! - a) * t);
+      const [out, front] = [(x - now[0]!) / now[2]!, (z - now[1]!) / now[3]!].map((a) => (y < end ? a / Math.max(1, Math.abs(a)) : a)) as [number, number];
+      const low = lowest(front);
+      const down = low + (knee[1] - low) * ((y - end) / (knee[1] - end));
+      body[k] = t < 1 ? [wide[0] + out * wide[2], down, wide[1] + front * wide[3]] : [x, down, z];
+    }
+  }
+  const by = (p: number, pulls: { [bone: string]: number }) => {
+    const side = legs[p];
+    const foot = side && pulls[`${side}Foot`];
+    if (!foot) return pulls;
+    const { [`${side}Foot`]: _, [`${side}LowerLeg`]: shin = 0, ...rest } = pulls;
+    return { ...rest, [`${side}LowerLeg`]: shin + foot };
+  };
+  return { above: ([, y, z]) => y > hem(z), by };
 }
 
 /** Cloth around a body: the faces of `faces`, four points each, that lie where `where` says yes, cut along its edge, moved out and hemmed. */

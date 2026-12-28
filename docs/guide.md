@@ -621,7 +621,8 @@ export default moving(finish({ skin, brows, jumper, jacket, trousers, boots, eye
 - `bare(...bones)` is the skin that clothes leave open. Leave the rest out: it costs 27,000 triangles, and comes through cloth at a bend. `skin` is all of it.
 - `wear(where, { loose, thick, even, cut })` is cloth around the body wherever `where` says so, in metres, with the arms straight out: `x` runs along a sleeve and `y`
   up a leg. It is hemmed at its edge and bends with the body. `loose` is how far it stands off, a number or a function of the place. `even: 20` hides every muscle, as a stiff jacket does. `cut:
-  "skirt"` hangs around both legs. Flatten a shoe's sole at the ground with `move`, as above.
+  "skirt"` hangs around both legs. Trousers that are not tucked in are `cut: "straight"`: `who.wear(([x, y]) => y < 1.05 && Math.abs(x) < 0.3, { cut: "straight", loose: 0.02, even: 12 })`
+  falls from the calf over the heel, and doesn't wrap the foot like a sock. Flatten a shoe's sole at the ground with `move`, as above.
   Lay one over another with more `loose`. Collars, pockets, belts, zips and soles are shapes of your own, laid on with `jacket.near(…)` and `onto`.
 - `lines` are places on this very face: `brow`, `upperLid`, `lowerLid`, `lidFold`, `underEye`, `noseWing`, `nostril` and `underNose`, each with `left` and `right`, and
   `mouth`, `upperLip` and `lowerLip` from corner to

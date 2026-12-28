@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ball, box, handOf, human, moving, person, tube } from "../src/ts/index.ts";
+import { ball, box, handOf, human, moving, person, tube, type Point } from "../src/ts/index.ts";
 
 const size = (n: number) => +n.toFixed(3);
 
@@ -48,6 +48,21 @@ test("cloth lies around the body, ends in a clean hem where it is told to, and b
   const inside = him.skin.points.filter(([x, y, z]) => y > 1.1 && y < 1.2 && Math.abs(x) < 0.3 && z > 0);
   const front = Math.max(...shirt.points.filter(([, y]) => y > 1.1 && y < 1.2).map((p) => p[2]));
   assert.ok(front > Math.max(...inside.map((p) => p[2])));
+});
+
+test("straight trousers fall from the calf over the heel, and leave the foot alone", () => {
+  const him = human({});
+  const legs = him.wear(([x, y]) => y < 1 && Math.abs(x) < 0.3, { cut: "straight", loose: 0.01, even: 6 });
+  const [ankle, knee] = [him.bones.LeftFoot.from, him.bones.LeftLowerLeg.from];
+  const at = (low: number, high: number) => legs.points.filter(([x, y]) => x > 0 && y > low && y < high);
+  const deep = (points: readonly Point[]) => Math.max(...points.map((p) => p[2])) - Math.min(...points.map((p) => p[2]));
+  const calf = deep(at(ankle[1] + (knee[1] - ankle[1]) * 0.6, ankle[1] + (knee[1] - ankle[1]) * 0.8));
+  assert.ok(Math.abs(deep(at(0, ankle[1] * 1.3)) - calf) < 0.03, `${deep(at(0, ankle[1] * 1.3))} at the hem, ${calf} at the calf`);
+  const low = Math.min(...legs.points.map((p) => p[1]));
+  assert.ok(low > 0 && low < ankle[1] * 0.5, `the hem is ${low} m high`);
+  // Each bone that pulls has a layer, and the feet have none.
+  assert.ok(legs.mesh.layers.length < him.wear(([x, y]) => y < 1 && Math.abs(x) < 0.3).mesh.layers.length);
+  assert.throws(() => him.wear(() => true, { cut: "bell" } as never), /"body", "straight" or "skirt"/);
 });
 
 test("a face has every expression and sound a game asks for, and ones of its own", () => {
