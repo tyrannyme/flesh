@@ -326,3 +326,17 @@ test("wood has four looks, and each paints a plank its own way", () => {
   assert.deepEqual([of(plank.wood(0.3)).rough, of(plank.wood("plain", 0.3)).rough, of(plank.wood("plain", 0.3)).wood], [0.3, 0.3, "plain"]);
   assert.throws(() => plank.wood("oak" as never), /"oak" is no look of wood\. There are "carved", "brushed", "plain", "weathered"/);
 });
+
+test("a skin gives a follower three coordinates for every root or says why it cannot", () => {
+  const skin = box(1, 1, 1).follow("arm");
+  assert.throws(() => ball(0.1).follow(skin, () => [0, 0] as unknown as Point), /follow: .*root.*x, y, z/);
+  const dots = mesh([[0, 0, 0]], []).follow("arm");
+  assert.throws(() => ball(0.1).follow(dots), /follow: .*no faces/);
+});
+
+test("an empty shape cannot be a part of a model", () => {
+  const gap = mesh([], []);
+  assert.throws(() => partsOf(gap, "lid"), /lid.*no faces/);
+  assert.throws(() => partsOf({ case: { lid: gap } }, "kit"), /case.lid.*no faces/);
+  assert.throws(() => words.moving({ lid: gap }), /lid.*no faces/);
+});

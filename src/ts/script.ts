@@ -24,7 +24,7 @@ export function same(): Partial<Math> {
 export function partsOf(made: unknown, name: string): Part[] {
   if (made === undefined) throw new Error("The script exports nothing. End it with: export default { seat, legs }");
   if (made instanceof Moving) return made.still;
-  if (made instanceof Shape) return [{ name, shape: made, parts: [] }];
+  if (made instanceof Shape) return [shapedPart(name, made, name)];
   const carried = new Map<Part, string>();
   const parts = hung(within(made, "", carried), carried);
   const shaped = (all: Part[]): boolean => all.some((p) => p.shape || shaped(p.parts));
@@ -60,12 +60,17 @@ function hung(parts: Part[], carried: Map<Part, string>): Part[] {
   return left;
 }
 
+function shapedPart(name: string, shape: Shape, path: string): Part {
+  if (!shape.mesh.corners.length) throw new Error(`${path} has no faces. Give it a surface or leave it out of the model.`);
+  return { name, shape, parts: [] };
+}
+
 function within(from: unknown, place: string, carried: Map<Part, string>): Part[] {
   if (from instanceof Moving) throw new Error(`${place} is a moving model inside another one. Put all parts in one: export default moving({ … }, { bones, clips }).`);
   if (!from || typeof from !== "object") throw new Error(`${place || "The export"} is ${JSON.stringify(from)}, not a shape.`);
   return Object.entries(from).map(([name, value]) => {
     const part: Part = value instanceof Socket ? { name, place: { at: value.place, turn: value.turned }, parts: [] }
-      : value instanceof Shape ? { name, shape: value, parts: [] } : { name, parts: within(value, place ? `${place}.${name}` : name, carried) };
+      : value instanceof Shape ? shapedPart(name, value, place ? `${place}.${name}` : name) : { name, parts: within(value, place ? `${place}.${name}` : name, carried) };
     const by = value instanceof Socket ? value.carrier : value instanceof Shape ? carrierOf(value) : undefined;
     if (by !== undefined) carried.set(part, by);
     return part;

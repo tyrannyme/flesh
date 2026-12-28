@@ -346,6 +346,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
       const path = above + name;
       if (TAKEN.includes(name)) throw new Error(`moving: a part can't be named "${name}", because a clip has its own ${name}. Give it another name.`);
       if (x instanceof Shape) {
+        if (!x.mesh.corners.length) throw new Error(`moving: ${path} has no faces. Give it a surface or leave it out of the model.`);
         shapes.set(path, x);
         return { name, shape: new Shape({ ...x.mesh, layers: unpacked(x).bare }, x.origin), parts: [] };
       }

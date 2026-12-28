@@ -399,7 +399,12 @@ export class Shape {
   }
 
   #rides(on: Shape, root: (p: Point) => Point = (p) => p): Shape {
-    const at = this.points.flatMap((p) => root(p).map((x, a) => need("follow", "xyz"[a]!, x)));
+    if (!on.mesh.corners.length) throw new Error("follow: the shape to follow has no faces. Give it a surface or name a bone.");
+    const at = this.points.flatMap((p, v) => {
+      const r = root(p);
+      if (!Array.isArray(r) || r.length !== 3 || !r.every(Number.isFinite)) throw new Error(`follow: root at point ${v} is ${JSON.stringify(r)}. Return [x, y, z].`);
+      return r;
+    });
     const n = at.length / 3;
     const passed = on.mesh.layers.filter((l) => held(l) || carried(l.id)?.kind === "morph");
     if (!passed.length) throw new Error("follow: the shape to follow has no bones and no morphs of its own to hand on. Let both follow the same bone by its name.");
