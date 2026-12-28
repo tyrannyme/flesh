@@ -69,10 +69,21 @@ const SLOPE: f64 = 0.01
             let s = best[k]
             let (a, b) = if turned { (j, i) } else { (i, j) }
             out.i[slot] = out.i[slot] + 1
-            for x in [pieces[a].object, pieces[b].object, pieces[a].from[s.fa] - start[pieces[a].object], pieces[b].from[s.fb] - start[pieces[b].object], amount.0, if s.same { 1u64 } else { 0u64 }] { out.i.push(x.to_i32()) }
+            // A build keeps only the triangles worth testing. Their numbers in that shorter list
+            // do not index the original mesh. Report the actual materials and both pieces' sizes.
+            for k in [a, b] { out.i.push(pieces[k].object.to_i32()) }
+            for (k, f) in [(a, s.fa), (b, s.fb)] {
+                let which = if looks.whole { pieces[k].look[f] } else { pieces[k].from[f] - start[pieces[k].object] }
+                out.i.push(which.to_i32())
+            }
+            out.i.push(amount.0.to_i32())
+            out.i.push(if s.same { 1 } else { 0 })
             out.point(s.at)
             for x in [lesser(pieces[i].size[2], pieces[j].size[2]), s.turn, s.far] { out.f.push(x) }
-            if looks.whole { out.f.push(amount.1) }
+            if looks.whole {
+                out.f.push(amount.1)
+                for k in [a, b] { out.point(pieces[k].high.sub(pieces[k].low)) }
+            }
         }
     }
 }
@@ -272,8 +283,8 @@ pub fn read_flush(mut r: Reader, mut out: Block) {
     flush(r.mesh(), points, faces, painted, Looks { skins: move skins, paints: move paints, whole: true }, mut out)
 }
 
-/// Every place where two pieces of a model lie in one plane: the parts and a face of each, how many points of an even spread lie there and
-/// whether the colours are alike, then where, the size of the smaller piece, how far they lean apart and are apart, and the area.
+/// Every place where two pieces of a model lie in one plane: the parts and material of each, how many points of an even spread lie there and
+/// whether the colours are alike, then where, the size of the smaller piece, how far they lean apart and are apart, the area and both sizes.
 /// The model's radius comes first.
 @overflow(wrap) pub fn flush(m: Mesh, points: [u64], faces: [u64], painted: [bool], looks: Looks, mut out: Block) {
     let tri = m.triangles()

@@ -107,7 +107,7 @@ export function kitOf(parts: Part[]): Part[] | undefined {
 }
 
 /** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
-function faults(all: { name: string; shape: Shape }[], n: (x: number) => string): string[] {
+function faults(all: { name: string; shape: Shape }[], n: (x: number) => string, row: Flush[] = []): string[] {
   const { mesh } = join(...all.map((p) => p.shape));
   const ends: number[] = [];
   for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
@@ -131,13 +131,17 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   }
   more(air, "groups hang in the air");
 
+  // A kit also has to pass as one file. Give the larger offset once if both looks found the pair.
+  const pairs = new Map(row.map((p) => [pair(p), p]));
+  for (const p of flush(all, mesh)) if (!pairs.has(pair(p))) pairs.set(pair(p), p);
   more(
-    // The lights on an eye lie on its ball, as they should.
-    flush(all, mesh).filter((p) => p.a !== p.b || !onEye(all.find((o) => o.name === p.a)!.shape, p.at)).map((p) => {
-      const who = p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`;
-      const how = p.lean < 0.5 ? "lie in one plane" : `lie nearly in one plane, ${+p.lean.toFixed(1)}° apart,`;
+    [...pairs.values()].filter((p) => p.a !== p.b || !onEye(all.find((o) => o.name === p.a)!.shape, p.at)).map((p) => {
+      const gap = p.gap < 1e-5 ? "" : `${+(p.gap * 1000).toFixed(2)} mm`;
+      const angle = p.lean < 0.01 ? "" : `${+p.lean.toFixed(2)}°`;
+      const apart = [gap, angle].filter(Boolean).join(" and ");
+      const how = apart ? `lie nearly in one plane, ${apart} apart,` : "lie in one plane";
       const by = Math.max(p.half / 400, 0.0005);
-      return `${who} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${+by.toFixed(by < 0.01 ? 4 : 3)} m or more in or out${p.lean < 0.5 ? "" : ", or let it end steeper there: a stroke of ink sinks its ends in"}.`;
+      return `${piecesOf(p)} ${how} in two colours or materials at ${place(p.at)}, which flickers in a game. Move one ${+by.toFixed(by < 0.01 ? 4 : 3)} m or more in or out${p.lean < 0.5 ? "" : ", or let it end steeper there"}.`;
     }),
     "pairs lie in one plane",
   );
@@ -167,14 +171,11 @@ function onEye({ mesh: { co, layers } }: Shape, at: readonly number[]): boolean 
 }
 
 /** Two parts, or two pieces of one, that share a plane where it shows, in two colours. */
-interface Flush { a: string; b: string; points: number; area: number; most: number; at: readonly number[]; lean: number; half: number }
+interface Flush { a: string; b: string; points: number; area: number; most: number; at: readonly number[]; lean: number; half: number; gap: number; sizes: number[][] }
 
-/** What the triangle with this number is made of, where each face is cut into triangles in turn. */
-function materialAt({ starts, layers }: Mesh, triangle: number): Material {
-  let face = 0;
-  for (let left = triangle; (left -= starts[face + 1]! - starts[face]! - 2) >= 0; ) face++;
-  return materials[layers.find((l) => l.id === MATERIAL)?.data[face] ?? 0]!;
-}
+const pair = (p: Flush) => `${p.a}\n${p.b}`;
+const piecesOf = (p: Flush) => p.a !== p.b ? `${p.a} and ${p.b}` :
+  `Two pieces of ${p.a} (${p.sizes.map((size) => size.map((x) => metres(x, Math.max(...size))).join(" × ") + " m").join(" and ")})`;
 
 /** Every two parts that flicker against each other, the worst first. The kernel's rule is that of CatKit's checks. */
 function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
@@ -200,21 +201,20 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
     const pairs = new Map<string, Flush>();
     for (let k = r.int(); k > 0; k--) {
       const [a, b] = [r.int(), r.int()];
-      const of = [a, b].map((o) => materialAt(all[o]!.shape.mesh, r.int()));
+      const [first, second] = [r.int(), r.int()];
       const [points, same] = [r.int(), r.int()];
       const at = [r.num(), r.num(), r.num()];
       r.num();
-      const lean = r.num();
-      r.num();
-      const area = r.num();
+      const [lean, gap, area] = [r.num(), r.num(), r.num()];
+      const sizes = [[r.num(), r.num(), r.num()], [r.num(), r.num(), r.num()]];
       // Sheets of one picture of tufts or leaves cross all the time, and nobody sees which of two is in front.
-      if (same || (of[0] === of[1] && of[0]!.cut)) continue;
+      if (same || (first === second && materials[first]!.cut && a === b)) continue;
       const names = [all[a]!.name, all[b]!.name].sort() as [string, string];
-      const known = pairs.get(names.join("\n")) ?? { a: names[0], b: names[1], points: 0, area: 0, most: -1, at, lean, half };
+      const known = pairs.get(names.join("\n")) ?? { a: names[0], b: names[1], points: 0, area: 0, most: -1, at, lean, half, gap, sizes };
       pairs.set(names.join("\n"), known);
       known.points += points;
       known.area += area;
-      if (area > known.most) Object.assign(known, { most: area, at, lean });
+      if (area > known.most) Object.assign(known, { most: area, at, lean, gap, sizes });
     }
     // Fewer than three points, or less area than three of them stand for, is a sliver along an edge. Where the two lean, CatKit's checks
     // sample the finished file a little differently and may find one more, so two are enough.
@@ -315,7 +315,14 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
       if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
     }
   // Each piece of a kit stands by itself, and what is a gap in it follows its own size, not that of the whole row.
-  notes.push(...(kit ? kit.map((p) => forms([p])) : [all]).flatMap((each) => faults(each, n)), ...cardNotes(all, Math.hypot(...size), n));
+  if (kit) {
+    const groups = kit.map((p) => forms([p]));
+    // A row with one solid per part cannot flicker. The gap between parts exceeds the depth tolerance.
+    const row = groups.some((g) => g.length > 1) || facts.some((f) => f.pieces > 1)
+      ? flush(all, join(...all.map((p) => p.shape)).mesh).filter((p) => p.points >= 3) : [];
+    for (const group of groups) notes.push(...faults(group, n, row.filter((p) => group.some((q) => q.name === p.a))));
+  } else notes.push(...faults(all, n));
+  notes.push(...cardNotes(all, Math.hypot(...size), n));
   const ideas: string[] = kit ? ["The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps."] : [];
   const used = new Set<Material>();
   for (const { name, shape } of all) {
@@ -445,13 +452,12 @@ export function strays(motion: Moving): string[] {
     if (goes !== undefined && Math.abs(goes - speed!) > 0.1 * Math.max(goes, speed!))
       said.push(`In the clip ${name}, the feet go over the ground at ${+goes.toPrecision(2)} m/s while they stand on it, and its speed is ${speed}. In a game that moves it at ${speed} m/s they slide. Write speed: ${+goes.toPrecision(2)}, or make the steps ${goes < speed! ? "longer" : "shorter"}.`);
     // Feathers and folds that lie apart at rest can press together in a pose. What lasts flickers, what brushes past in one moment doesn't.
-    const pair = (p: Flush) => `${p.a}\n${p.b}`;
     const first = lain(moments[0]!);
     const later = first.length ? new Set(lain(moments[LOOKS / 2]!).map(pair)) : undefined;
     const lasting = first.filter((p) => later!.has(pair(p)));
     if (lasting.length) still ??= new Set(lain(rest).map(pair));
     for (const p of lasting.filter((p) => !still!.has(pair(p))).slice(0, 3))
-      said.push(`In the clip ${name}, ${p.a === p.b ? `two pieces of ${p.a}` : `${p.a} and ${p.b}`} press into one plane in two colours or materials, around ${p.at.map((x) => metres(x, size)).join(", ")}, which flickers in a game. Lay them further apart, or let both follow one bone.`);
+      said.push(`In the clip ${name}, ${piecesOf(p).replace(/^Two pieces of /, "two pieces of ")} press into one plane in two colours or materials, around ${p.at.map((x) => metres(x, size)).join(", ")}, which flickers in a game. Lay them further apart, or let both follow one bone.`);
     const deep = through(moments, tucks);
     const idle = tucks.filter((t) => !deep.some((d) => d.tucked === t));
     if (idle.length) said.push(`In the clip ${name}, tucks names ${list(idle)}, and ${idle.length > 1 ? "they go" : "it goes"} into nothing. Leave ${idle.length > 1 ? "them" : "it"} out.`);

@@ -20,7 +20,7 @@ priv fn flat_on(parts: [Mesh], looks: [u64]) -> (u64, f64) {
     for k in 0..out.i[0].to_u64() {
         if out.i[k * 6 + 6] != 0 { continue }
         n += out.i[k * 6 + 5].to_u64()
-        area = area + out.f[k * 7 + 7]
+        area = area + out.f[k * 13 + 7]
     }
     (n, area)
 }

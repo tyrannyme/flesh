@@ -8,7 +8,7 @@ import { facts, round } from "../src/ts/facts.ts";
 import { glb } from "../src/ts/glb.ts";
 import { load } from "../src/ts/kernel.ts";
 import { png } from "../src/ts/png.ts";
-import { box, join, type Shape } from "../src/ts/shape.ts";
+import { box, join, material, type Shape } from "../src/ts/shape.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
@@ -160,4 +160,26 @@ test("a build says what the facts would have CatKit refuse, and nothing of slive
     const said = check(parts).notes.filter((n) => n.includes("flickers"));
     assert.deepEqual([refused, said.length], [bad, bad ? 1 : 0], `${name}: ${said}`);
   }
+});
+
+test("a row finds faces 5 mm apart by the size of the file and names both joined pieces", () => {
+  const row = (gap: number, far: number) => {
+    const body = box(1, 1, 1).stand().color("#b33");
+    const badge = box(0.4, 0.3, 0.2).at(0, 0.5, 0.4 + gap).color("#33b");
+    const parts = [{ name: "sign", shape: join(body, badge), parts: [] }, { name: "post", shape: body.right(far), parts: [] }];
+    const refused = facts(glb("row", parts).bytes).overlaps!.some((o) => !o.sameColor && o.samples >= 3);
+    const said = check(parts).notes.filter((n) => n.includes("flickers"));
+    assert.equal(said.length, Number(refused), String(said));
+    return said.join();
+  };
+  assert.match(row(0.005, 24), /sign .*0.4 × 0.3 × 0.2 m.*5 mm apart.*at .*Move one/);
+  assert.match(row(0, 24), /sign .*1 × 1 × 1 m.*lie in one plane/);
+  assert.equal(row(0.005, 3), "");
+  assert.equal(row(0.009, 24), "");
+});
+
+test("the material on an earlier piece cannot hide a later overlap", () => {
+  const leaf = box(0.1, 0.1, 0.1).right(1).of(material("patch", "#fff", { cut: true }));
+  const part = join(leaf, leaf.right(1), box(1, 1, 1).color("#e11"), box(0.4, 0.4, 0.4).front(0.3).color("#11e"));
+  assert.match(check([{ name: "board", shape: part, parts: [] }]).notes.join(), /board .*flickers/);
 });
