@@ -400,6 +400,8 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
 - `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides, over the ground the model stands on: a foot that hangs in the air has its shadow apart from it.
   `--at wave --close handR` follows a hand or a face through the six, and `--from right` looks at them from there.
   Every run looks at moments of each clip, too, and says what sinks into the ground, what comes off the rest, which limb goes through another part, and which comes out through its own sleeve.
+- What it says and you meant, say in the clip. `fly: { air: true, … }` leaves the ground out of a clip that flies, swims or falls. `sit: { tucks: ["LegL", "LegR"], … }` names the bones or
+  parts that go into the rest of the figure on purpose, with all that hangs on them. Everything else is still checked.
 - Look at the six moments as someone who doesn't know the clip's name: would they say what happens? A sneeze opens the mouth, and a face and hands act along
   with the body. In a machine follow the force: whatever drives something is joined to it, at every moment.
 

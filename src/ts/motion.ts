@@ -45,7 +45,7 @@ export type Unnatural = string | { [bone: string]: string | { from?: number; to?
 /** Seconds, and the pose at each. */
 export type Keys = { [seconds: number]: Pose };
 /** A list is spread evenly over the `seconds` of the clip. In one that loops, the first pose follows the last. */
-export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatural | Aim | { [seconds: number]: Aim } | Extras | boolean | number | string | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames; unnatural?: Unnatural;
+export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatural | Aim | { [seconds: number]: Aim } | Extras | readonly string[] | boolean | number | string | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames; unnatural?: Unnatural;
   /** What every `eye` of the model looks at: a place, a bone or part by name, or "ahead". Or that for each second. */
   look?: Aim | { [seconds: number]: Aim };
   /** What the face does: morphs by name, for every part that has them. So skin, eyes, lashes, brows and teeth go together:
@@ -53,6 +53,10 @@ export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatur
   mood?: Keys | readonly Pose[];
   /** How fast it goes over the ground, in metres a second, for a walk or a run in place. The file says it, and the feet are checked against it. */
   speed?: number | Keys;
+  /** True for a clip that flies, swims or falls on purpose: the build then leaves the ground out of it. */
+  air?: boolean | Keys;
+  /** Bones or parts that go into the rest of the figure on purpose, with all that hangs on them: the legs of a hen that sits. */
+  tucks?: string | readonly string[] | Keys;
   /** The one of `layers` whose bones it moves. A game can then play it together with a clip of another layer. */
   layer?: string | Keys;
   /** What else a game wants to know of the clip, written into the file as it is: `extras: { throws: 0.36 }`. */
@@ -207,6 +211,10 @@ export class Moving {
   went = new Map<string, string>();
   /** The parts and groups that fly free on purpose. */
   loose: readonly string[] = [];
+  /** The clips that leave the ground on purpose. */
+  air = new Set<string>();
+  /** What each clip tucks into the figure on purpose. */
+  tucks = new Map<string, readonly string[]>();
 }
 
 /** A shape with its morphs on by these amounts. */
@@ -469,6 +477,13 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = 
   }
   out.loose = [loose].flat();
   for (const name of out.loose) if (!shapes.has(name) && !groups.has(name)) throw new Error(`moving: loose names "${name}", which is no part. The parts are ${list([...shapes.keys(), ...groups])}.`);
+  for (const { name, moves } of script) {
+    if (moves.air === true) out.air.add(name);
+    const tucks = tucked(moves.tucks);
+    if (!tucks) continue;
+    for (const t of tucks) if (!joints.some((j) => j.name === t) && !shapes.has(t) && !groups.has(t)) throw new Error(`moving: tucks in the clip ${name} names "${t}", which is no part${joints.length ? ` and no bone. The bones are ${list(joints.map((j) => j.name))}` : ""}. The parts are ${list([...shapes.keys(), ...groups])}.`);
+    out.tucks.set(name, tucks);
+  }
   sound(out, joints, worn(shapes, held, joints), [{ says: unnatural }, ...Object.entries(clips).map(([clip, c]) => ({ clip, says: c.unnatural }))]);
   uncover(out);
   return out;
@@ -688,6 +703,9 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[]): Map
 interface Thing { path: string; morphs: string[]; still: "skin" | "group" | undefined; rest: Point; in: Turn; own: Turn; bone?: boolean }
 interface Does { thing: Thing; at: number[]; poses: Pose[] }
 
+/** The names a clip tucks away, or nothing where `tucks` is a part of that name with its keys. */
+const tucked = (x: unknown): readonly string[] | undefined => (typeof x === "string" ? [x] : Array.isArray(x) && x.every((t) => typeof t === "string") ? x : undefined);
+
 /** What a clip says, checked: which things it moves, and their keys in order. */
 function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints: Joint[], shapes: Map<string, Shape>): Does[] {
   if (!moves || typeof moves !== "object") throw new Error(`moving: the clip ${clip} is ${JSON.stringify(moves)}. Write ${clip}: { arm: { 0: {}, 0.5: { turn: [0, 0, 60] } } }.`);
@@ -697,7 +715,7 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
   if (typeof moves.speed !== "object" && moves.speed !== undefined && !(typeof moves.speed === "number" && moves.speed >= 0 && Number.isFinite(moves.speed))) throw new Error(`moving: speed in the clip ${clip} is ${JSON.stringify(moves.speed)}. Say how fast it goes over the ground, in metres a second: speed: 3.5.`);
   const joint = new Map(joints.map((j): [string, Thing] => [j.name, { path: j.name, morphs: [], still: undefined, rest: j.on < 0 ? j.from : (j.from.map((x, a) => x - joints[j.on]!.from[a]!) as unknown as Point), in: joints[j.on]?.rest ?? STILL, own: j.rest, bone: true }]));
   const found = new Set<Thing>();
-  return [...Object.entries(moves).filter(([k, x]) => !TAKEN.includes(k) && !(k === "speed" && typeof x !== "object") && !(k === "layer" && typeof x !== "object") && !(k === "extras" && extrasOf(clip, x))), ...Object.entries(framed(clip, moves)), ...Object.entries(felt(clip, moves, things))].map(([name, keys]) => {
+  return [...Object.entries(moves).filter(([k, x]) => !TAKEN.includes(k) && !(k === "speed" && typeof x !== "object") && !(k === "air" && typeof x === "boolean") && !(k === "tucks" && tucked(x)) && !(k === "layer" && typeof x !== "object") && !(k === "extras" && extrasOf(clip, x))), ...Object.entries(framed(clip, moves)), ...Object.entries(felt(clip, moves, things))].map(([name, keys]) => {
     const same = [...things.values()].filter((t) => t.path.endsWith(`.${name}`));
     if (!joint.has(name) && !things.has(name) && same.length > 1) throw new Error(`moving: the clip ${clip} moves "${name}", but ${same.length} parts have that name. Say which: ${list(same.map((t) => `"${t.path}"`))}.`);
     // A part may be named as the bone that moves it. A morph is the part's then, and all else the bone's.

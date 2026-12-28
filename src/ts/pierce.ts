@@ -5,10 +5,10 @@ import { join, type Point, type Shape } from "./shape.ts";
 
 type Named = { name: string; shape: Shape }[];
 /** What went into what, or out through what covered it, how far, at which of the moments, and where. */
-interface Deep { a: string; b: string; out: boolean; thigh: boolean; by: number; k: number; at: Point }
+interface Deep { a: string; b: string; out: boolean; thigh: boolean; by: number; k: number; at: Point; tucked?: string }
 
 /** Finds what goes through what while bones move a figure: gives the function that looks at the moments of a clip. */
-export function piercing(motion: Moving, rest: Named, size: number): (moments: Named[]) => Deep[] {
+export function piercing(motion: Moving, rest: Named, size: number): (moments: Named[], tucks?: readonly string[]) => Deep[] {
   const bones = motion.skeletons[0]?.bones ?? [];
   // Points of one part that follow one bone most are a group. A bone is known by its path, so how far it is from another shows.
   const groups: { part: string; bone: string; low?: true }[] = [];
@@ -65,7 +65,9 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
   const under = groups.flatMap((g) => groups.map((h) => (g.low && g.part !== h.part && !held(h.part).includes(g.bone) && held(h.part).some((above) => above && g.bone.startsWith(`${above}.`)) ? 1 : 0)));
   if (!may.includes(1) && !wears.includes(1) && !under.includes(1)) return () => [];
   const { mesh } = join(...rest.map((p) => p.shape));
-  return (moments) => {
+  // What a clip tucks away goes with all that hangs on it.
+  const tuck = (g: (typeof groups)[number], tucks: readonly string[]) => tucks.find((t) => g.part === t || g.part.startsWith(`${t}.`) || g.bone.split(".").includes(t));
+  return (moments, tucks = []) => {
     const places = moments.flatMap((now) => now.map((p) => p.shape.mesh.co));
     const all = new Float64Array(places.reduce((n, p) => n + p.length, 0));
     places.reduce((at, p) => (all.set(p, at), at + p.length), 0);
@@ -86,9 +88,10 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
       const last = (path: string) => path.slice(path.lastIndexOf(".") + 1);
       const [a, b] = [`${g.part}${same ? ` at ${last(g.bone)}` : ""}`, same ? `itself at ${last(h.bone)}` : h.part];
       const out = i[k * 4] === 1;
-      const key = [String(out), ...[g.part, h.part].sort()].join("\n");
+      const tucked = out ? undefined : tuck(g, tucks) ?? tuck(h, tucks);
+      const key = [String(out), tucked ?? "", ...[g.part, h.part].sort()].join("\n");
       const by = f[k * 4]!;
-      if (by > (found.get(key)?.by ?? 0)) found.set(key, { a, b, out, thigh: under[i[k * 4 + 1]! * groups.length + i[k * 4 + 2]!] === 1, by, k: i[k * 4 + 3]!, at: [f[k * 4 + 1]!, f[k * 4 + 2]!, f[k * 4 + 3]!] });
+      if (by > (found.get(key)?.by ?? 0)) found.set(key, { a, b, out, thigh: under[i[k * 4 + 1]! * groups.length + i[k * 4 + 2]!] === 1, by, k: i[k * 4 + 3]!, at: [f[k * 4 + 1]!, f[k * 4 + 2]!, f[k * 4 + 3]!], ...(tucked !== undefined && { tucked }) });
     }
     return [...found.values()].sort((x, y) => y.by - x.by);
   };

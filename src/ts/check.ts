@@ -322,6 +322,7 @@ export function strays(motion: Moving): string[] {
   let still: Set<string> | undefined;
   for (const { name, speed } of motion.clips) {
     const long = motion.long(name);
+    const [air, tucks] = [motion.air.has(name), motion.tucks.get(name) ?? []];
     const low = new Map<string, { by: number; at: number }>();
     const off = new Map<string, { by: number; at: number; from: string }>();
     const moments: { name: string; shape: Shape }[][] = [];
@@ -331,13 +332,13 @@ export function strays(motion: Moving): string[] {
       moments.push(now);
       now.forEach(({ name: part, shape }, i) => {
         const by = Math.min(0, rest[i]!.shape.bounds.low[1]) - shape.bounds.low[1];
-        if (by > size * 0.01 && by > (low.get(part)?.by ?? 0)) low.set(part, { by, at });
+        if (!air && by > size * 0.01 && by > (low.get(part)?.by ?? 0)) low.set(part, { by, at });
       });
       for (const { part, from, gap } of apart(now)) if (gap > size * 0.01 && !before.has(part) && gap > (off.get(part)?.by ?? 0)) off.set(part, { by: gap, at, from });
     }
     const over = Math.min(...moments.flat().map((p) => p.shape.bounds.low[1])) - (stands ?? Infinity);
-    if (over > size * 0.02)
-      said.push(`In the clip ${name}, nothing ever touches the ground: the lowest point stays ${n(over)} above it. Lower the body by that, or stretch the legs down to the ground. If it should hang in the air, leave it.`);
+    if (!air && over > size * 0.02)
+      said.push(`In the clip ${name}, nothing ever touches the ground: the lowest point stays ${n(over)} above it. Lower the body by that, or stretch the legs down to the ground. If it should hang in the air, write air: true in the clip.`);
     const worst = <T extends { by: number }>(all: Map<string, T>) => [...all.values()].reduce((a, b) => (b.by > a.by ? b : a));
     if (low.size) {
       const { by, at } = worst(low);
@@ -350,13 +351,13 @@ export function strays(motion: Moving): string[] {
     for (const { part, by, k, at } of drawn(rest, moments, size).slice(0, 3))
       said.push(`In the clip ${name}, the skin of ${rest[part]!.name} is drawn out by ${n(by)} into a point at ${+((long * k) / LOOKS).toFixed(2)} s, around ${at.map((x) => metres(x, size)).join(", ")}: neighbours there follow different bones. If .follow(f) shares its points out, leave that away, and each point follows the bones near it, or let the shares change more slowly there.`);
     const posed = (at: number) => bound(forms(motion.at(name, at)));
-    const hung = stands === undefined ? undefined : hanging(motion, name, moments, stands, size, posed);
+    const hung = air || stands === undefined ? undefined : hanging(motion, name, moments, stands, size, posed);
     if (hung)
       said.push(`In the clip ${name}, nothing touches the ground from ${+hung.from.toFixed(2)} to ${+hung.to.toFixed(2)} s, and it hangs ${n(hung.by)} above it: too long for a step, too low for a jump. Keep what carries the weight on the ground until the next thing has landed: lower the body by that, or hold the feet with reach().`);
-    const slid = stands === undefined ? undefined : sliding(motion, name, moments, stands, size, posed);
+    const slid = air || stands === undefined ? undefined : sliding(motion, name, moments, stands, size, posed);
     if (slid)
       said.push(`In the clip ${name}, ${slid.part} slides ${n(slid.by)} over the ground from ${+slid.from.toFixed(2)} to ${+slid.to.toFixed(2)} s while it stands on it. A foot that carries weight stays where it is, or lifts and steps. If it should slide, leave it.`);
-    const goes = stands === undefined || speed === undefined ? undefined : pace(motion, name, moments, stands, size);
+    const goes = air || stands === undefined || speed === undefined ? undefined : pace(motion, name, moments, stands, size);
     if (goes !== undefined && Math.abs(goes - speed!) > 0.1 * Math.max(goes, speed!))
       said.push(`In the clip ${name}, the feet go over the ground at ${+goes.toPrecision(2)} m/s while they stand on it, and its speed is ${speed}. In a game that moves it at ${speed} m/s they slide. Write speed: ${+goes.toPrecision(2)}, or make the steps ${goes < speed! ? "longer" : "shorter"}.`);
     // Feathers and folds that lie apart at rest can press together in a pose. What lasts flickers, what brushes past in one moment doesn't.
@@ -367,11 +368,14 @@ export function strays(motion: Moving): string[] {
     if (lasting.length) still ??= new Set(lain(rest).map(pair));
     for (const p of lasting.filter((p) => !still!.has(pair(p))).slice(0, 3))
       said.push(`In the clip ${name}, ${p.a === p.b ? `two pieces of ${p.a}` : `${p.a} and ${p.b}`} press into one plane in two colours or materials, around ${p.at.map((x) => metres(x, size)).join(", ")}, which flickers in a game. Lay them further apart, or let both follow one bone.`);
-    for (const { a, b, out, thigh, by, k, at } of through(moments).slice(0, 3)) {
+    const deep = through(moments, tucks);
+    const idle = tucks.filter((t) => !deep.some((d) => d.tucked === t));
+    if (idle.length) said.push(`In the clip ${name}, tucks names ${list(idle)}, and ${idle.length > 1 ? "they go" : "it goes"} into nothing. Leave ${idle.length > 1 ? "them" : "it"} out.`);
+    for (const { a, b, out, thigh, by, k, at } of deep.filter((d) => d.tucked === undefined).slice(0, 3)) {
       const [when, where] = [+((long * k) / LOOKS).toFixed(2), at.map((x) => metres(x, size)).join(", ")];
       said.push(out
         ? `In the clip ${name}, ${a} comes ${n(by)} out through ${b} at ${when} s, around ${where}. ${thigh ? `Let ${b} go with the thighs too: name both their bones in its .follow([…]), beside its own. Or make it wider there.` : `Give both the same bones with .follow([…]), make ${a} slimmer there, or leave out what nobody sees.`}`
-        : `In the clip ${name}, ${a} goes ${n(by)} into ${b} at ${when} s, around ${where}. Hold the limb further off, or make one of them slimmer there.`);
+        : `In the clip ${name}, ${a} goes ${n(by)} into ${b} at ${when} s, around ${where}. Hold the limb further off, or make one of them slimmer there. If it should be tucked away there, name its bone in the clip: tucks: ["…"].`);
     }
   }
   return said;

@@ -87,14 +87,19 @@ test("eyes look at a hand wherever it goes, jump there, and still blink", () => 
 test("an arm that goes through the body in a clip is told, and one that hangs beside it is not", () => {
   const bones = person(1.7);
   const along = Array.from({ length: 10 }, (_, k): Point => [0.12 + 0.06 * k, 1.36, 0]);
-  const model = (turn: Point) => moving(
+  const model = (turn: Point, tucks?: string | string[]) => moving(
     { body: tube([[0, 0.8, 0], [0, 1, 0], [0, 1.2, 0], [0, 1.45, 0]], 0.11, 20).follow(["Hips", "Spine", "Chest"]), sleeve: tube(along, 0.05, 12).follow(["LeftUpperArm", "LeftLowerArm"]) },
-    { bones, clips: { down: { LeftUpperArm: { 0: {}, 1: { turn } } } } },
+    { bones, clips: { down: { ...(tucks && { tucks }), LeftUpperArm: { 0: {}, 1: { turn } } } } },
   );
   const bad = strays(model([0, 0, -115])).filter((s) => s.includes(" into "));
   assert.equal(bad.length, 1);
   assert.match(bad[0]!, /^In the clip down, (sleeve goes .* into body|body goes .* into sleeve) at/);
   assert.deepEqual(strays(model([0, 0, -75])).filter((s) => s.includes(" into ")), []);
+  // What a clip tucks away on purpose is not told, nor what hangs on it. A tuck of what goes into nothing is.
+  for (const tucks of ["LeftUpperArm", ["LeftShoulder"], "sleeve"]) assert.deepEqual(strays(model([0, 0, -115], tucks)).filter((s) => s.includes(" into ")), []);
+  assert.equal(strays(model([0, 0, -115], "LeftFoot")).filter((s) => s.includes(" into ")).length, 2);
+  assert.match(strays(model([0, 0, -75], ["LeftUpperArm"])).join(), /tucks names LeftUpperArm, and it goes into nothing/);
+  assert.throws(() => model([0, 0, -75], "Wing"), /tucks in the clip down names "Wing", which is no part and no bone/);
 });
 
 test("a person of three heads has a big head, a low waist and arms clear of the body, and places of your own win", () => {

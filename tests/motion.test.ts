@@ -145,6 +145,10 @@ test("a clip that sinks a part or pulls one off says so, and a hop does not", ()
   const up = { 0: { move: [0, 0.3, 0] as const } };
   assert.match(said({ body: up, arm: up, foot: up }).join(), /nothing ever touches the ground: the lowest point stays 0\.3 m above it/);
   assert.deepEqual(strays(moving({ body: body.up(1) }, { clips: { fly: { body: up } } })), []);
+  // A clip that is said to fly may leave the ground and sink below it.
+  assert.deepEqual(said({ air: true, body: up, arm: up, foot: up }), []);
+  assert.deepEqual(said({ air: true, foot: there(0, -0.08) }), []);
+  assert.deepEqual(said({ air: true, arm: there(0.3, 0) }), ["In the clip clip, arm comes off body, by 0.2 m at 0.5 s."]);
   // What is said to fly free may, and nothing else.
   const free = (loose: string) => strays(moving({ body, arm: { left: arm }, foot }, { loose, clips: { clip: { left: there(0.3, 0), foot: there(0, -0.08) } } }));
   assert.deepEqual(free("arm"), ["In the clip clip, foot goes 0.08 m into the ground, at 0.5 s."]);
