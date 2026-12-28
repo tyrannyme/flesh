@@ -14,10 +14,17 @@ for (const flag of ["--only", "--at", "--from", "--beside"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
-const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help");
+const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version");
 if (stray) {
-  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside and --facts. For another view, --from front,left,above.`);
+  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --facts and --version. For another view, --from front,left,above.`);
   process.exit(1);
+}
+if (args.includes("--version")) {
+  const read = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../${name}`, import.meta.url), "utf8")) as Record<string, string>;
+  // tools/install.ts leaves this beside a copy it installed.
+  const { commit, date } = fs.existsSync(new URL("../../installed.json", import.meta.url)) ? read("installed.json") : {};
+  console.log(`flesh ${read("package.json")["version"]}  ${commit ? `commit ${commit}, ${date}` : "a working copy"}`);
+  process.exit(0);
 }
 const file = args.find((a) => !a.startsWith("-"));
 if (!file || args.includes("--help")) {
@@ -26,9 +33,10 @@ if (!file || args.includes("--help")) {
   flesh chair.ts     writes chair.glb, and chair.png with the model from four sides
   flesh old.glb      shows and measures a finished model. Its picture goes into the folder you are in
   flesh old.glb --facts  what CatKit's automatic checks need to know of a finished model, as JSON
-  flesh guide        every word a script can use
+  flesh guide        how to make a model, and every word a script can use. Read it before the first one
   flesh guide moving how to move a Blender script
   flesh guide chair  a script to learn from. There are chair, bevels and gardener, a figure that moves
+  flesh --version    which engine this is: another one may make other bytes from the same script
 
   --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
                        say it again for each place you want to see: one run shows them all

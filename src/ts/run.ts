@@ -15,8 +15,10 @@ registerHooks({
   resolve(name, context, next) {
     if (name === "flesh") return { url: words, shortCircuit: true };
     const found = next(name, context);
-    // A script's own files are read again on every run; the engine's are not.
-    return within && found.url.startsWith(within) && !found.url.startsWith(engine) ? { ...found, url: `${found.url.split("?")[0]}?run=${turn}` } : found;
+    if (!within || !found.url.startsWith("file:") || found.url.startsWith(engine)) return found;
+    // A script's own files are read again on every run; the engine's are not. And a script imports, whatever the project around it says its files are.
+    const plain = found.url.split("?")[0]!;
+    return { ...found, ...(found.url.startsWith(within) ? { url: `${plain}?run=${turn}` } : {}), ...(plain.endsWith(".ts") ? { format: "module-typescript" } : {}) };
   },
 });
 
