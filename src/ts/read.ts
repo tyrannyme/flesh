@@ -15,8 +15,10 @@ export interface Model {
  * others off. */
 export interface Stance { clip?: number; at?: number; morph?: string }
 
+type Pose = Stance | ((document: any) => Stance);
+
 /** A binary glTF file as parts that stand still. Their shapes hold where they are in the model. */
-export const read = (file: Uint8Array, stance: Stance = {}): Part[] => unpack(file, true, stance).parts;
+export const read = (file: Uint8Array, stance: Pose = {}): Part[] => unpack(file, true, stance).parts;
 
 /** The words of a clip that only a game knows. */
 const others = ({ loop: _l, speed: _s, layer: _y, ...extras }: Record<string, never> = {}) => (Object.keys(extras).length ? { extras } : {});
@@ -118,11 +120,12 @@ const unit = (v: number[]): number[] => {
   return v.map((x) => x / long);
 };
 
-function opened(file: Uint8Array, stance: Stance = {}): Opened {
+function opened(file: Uint8Array, choice: Pose = {}): Opened {
   const head = new DataView(file.buffer, file.byteOffset, file.byteLength);
   if (file.length < 20 || head.getUint32(0, true) !== 0x46546c67) throw new Error("This is not a GLB file.");
   const size = head.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(file.subarray(20, 20 + size)));
+  const stance = typeof choice === "function" ? choice(json) : choice;
   const data = file.subarray(28 + size);
   const view = (at: number) => {
     const v = json.bufferViews[at];
@@ -227,7 +230,7 @@ function move(a: Float64Array, i: number, m: Matrix, all = 1, one = 1): void {
 /** The place a node gives itself. */
 const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
 
-function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
+function unpack(file: Uint8Array, still: boolean, stance: Pose = {}): Model {
   const { json, view, numbers, roots, stands, holds, morphed, pose: posed, pull: pulled } = opened(file, stance);
   const kept = new Map<string, Texture>();
   const texture = (t: { index: number } | undefined, what: string): { [k: string]: Texture } => {
@@ -336,6 +339,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
       });
       for (let t = 0; t + 2 < order.length; t += 3) {
         const three = [order[t]!, order[t + 1]!, order[t + 2]!];
+        if (three.some((i) => place[i] === undefined)) throw new Error(`Mesh "${json.meshes[at].name ?? at}" has a triangle with a missing point. Check the indices and export again.`);
         if (new Set(three.map((i) => place[i]!)).size < 3) continue;
         mats.push(look);
         for (const i of three) {
@@ -374,6 +378,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
   }
   const skeletons: Skeleton[] = (still ? [] : json.skins ?? []).map((s: any, at: number) => ({ name: s.name ?? `Skeleton ${at}`, bones: s.joints.map((j: number) => names[j]) }));
 
+  const editing = typeof stance === "function";
   const node = (at: number): Part => {
     const n = json.nodes[at];
     const from = holds.get(at) ?? at;
@@ -381,7 +386,12 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
     const skin = json.skins?.[n.skin];
     const made = mesh === undefined ? undefined : shape(mesh, skin, still ? morphed(from) : []);
     const parts: Part[] = (n.children ?? []).filter((c: number) => c !== holds.get(at)).map(node);
-    if (still) return { name: names[at]!, ...(made && { shape: skin ? made : made.matrix(stands[from]!) }), parts };
+    if (still) {
+      const shape = skin ? made : made?.matrix(stands[from]!);
+      // A packed mesh sits on a grid of its own. The hinge belongs to the node above it.
+      const m = stands[at]!;
+      return { name: names[at]!, ...(shape && { shape: editing && from !== at ? shape.pivot(m[3]!, m[7]!, m[11]!) : shape }), parts };
+    }
     const targets: string[] = Array.from({ length: json.meshes?.[mesh]?.primitives[0]?.targets?.length ?? 0 }, (_, k) => json.meshes[mesh].extras?.targetNames?.[k] ?? `Morph ${k}`);
     return { name: names[at]!, ...(made && { shape: from === at ? made : made.matrix(placed(own(json.nodes[from]))) }), parts, ...(skin ? { skeleton: skeletons[n.skin]!.name } : { place: own(n) }), ...(targets.length ? { morphs: targets } : {}) };
   };

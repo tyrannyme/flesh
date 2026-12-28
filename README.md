@@ -107,7 +107,7 @@ For types in your editor, put this in the `tsconfig.json` beside your scripts, w
 - **Changing them:** union, cut and overlap, rounded and cut edges, soft blends as in clay, subdivision, remeshing, decimation, bending by any function you write.
 - **Surfaces:** one word for wood, stone, metal, leather, cloth, glaze, skin, bark and leaves. `finish` paints the whole model into one picture, with grain, soft shade and as much wear as you say. You can also paint by place, in code. `psx` paints a model as an old console showed it, in one small picture with hard pixels.
 - **Movement:** bones, weights, morphs and clips. Hands and limbs that know how a body bends.
-- **Files:** GLB with textures, skeletons and clips, named parts, and named empty places for a game to put things.
+- **Files:** GLB with textures, skeletons and clips, named parts, and named empty places for a game to put things. A script can take the shapes of a finished GLB in one pose and change them.
 
 [The guide](docs/guide.md) has all of it. [How it works](docs/how-it-works.md) says what happens inside and which papers it follows.
 

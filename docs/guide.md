@@ -79,6 +79,19 @@ export default { hull };
 `mirrored([[x, y], …])` turns the right half of an outline, from the bottom up, into the whole one. `curve(points, steps?)` gives a
 smooth line through a few points, for the outline of a `plate`, a `lathe` or a `loft`.
 
+### Parts from a finished model
+
+```ts
+import { readFileSync } from "node:fs";
+import { model } from "flesh";
+const parts = model(readFileSync(new URL("./cart.glb", import.meta.url)));
+export default { ...parts, wheel: parts.wheel!.scale(1.1) };
+```
+
+`model(bytes)` gives the shapes by node name, each where it stands, with its colours and pictures. Two called `wheel` become `wheel` and `wheel 2`.
+Take one pose with `model(bytes, { clip: "walk", at: 0.5 })`. Groups, sockets, bones and clips stay in the old file.
+Use a GLB of triangles with embedded PNG pictures and one UV map per material.
+
 ## Placing
 
 | Write | Get |
