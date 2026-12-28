@@ -48,7 +48,25 @@ bevels ran without a failure. Eight more operations have random cases of their o
 
 What a script may ask is checked too: numbers that are none, shapes far from the origin, holes and repeated points get a right answer or a refusal.
 
+## Finding nearby pieces
+
+A kit uses a tree of boxes to find gaps. Each branch splits along its longest side. In the kernel the faces of a piece are in
+Morton order. A ray skips a whole branch at a miss, by jumping to the first box past it. Branches for rays split where the Morton
+prefix changes, keeping nearby faces together. Searches that report pairs keep their original splits and order.
+
+## Checking movement
+
+Within a run, a rigid part with the same transform keeps its shape. A pose with the same corners and coordinates keeps its checks.
+The times still count for steps, slides and flicker. To check support at a new pose, Flesh tries the triangle pairs that held the last
+one together. Every pair must still touch and each connected group must reach the ground. Otherwise the full search runs again.
+
+A part lists the bones it follows. When two surfaces meet, these lists tell whether one can be clothing on the other. Only crossings
+that occur need records. They are read in part and bone order, with the first moment winning a tie.
+
 ## Pictures
+
+Each view lists only the materials on its faces. Shared textures are numbered in order of first use. A finish gathers nearby samples
+in groups of four and keeps the order of the sums. In a console picture a block gets one colour and one step of dither.
 
 They are drawn on the processor, in the kernel, so no graphics card, browser or display is needed: a rasterizer with shadow maps, soft light from
 the sky, and the textures of the model. Four sides of a finished model take 30 to 100 ms of processor time.
