@@ -290,6 +290,8 @@ const OPEN = 1;
 const NOT_A_PLACE = 3;
 /** On faces that a round edge is made of, which lean on the faces beside them. */
 const SOFT = 7;
+// WEIGHTED in call.blood sets one normal per corner, by area and optionally by angle.
+const WEIGHTED = 41;
 
 const alike = (a: ArrayLike<number>, b: ArrayLike<number>): boolean => a.length === b.length && Array.prototype.every.call(a, (x: number, k: number) => x === b[k]);
 
@@ -1394,6 +1396,11 @@ export class Shape {
   /** Shades edges as smooth when they turn by less than `degrees`. Shapes start at 40; 180 rounds everything. */
   smooth(degrees = 180): Shape {
     return this.#layer({ id: CREASE, on: 1, width: 1, mixes: false, data: new Float64Array(this.mesh.starts.length - 1).fill(degrees) });
+  }
+  /** Let broad faces guide the light across smaller ones. Choose the smooth edges first. */
+  weighted(by: "area" | "area and angle" = "area"): Shape {
+    if (by !== "area" && by !== "area and angle") throw new Error('weighted: write .weighted() for area, or .weighted("area and angle").');
+    return new Shape(call(WEIGHTED, [], [by === "area" ? 0 : 1], [this.mesh]).mesh(), this.origin);
   }
   /** Shows every face as its own flat facet, those of a round edge too. */
   flat = () => new Shape({ ...this.mesh, layers: this.mesh.layers.filter((l) => l.id !== SOFT) }, this.origin).smooth(0);

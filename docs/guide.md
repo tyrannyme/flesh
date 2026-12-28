@@ -381,6 +381,9 @@ bands. A list in place of a colour repeats around it:
 
 Edges look soft where faces meet at less than 40 degrees, and all around what is round, from 7 sides up. `.smooth()` softens all of them, `.flat()` none.
 
+For narrow bevels beside broad panels, `box(2, 1, 0.4).chamfer(0.03).smooth(60).weighted()` lets the broad faces guide the light.
+`.weighted("area and angle")` also counts how much of the corner each face takes up. It sets the normals. Choose the shape and smooth edges first.
+
 ## Kits
 
 Walls, floors, corners, pipes, fences: pieces that a game puts together. Export them all from one script, side by side with air between them, as

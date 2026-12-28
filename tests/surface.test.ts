@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { box, material, type Flat } from "../src/ts/index.ts";
+import { box, material, mesh, type Flat, type Shape } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
-import { UV } from "../src/ts/kernel.ts";
+import { NORMAL, UV } from "../src/ts/kernel.ts";
 import { png } from "../src/ts/png.ts";
 import { surfaces } from "../src/ts/read.ts";
 
@@ -55,4 +55,20 @@ test("ofFaces changes one face and leaves the paint and UVs of its neighbours in
     }
   }
   assert.throws(() => post.ofFaces(() => "wood" as never), /face 0 needs a material/);
+});
+
+test("weighted lets a large face guide a narrow one only at smooth edges", () => {
+  const sheet = mesh([[0, 0, 0], [1, 0, 0], [0, 3, 0], [1, 0, 1]], [[0, 1, 2], [1, 0, 3]]).pivot(0, 1, 0);
+  const normal = (s: Shape) => Array.from(s.mesh.layers.find((l) => l.id === NORMAL)!.data.slice(0, 3));
+  assert.deepEqual(normal(sheet.weighted()), [0, 0, 1]);
+  const smooth = sheet.smooth();
+  const byArea = smooth.weighted();
+  const [, y, z] = normal(byArea);
+  assert.ok(Math.abs(z! / y! - 3) < 1e-9);
+  const [, v, w] = normal(smooth.weighted("area and angle"));
+  assert.ok(Math.abs(w! / v! - 6) < 1e-9);
+  assert.deepEqual(byArea.origin, sheet.origin);
+  assert.deepEqual(byArea.points, sheet.points);
+  assert.ok(!smooth.mesh.layers.some((l) => l.id === NORMAL));
+  assert.throws(() => sheet.weighted("weight" as never), /weighted.*area and angle/);
 });
