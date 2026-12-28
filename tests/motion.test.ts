@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { glb, type Part } from "../src/ts/glb.ts";
+import { picture } from "../src/ts/picture.ts";
 import { load, MATERIAL, NORMAL, UV, WEIGHT } from "../src/ts/kernel.ts";
 import { moving, type Moving } from "../src/ts/motion.ts";
 import { ball, box, join, materials, rod, tube, type Point, type Shape } from "../src/ts/shape.ts";
@@ -255,4 +256,12 @@ test("what a lid covers only while it is shut is light once it is open, and what
   assert.ok(inside(open.still) > 0.3, `${inside(open.still)}`);
   // The same in the file, whose reader takes over how open each place is.
   assert.ok(inside(read(file(open))) > 0.3);
+});
+
+test("parts with more and with fewer morphs can be drawn together", () => {
+  const cube = (x: number) => box(0.2, 0.2, 0.2).at(x, 0.1, 0);
+  const wide = (s: Shape) => s.scale(1.1);
+  const m = moving({ one: cube(0).morph("a", wide(cube(0))), two: cube(1).morph("a", wide(cube(1))).morph("b", wide(cube(1))).morph("c", wide(cube(1))) }, { clips: { go: { one: { 0: {}, 1: { a: 1 } } } } });
+  const { rgb } = picture(m.at("go", 1), { size: 48 });
+  assert.ok(new Set(rgb).size > 10);
 });

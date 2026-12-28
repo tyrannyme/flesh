@@ -74,7 +74,15 @@ export interface Material {
   finish?: Texture;
   shaded?: boolean;
   shine?: Texture;
+  /** Shows its colour as it is, whatever light falls on it. */
+  unlit?: boolean;
+  /** Set on the second skin that shows as the line around a shape, and is no part of its form. */
+  line?: boolean;
 }
+/** Which way the light comes from in pictures without a floor, and where lines are thin. */
+export const SUN: Point = [0.371, 0.743, 0.557];
+/** Not quite black, a little blue. */
+export const INKY = "#12131a";
 /** The bumps of the normal maps painted here, in metres, so that a later picture can take them over. */
 const heights = new WeakMap<Texture, { size: number; high: Float32Array }>();
 /** Every pixel of the pictures painted here, of which a file holds less: painting again starts from these. */
@@ -128,7 +136,7 @@ export function forget(): void {
 export function material(
   name: string,
   color: Color = "#ffffff",
-  { rough = 0.6, metal = 0, glow, strength = 1, ...more }: { rough?: number; metal?: number; glow?: Color; strength?: number } & Partial<Pick<Material, "glass" | "double" | "image" | "cut" | "bumps" | "finish" | "shine" | "kind">> = {},
+  { rough = 0.6, metal = 0, glow, strength = 1, ...more }: { rough?: number; metal?: number; glow?: Color; strength?: number } & Partial<Pick<Material, "glass" | "double" | "image" | "cut" | "bumps" | "finish" | "shine" | "kind" | "unlit">> = {},
 ): Material {
   if (!name) throw new Error("material: give it a name. For a colour without one, use .color().");
   const [r, g, b] = linear(color);
@@ -196,7 +204,7 @@ function flatten<T extends Float64Array | Int32Array>(Kind: new (n: number) => T
 // A bone or a morph that a shape names travels as a layer of its own on its points, so it survives whatever is done to the shape,
 // and shapes that name different ones can be joined.
 /** A `chain` is several bones, by name with a line for each, that share the points between them. */
-type Carried = "bone" | "chain" | "morph" | "eye" | "hand";
+type Carried = "bone" | "chain" | "morph" | "eye" | "hand" | "outline";
 const named: { kind: Carried; name: string }[] = [];
 const FIRST = 1000;
 /** The bones or the morph that a layer is about, if it is about any. */
@@ -216,6 +224,21 @@ export function handed(shape: Shape, places: { [name: string]: Point }): Shape {
   layers.push({ id: layerOf("hand", ""), on: 0, width: 1, mixes: true, data: new Float64Array(co.length / 3).fill(1) });
   return new Shape({ ...shape.mesh, layers: [...shape.mesh.layers.filter((l) => carried(l.id)?.kind !== "hand"), ...layers] }, shape.origin);
 }
+/** Marks the hands of a whole body: the points that each of these bones holds for the most part. */
+export function gripped(shape: Shape, hands: { bone: string; [place: string]: Point | string }[]): Shape {
+  const { co, layers } = shape.mesh;
+  const own = new Float64Array(co.length / 3);
+  const places = new Map<string, Float64Array>();
+  for (const { bone, ...to } of hands) {
+    const much = layers.find((l) => carried(l.id)?.kind === "bone" && carried(l.id)!.name === bone)?.data;
+    for (const [name, at] of Object.entries(to)) {
+      if (!places.has(name)) places.set(name, new Float64Array(co.length));
+      for (let v = 0; much && v < own.length; v++) if (much[v]! > 0.5) for (let a = 0; a < 3; a++) (own[v] = 1), (places.get(name)![v * 3 + a] = (at as Point)[a]! - co[v * 3 + a]!);
+    }
+  }
+  const made = [["", own, 1] as const, ...[...places].map(([name, data]) => [name, data, 3] as const)].map(([name, data, width]): Layer => ({ id: layerOf("hand", name), on: 0, width, mixes: true, data }));
+  return new Shape({ ...shape.mesh, layers: [...layers, ...made] }, shape.origin);
+}
 /** Whether a layer says for each point how far it is to another place. */
 const leads = (l: Layer) => l.width === 3 && ["morph", "hand"].includes(carried(l.id)?.kind ?? "");
 function layerOf(kind: Carried, name: string): number {
@@ -231,6 +254,10 @@ interface Use { amount: number; size?: number; larger?: boolean; seed: number; b
 const again = new WeakMap<Texture, { shape: Shape; use: Use; had: Float64Array }>();
 /** What `finish` does to all parts at once. Scripts say `finish`. */
 export let aged: (shape: Shape, use: Use) => Shape;
+/** The flat colours and the one darker tone of a drawing for all parts at once. Scripts say `comic`. */
+export let drawn: (shape: Shape, how: { size: number; light: Point; shade: Color; reach: number; lift: number }) => Shape;
+/** The same material in its own colour, whatever light falls on it. */
+export let unlit: (shape: Shape) => Shape;
 /** Cards with the shade of where they hang, among each other and the rest of the model. `finish` asks for it. */
 export let crowned: (cards: Shape, rest?: Shape) => Shape;
 /** What games and checks know a material of cards by, before its own name. */
@@ -491,7 +518,9 @@ export class Shape {
     const det =
       m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[1]! * (m[4]! * m[10]! - m[6]! * m[8]!) + m[2]! * (m[4]! * m[9]! - m[5]! * m[8]!);
     const way = (d: Point, r: number) => m[r * 4]! * d[0] + m[r * 4 + 1]! * d[1] + m[r * 4 + 2]! * d[2];
-    const layers = this.#morphs((d) => [way(d, 0), way(d, 1), way(d, 2)]).map((l) => (l.id === NORMAL ? { ...l, data: facing(l.data, m) } : l));
+    // A line around it grows with it.
+    const wider = Math.abs(Math.abs(det) - 1) < 1e-9 ? 1 : pow(Math.abs(det), 1 / 3);
+    const layers = this.#morphs((d) => [way(d, 0), way(d, 1), way(d, 2)]).map((l) => (l.id === NORMAL ? { ...l, data: facing(l.data, m) } : wider !== 1 && carried(l.id)?.kind === "outline" ? { ...l, data: l.data.map((w) => w * wider) } : l));
     const mesh = { ...this.mesh, co: next, layers };
     return new Shape(det < 0 ? reversed(mesh) : mesh, [to(ox, oy, oz, 0), to(ox, oy, oz, 1), to(ox, oy, oz, 2)]);
   }
@@ -707,6 +736,10 @@ export class Shape {
       while (this.mesh.starts[face + 1]! <= c) face++;
       const v = corners[c]! * 3;
       const base = this.#made(face).base;
+      if (this.#made(face).line) {
+        for (let k = 0; k < 4; k++) data[c * 4 + k] = old ? old.data[c * 4 + k]! : 1;
+        continue;
+      }
       const had = old ? ([old.data[c * 4]! * base[0], old.data[c * 4 + 1]! * base[1], old.data[c * 4 + 2]! * base[2]] as const) : base;
       const to = f([co[v]!, co[v + 1]!, co[v + 2]!], had, face);
       for (let k = 0; k < 4; k++) data[c * 4 + k] = to[k] ?? 1;
@@ -1030,6 +1063,8 @@ export class Shape {
   }
   static {
     aged = (shape, use) => shape.#aged(use);
+    drawn = (shape, how) => shape.#drawn(how);
+    unlit = (shape) => shape.#material({ unlit: true });
     crowned = (cards, rest) => {
       const { corners, layers } = cards.mesh;
       const { f } = call(op.crown, [], cutters(cards), [cards.mesh, rest?.mesh ?? { co: new Float64Array(0), starts: Int32Array.of(0), corners: new Int32Array(0), layers: [] }]);
@@ -1106,6 +1141,27 @@ export class Shape {
     return made;
   }
 
+  #drawn({ size, light, shade, reach, lift }: { size: number; light: Point; shade: Color; reach: number; lift: number }): Shape {
+    sized(size);
+    const floats: number[] = [...light, reach, lift, ...linear(shade).slice(0, 3)];
+    const ints: ArrayLike<number>[] = [[size, used(this).length]];
+    for (const k of used(this)) {
+      const { image } = materials[k]!;
+      const p = image && everyPixel(image);
+      ints.push([k, p?.width ?? 0, p?.height ?? 0]);
+      if (p) ints.push(new Int32Array(p.rgba.length / 4).map((_, i) => (p.rgba[i * 4]! << 16) | (p.rgba[i * 4 + 1]! << 8) | p.rgba[i * 4 + 2]!));
+    }
+    // Every corner's colour written down, on the materials as they were.
+    const colored = this.#paint((_, c) => c).mesh.layers.find((l) => l.id === COLOR)!;
+    const r = call(op.comic, floats, flatten(Int32Array, ints), [{ ...this.mesh, layers: [...this.mesh.layers.filter((l) => l.id !== COLOR), colored] }]);
+    const pieces = r.int();
+    if (pieces && size < 2048) return this.#drawn({ size: size * 2, light, shade, reach, lift });
+    if (pieces) throw crowded("comic", pieces, size);
+    // Its colours are in the picture now, and light has no more to say about it.
+    const plain = { kind: undefined, bumps: undefined, finish: undefined, shaded: undefined, shine: undefined, rough: 1, metal: 0, unlit: true } as const;
+    return this.#hung(r.mesh(), r, size, new Map(used(this).map((k) => [k, [1, 1, 1]])), 1, {}).#material(plain);
+  }
+
   /** A colour chosen for each whole face, from its middle and the way it looks. Return nothing to leave the colour there. */
   paintFaces(f: (middle: Point, face: { normal: Point }) => Color | undefined | void): Shape {
     const { co, starts, corners } = this.mesh;
@@ -1136,7 +1192,7 @@ export class Shape {
     const to = new Map<number, number>();
     for (let f = 0; f < n; f++) {
       const was = old ? old.data[f]! : 0;
-      if (!to.has(was)) to.set(was, store({ ...materials[was]!, ...(typeof change === "function" ? change(materials[was]!, was) : change) }));
+      if (!to.has(was)) to.set(was, materials[was]!.line ? was : store({ ...materials[was]!, ...(typeof change === "function" ? change(materials[was]!, was) : change) }));
       data[f] = to.get(was)!;
     }
     return this.#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data });
@@ -1145,8 +1201,24 @@ export class Shape {
   of(m: Material): Shape {
     if (!m || typeof m !== "object" || !("rough" in m)) throw new Error('of: this is not a material. Make one with material("gold", "#fdb679").');
     const bare = new Shape({ ...this.mesh, layers: this.mesh.layers.filter((l) => l.id !== COLOR) }, this.origin);
-    return bare.#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(this.mesh.starts.length - 1).fill(store(m)) });
+    const now = store(m);
+    return bare.#layer({ id: MATERIAL, on: 1, width: 1, mixes: false, data: Float64Array.from({ length: this.mesh.starts.length - 1 }, (_, f) => (this.#made(f).line ? this.mesh.layers.find((l) => l.id === MATERIAL)!.data[f]! : now)) });
   }
+
+  // The line around it
+
+  /** A dark line around it in any engine, `width` wide on the whole: heavier below and on the side away from the light, thinner where the form is
+   * thin, and none where that is too small to have one. Where one part stands in front of another, the line runs between them.
+   * What is done to the shape afterwards, it goes along with. The line is a second skin, made when the file is written. 0 takes it away. */
+  outline(width: number, color: Color = INKY, light: Point = SUN): Shape {
+    need("outline", "width", width, 0);
+    const layers = this.mesh.layers.filter((l) => carried(l.id)?.kind !== "outline");
+    if (!width) return new Shape({ ...this.mesh, layers }, this.origin);
+    const skip = lineless(this);
+    const data = call(op.lines, [width, ...unit(light)], [skip.length, ...skip], [{ ...this.mesh, layers: layers.filter((l) => l.id === MATERIAL) }]).f;
+    return new Shape({ ...this.mesh, layers: [...layers, { id: layerOf("outline", linear(color).slice(0, 3).join(" ")), on: 0, width: 1, mixes: true, data }] }, this.origin);
+  }
+
   /** Gives what it is made of a name, so a game can find it. */
   named = (material: string) => this.#material({ name: material });
   /** 0 is a mirror and 1 is chalk. Shapes start at 0.6. */
@@ -1208,6 +1280,80 @@ export class Shape {
   flat = () => new Shape({ ...this.mesh, layers: this.mesh.layers.filter((l) => l.id !== SOFT) }, this.origin).smooth(0);
 }
 
+/** A shape as the faces whose material is so, and the rest. */
+export function parted(s: Shape, so: (m: Material) => boolean): { rest?: Shape; those?: Shape } {
+  const of = s.mesh.layers.find((l) => l.id === MATERIAL)?.data;
+  const known = new Map<number, boolean>();
+  const is = of && Array.from(of, (k) => known.get(k) ?? (known.set(k, so(materials[k]!)), known.get(k)!));
+  if (!is?.includes(true)) return { rest: s };
+  if (!is.includes(false)) return { those: s };
+  const runs = (which: boolean) => is.flatMap((c, f) => (c === which && is[f - 1] !== which ? [f] : [])).map((from) => {
+    let to = from;
+    while (is[to] === which) to++;
+    return new Shape(faces(s.mesh, from, to), s.origin);
+  });
+  return { rest: join(...runs(false)), those: join(...runs(true)) };
+}
+
+/** The faces from `from` up to `to` as a mesh of their own. */
+export function faces(m: Mesh, from: number, to: number): Mesh {
+  const [first, last] = [m.starts[from]!, m.starts[to]!];
+  const now = new Map<number, number>();
+  const corners = m.corners.slice(first, last).map((v) => {
+    if (!now.has(v)) now.set(v, now.size);
+    return now.get(v)!;
+  });
+  const kept = [...now.keys()];
+  const co = new Float64Array(kept.length * 3);
+  kept.forEach((v, i) => co.set(m.co.subarray(v * 3, v * 3 + 3), i * 3));
+  return {
+    co,
+    starts: m.starts.slice(from, to + 1).map((c) => c - first),
+    corners,
+    layers: m.layers.map((l) => {
+      if (l.on === 1) return { ...l, data: l.data.slice(from * l.width, to * l.width) };
+      if (l.on === 2) return { ...l, data: l.data.slice(first * l.width, last * l.width) };
+      const data = new Float64Array(kept.length * l.width);
+      kept.forEach((v, i) => data.set(l.data.subarray(v * l.width, (v + 1) * l.width), i * l.width));
+      return { ...l, data };
+    }),
+  };
+}
+
+const used = (s: Shape): number[] => [...new Set(s.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])];
+/** The materials of a shape that get no line around them: what is seen through, sheets with gaps, and the line itself. */
+const lineless = (s: Shape): number[] => used(s).filter((k) => materials[k]!.glass > 0 || materials[k]!.pane || cutOut(materials[k]!) || materials[k]!.line);
+
+const formed = new WeakMap<Shape, Shape | null>();
+/** A shape without the line around it, for whoever measures or judges its form. Nothing where it is all line. */
+export function form(s: Shape): Shape | undefined {
+  if (!formed.has(s)) formed.set(s, parted(s, (m) => !!m.line).rest ?? null);
+  return formed.get(s) ?? undefined;
+}
+
+const around = new WeakMap<Shape, Shape>();
+/** A shape with the second skin that shows as the line around it, for files and pictures. */
+export function lined(s: Shape): Shape {
+  const lines = s.mesh.layers.filter((l) => carried(l.id)?.kind === "outline");
+  if (!lines.length) return s;
+  let made = around.get(s);
+  if (made) return made;
+  const layers = s.mesh.layers.filter((l) => !lines.includes(l));
+  const [skip, both] = [lineless(s), used(s).filter((k) => materials[k]!.double)];
+  const bare = { ...s.mesh, layers: layers.filter((l) => l.on === 0 || l.id === MATERIAL) };
+  const skins = lines.flatMap(({ id, data }) => {
+    if (data.every((w) => w === 0)) return [];
+    const mesh = call(op.hull, data, [skip.length, both.length, ...skip, ...both, data.length], [bare]).mesh();
+    if (mesh.starts.length < 2) return [];
+    const base = carried(id)!.name.split(" ").map(Number) as [number, number, number];
+    const k = store({ name: "Outline", base, rough: 1, metal: 0, glow: [0, 0, 0], glass: 0, double: false, unlit: true, line: true });
+    return [new Shape({ ...mesh, layers: [...mesh.layers, { id: MATERIAL, on: 1, width: 1, mixes: false, data: new Float64Array(mesh.starts.length - 1).fill(k) }] }, s.origin)];
+  });
+  made = new Shape(join(new Shape({ ...s.mesh, layers }, s.origin), ...skins).mesh, s.origin);
+  around.set(s, made);
+  return made;
+}
+
 /** Triangles that no model of a game needs in one shape. */
 const MANY = 200_000;
 const DEFAULTS: Record<number, readonly number[]> = { [COLOR]: WHITE, [CREASE]: [40], [MATERIAL]: [0], [UV]: [0, 0] };
@@ -1225,7 +1371,8 @@ export function join(...shapes: Shape[]): Shape {
   const starts = new Int32Array(sum((m) => m.starts.length - 1) + 1);
   const corners = new Int32Array(sum((m) => m.corners.length));
   const kinds = new Map<number, Layer>();
-  for (const m of all) for (const l of m.layers) if (!kinds.has(l.id)) kinds.set(l.id, l);
+  // Parts that change into more or fewer forms than others have wider or narrower rows of the same kind.
+  for (const m of all) for (const l of m.layers) if ((kinds.get(l.id)?.width ?? 0) < l.width) kinds.set(l.id, l);
   const layers = [...kinds.values()].map((l) => ({
     ...l,
     data: new Float64Array([co.length / 3, starts.length - 1, corners.length][l.on]! * l.width),
@@ -1241,7 +1388,8 @@ export function join(...shapes: Shape[]): Shape {
       const at = [v, f, c][to.on]! * to.width;
       const from = m.layers.find((l) => l.id === to.id);
       const n = [m.co.length / 3, m.starts.length - 1, m.corners.length][to.on]! * to.width;
-      if (from) to.data.set(from.data, at);
+      if (from?.width === to.width) to.data.set(from.data, at);
+      else if (from) for (let k = 0; k < n / to.width; k++) for (let j = 0; j < from.width; j++) to.data[at + k * to.width + j] = from.data[k * from.width + j]!;
       else for (let k = 0; k < n; k++) to.data[at + k] = DEFAULTS[to.id]?.[k % to.width] ?? 0;
     }
     v += m.co.length / 3;

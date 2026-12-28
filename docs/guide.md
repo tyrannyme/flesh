@@ -54,6 +54,9 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `ring(radius, thick, sides?)` | a ring lying flat. `radius` goes to the middle of the bar, and `thick` is all the way across it, twice what a `rod` or `tube` takes. `.tilt(90)` stands it up |
 | `tube(points, radius, sides?, { smooth, closed, up, outline, folds, hollow })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[[0.04, 0.01]]`, a list with one pair of `[across, up]` in it, makes it flat all along: straps, leaves. `up: [x, y, z]` says which way its flat side looks. An `outline` of `[x, y]` points makes a rail or a moulding. `[across, above, below]` lets it hang, as a wide sleeve does. The ends are closed and flat: let the last radius run small for a soft tip, or open the last one with `hollow: 0.012`, a wall that thick |
 | `eye(radius, { iris, lid, size, pupil, open, lean, look, apart })` | an eye that looks to +Z, to sink into a face by half: ball, iris, pupil, glints, and lids in the colour of the skin that close with its morph `blink`. `apart: 0.12` makes the pair. `open` is 1 startled, 0.7 awake, 0.4 sleepy; `lean` above 0 stern, below 0 worried |
+| `human({ tall: 1.72, sex, age, face, build })` | a grown person true to life, to dress: skin, eyes, bones, cloth. See Figures |
+| `hair(head, { style, over, length, bangs, parting, color, … })` | a head of hair in solid locks on any closed shape that looks to +Z: `"long"`, `"bob"`, `"short"` or `"ponytail"`. `over: body` lets it fall over the shoulders. See Figures |
+| `lock([[x, y, z], …], { wide, thick, up, ridges, taper, color })` | one lock of hair along points, from the root to a pointed tip. `up` is the way its flat side looks, or the shape it lies on |
 | `hand(bones, "LeftHand", { pose })`, `hand(size, { pose })` | a hand in one skin, right side and right way round: `"open"`, `"relaxed"`, `"fist"`, `"point"`, or `{ hold: radius }` around a staff. See Figures |
 | `lathe([[radius, height], …], sides?, colors?)` | a profile turned around: bottles, cups, wheels, bells, lamps. Start at the bottom and go up the outside. Come back down inside for a hollow one, and end where you began for a ring with a hole through it, such as a tyre |
 | `plate([[x, y], …], depth)` | a flat outline seen from the front, with depth: blades, signs, gears, brackets |
@@ -263,6 +266,18 @@ the ground, and dull spots on metal. Glass and what glows stay clean. That is al
 all over it as well, only the one or two places that tell what happened, such as a dent or a drip under a bolt. `{ size: 512 }` makes a smaller picture for a small prop,
 and `{ seed: 3 }` moves the blotches. It comes after all colour and paint, and only `moving` goes around it. Leave it out only where the brief wants flat colour,
 such as a sign.
+
+**A comic** takes `comic` in the place of `finish`: each part's flat colour, one darker and cooler tone with a hard edge where the sun doesn't reach, and a dark
+line around it all, thicker below and away from the light. It looks so in any game, whatever its lamps do:
+
+```ts
+export default comic({ body, door, glass, handle });
+```
+
+`{ light: [-1, 2, 1] }` is the way toward the sun, `shade: "#a3a7ba"` what the dark tone leaves of a colour, `line: 0.004` how wide the line is in metres, 0 for none, `ink` its
+colour, and `size` that of the picture, 2048 if you don't say. The tones are painted on, so they stay where they are when a part moves. Glass and what glows stay as they are. The line is a second skin,
+so a model with it has up to twice the triangles. `ball(1).outline(0.02, "#12131a")` gives one shape such a line without the rest, after `finish` too, and
+`material("sign", "#ffd23f", { unlit: true })` is a colour that no light changes.
 
 All parts share that one picture, so what `.paint(f, 1024)` drew on one part is drawn again with the pixels that part gets. The
 picture is 1024 pixels wide, or 2048 where such drawing would go soft. Small, sharp drawing is better made from shapes.
@@ -520,6 +535,29 @@ const hands = join(left, right).color("#e8b48c").skin();
 - `handOf(shape)` says for each hand in it, wherever it went: `side`, `palm`, `fingers`, `thumb`, `wrist`, `size` and `hold`. The build refuses a left hand on a right arm, and one turned
   more than 40 degrees away from its bone.
 
+Hair. `hair` finds the skull under a head by itself, ears or not, and lays solid locks on it, with a few loose ones. Give it the head and what the hair falls over, both where they stand:
+
+```ts
+const hairs = hair(head, { bangs: true, over: body, color: ["#4a2c1d", "#6f4429"] }).skin();   // long and straight, with a fringe
+const strand = lock([[0.04, 1.69, 0.05], [0.09, 1.64, 0.08], [0.085, 1.52, 0.1]], { wide: 0.014, up: head }).skin();   // one of your own: its root goes into the rest
+```
+
+- `bangs` is `true`, `"side"` or `"curtain"`, and `parting` `"none"`, `"left"`, `"middle"` or `"right"`. `length` goes from the root to the tip, in metres.
+- Say `brow: 1.6`, how high the brows are, if the fringe ends too high or too low. `hairline` is how far above them the hair begins, and `nape` how far below them it ends.
+- `volume` is how far it stands off, `locks` how many there are around, `loose` how many leave the mass, `ragged` how uneven the ends are, from 0 to 1. `shine` is the colour of a band
+  of light around the crown, as comics draw it. `triangles: 4000` makes a light one: it has up to 12,000 otherwise.
+- Bones: `.follow("Head")` for all that is short. Long hair gets two of its own down the back, and shares itself by height, so the skull's part stays stiff. Turn them a little after the
+  head, and it sways late:
+
+```ts
+const own = { Hair1: { on: "Head", from: [0, 1.5, -0.11], to: [0, 1.36, -0.13] }, Hair2: { on: "Hair1", to: [0, 1.2, -0.13] } } as const;   // beside person(1.7)'s
+const swaying = hairs.follow(([, y, z]) => {
+  const [low, end] = [z < 0 ? Math.min(Math.max((1.5 - y) / 0.12, 0), 1) : 0, Math.min(Math.max((1.38 - y) / 0.12, 0), 1)];   // what lies on the chest stays with the head
+  return { Head: 1 - low, Hair1: low * (1 - end), Hair2: low * end };
+});
+const sway = { loop: true, Hair1: { 0: {}, 0.6: { turn: [0, 0, 5] }, 1.8: { turn: [0, 0, -5] }, 2.4: {} }, Hair2: { 0.2: {}, 0.8: { turn: [0, 0, 7] }, 2: { turn: [0, 0, -7] }, 2.4: {} } } as const;
+```
+
 A robed one, short. `reach` then takes the hands somewhere, and `look: "LeftHand"` the eyes:
 
 ```ts
@@ -542,6 +580,50 @@ const neck = bones.Neck.from[1];
 const cape = tube([[0, neck + 0.03, -0.01], [0, neck - 0.06, -0.02], [0, 1, -0.08], [0, 0.62, -0.15]], [[0.075, 0.075], [0.2, 0.13], [0.24, 0.13], [0.31, 0.16]], 64,
   { smooth: 4, hollow: 0.012, folds: { count: 9, depth: [0, 0.03, 0.2, 0.3] } }).cut(box(2, 2, 1).at(0, 1, 0.5)).cloth().follow(["Chest", "Spine", "Hips"]);
 ```
+
+### A grown person, true to life
+
+Don't model a real face or body: `human` has them. It is one skin with a face, ears, fingers and toes, on the bones of `person()`, so the clips of one figure play on
+it. You choose who it is, and make the clothes and the hair:
+
+```ts
+const who = human({ tall: 1.74, sex: "woman", age: 26, from: { europe: 1 }, face: { cheekbones: 0.4, jawOut: -0.2 }, mood: { browsDown: 0.3 }, morphs: ["blink"], hands: { left: { hold: 0.016 } } });
+const skin = who.bare("Head", "Neck", "LeftHand", "RightHand").color("#d9a588").paint((p) => (who.lips(p) ? "#b5605a" : undefined), 1024).skin();
+const brows = join(...[who.lines.brow.left, who.lines.brow.right].map((l) => tube(l, [[0.001, 0.0024], [0.0012, 0.0032], [0.0006, 0.0008]], 8, { smooth: 3 }))).color("#3b2417").follow("Head");
+const jumper = who.wear(([x, y]) => y > 1 && Math.abs(x) < 0.66, { loose: 0.006 }).color("#1a1b1e").cloth();
+const jacket = who.wear(([x, y, z]) => y > 1.08 && y < 1.47 && Math.abs(x) < 0.6 && !(z > 0 && Math.abs(x) < 0.04), { loose: 0.018, thick: 0.006, even: 14 }).color("#39404d").leather();
+const trousers = who.wear(([x, y]) => y > 0.2 && y < 1.08 && Math.abs(x) < 0.3, { loose: ([, y]) => 0.012 + 0.016 * Math.max(0, 1 - y), even: 10 }).color("#6b6a58").cloth();
+const boots = who.wear(([, y]) => y < 0.27, { loose: ([, y]) => (y > 0.12 ? 0.014 : 0.006), thick: 0.005, even: 6 }).move(([x, y, z]) => [x, Math.max(y, 0), z]).color("#2a2421").leather();
+export default moving(finish({ skin, brows, jumper, jacket, trousers, boots, eyes: who.eyes({ iris: "#6b4423" }), lashes: who.lashes.color("#241812") }, 0.1), { bones: who.bones, clips: {
+  idle: { loop: true, seconds: 3, pose: (t) => ({ LeftUpperArm: { turn: [0, 0, -72] }, RightUpperArm: { turn: [0, 0, 74] }, Chest: { turn: [1.5 * Math.sin(2 * Math.PI * t), 0, 0] } }) },
+} });
+```
+
+- `bare(...bones)` is the skin that clothes leave open. Leave the rest out: it costs 27,000 triangles, and comes through cloth at a bend. `skin` is all of it.
+- `wear(where, { loose, thick, even, cut })` is cloth around the body wherever `where` says so, in metres, with the arms straight out: `x` runs along a sleeve and `y`
+  up a leg. It is hemmed at its edge and bends with the body. `loose` is how far it stands off, a number or a function of the place. `even: 20` hides every muscle, as a stiff jacket does. `cut:
+  "skirt"` hangs around both legs. Flatten a shoe's sole at the ground with `move`, as above.
+  Lay one over another with more `loose`. Collars, pockets, belts, zips and soles are shapes of your own, laid on with `jacket.near(…)` and `onto`.
+- `lines` are places on this very face: `brow`, `upperLid`, `lowerLid`, `lidFold`, `underEye`, `noseWing`, `nostril` and `underNose`, each with `left` and `right`, and
+  `mouth`, `upperLip` and `lowerLip` from corner to
+  corner. Draw brows, a lid line or a comic's ink there. `lips(p)` says whether a place is on the red of the lips.
+- `sex` is `"woman"`, `"man"` or between 0 and 1, `age` 18 to 90, `muscle` and `weight` 0 to 1 with 0.5 as most have, `ideal: 1` longer legs and a smaller head. `from:
+  { africa, asia, europe }` are shares.
+- `face`, each from -1 to 1. Half is much, and three or four words make someone: `headWidth`, `headHeight`, `headDepth`, `headBack`, `headFat`, `headOval`, `headRound`,
+  `headSquare`, `headLong`, `headHeart`, `headDiamond`, `headTriangle`, `foreheadHeight`, `foreheadOut`, `foreheadRound`, `temples`, `browUp`, `browOut`, `browAngle`,
+  `eyeSize`, `eyeUp`, `eyesApart`, `eyeOpen`, `eyeOpenInner`, `eyeOpenOuter`, `eyeInnerUp`, `eyeOuterUp`, `eyeInnerWide`, `eyeOuterWide`, `eyeFoldUp`, `eyeFoldRound`,
+  `eyeFoldAngle`, `epicanthus`, `eyeBags`, `cheekbones`, `cheeks`, `cheeksUp`, `cheeksInner`, `noseWidth`, `noseHeight`, `noseDepth`, `noseUp`, `noseOut`, `noseBridge`,
+  `noseMiddle`, `noseWings`, `nostrils`, `nostrilsUp`, `noseFlare`, `noseTipUp`, `noseTipWidth`, `noseBaseUp`, `noseHump`, `noseCurve`, `noseGreek`, `noseFull`,
+  `mouthWidth`, `mouthHeight`, `mouthDepth`, `mouthUp`, `mouthOut`, `mouthCorners`, `upperLip`, `lowerLip`, `upperLipHeight`, `lowerLipHeight`, `upperLipWidth`,
+  `lowerLipWidth`, `cupidsBow`, `cupidsBowWidth`, `philtrum`, `laughLines`, `dimples`, `chinWidth`, `chinHeight`, `chinOut`, `chinBones`, `chinCleft`, `chinPointed`,
+  `jawOut`, `jawDrop`, `earSize`, `earsOut`, `earLobes`, `earsPointed`, `earsUp`, `earsTurn`.
+- `build`, the same way: `neckWidth`, `neckDepth`, `neckLength`, `doubleChin`, `shoulders`, `chestWidth`, `chestDepth`, `torsoLength`, `chestMuscle`, `backMuscle`,
+  `bust`, `waistUp`, `hipWidth`, `hipDepth`, `belly`, `bottom`, `upperArmLength`, `lowerArmLength`, `upperArmFat`, `lowerArmFat`, `upperArmMuscle`, `lowerArmMuscle`,
+  `upperLegLength`, `lowerLegLength`, `upperLegFat`, `lowerLegFat`, `upperLegMuscle`, `lowerLegMuscle`, `handSize`, `fingerLength`, `fingerThick`, `footSize`,
+  `footWidth`.
+- `mood`, 0 to 1, is what the face does all the time, and `morphs` what a clip can make it do: `blink`, `blinkLeft`, `blinkRight`, `squint`, `wide`, `browsUp`,
+  `browsDown`, `browsInnerUp`, `browsOuterUp`, `smile`, `frown`, `open`, `part`, `kiss`, `press`, `stretch`, `sneer`, `flare`.
+- `hands`: `"relaxed"`, `"open"`, `"fist"`, `"point"` or `{ hold: radius }`, for both or as `{ left, right }`. `handOf(skin)` says where what it holds goes.
 
 ### Places for a game
 

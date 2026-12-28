@@ -1,0 +1,253 @@
+namespace flesh
+
+// A dark line around a shape for any engine: a copy of it, pushed out and turned inside out. A game draws only the faces that look at it, so of
+// the copy it draws the far side, and that shows wherever it reaches past the shape. (The backface or inverted hull method: Akenine-Möller and
+// others, Real-Time Rendering, 2018, 15.2.2.)
+//
+// Points in one place count as one, or the copy would tear at every edge.
+
+/// What the skin does around a place, whichever of its points stand there.
+struct Rind {
+    /// Which place each point is at, by the first point there.
+    at: Vec<u64>
+    /// The way out, 0 long where there is none.
+    out: Vec<V3>
+    /// How much the faces around a place agree: 1 on something flat, a half at the corner of a box, next to nothing on a blade or a spike.
+    agree: Vec<f64>
+    /// How far a point goes out so that the faces around it go out by 1.
+    miter: Vec<f64>
+    /// Where the skin ends, the way on from there.
+    rim: Vec<V3>
+    /// The piece each place is part of, by its first place, and how large that is from corner to corner.
+    piece: Vec<u64>, size: Vec<f64>
+    /// The faces that get a line.
+    drawn: Vec<bool>
+}
+
+/// The first point at the same place as each. `-0` and `0` are one place.
+@overflow(wrap) pub fn Mesh.places(m: Mesh) -> Vec<u64> {
+    let n = m.verts()
+    let order = [v for v in 0..n]
+    order.sort_by { (a: u64, b: u64) -> std.Ordering => by_place(m.at(a), m.at(b), a, b) }
+    let at = Vec.filled<u64>(n, 0u64)
+    let first = 0u64
+    for k in 0..n {
+        let (p, q) = (m.at(order[k]), m.at(order[first]))
+        if p.x != q.x || p.y != q.y || p.z != q.z { first = k }
+        at[order[k]] = order[first]
+    }
+    at
+}
+
+priv fn by_place(p: V3, q: V3, a: u64, b: u64) -> std.Ordering {
+    if p.x < q.x { return .Less }
+    if p.x > q.x { return .Greater }
+    if p.y < q.y { return .Less }
+    if p.y > q.y { return .Greater }
+    if p.z < q.z { return .Less }
+    if p.z > q.z { return .Greater }
+    a.cmp(b)
+}
+
+@overflow(wrap) priv fn first_place(mut up: [u64], v: u64) -> u64 {
+    let k = v
+    while up[k] != k {
+        up[k] = up[up[k]]
+        k = up[k]
+    }
+    k
+}
+
+/// The first place of the piece that each point is part of. Points at one place are part of one piece.
+@overflow(wrap) pub fn Mesh.pieces_of(m: Mesh, at: [u64]) -> Vec<u64> {
+    let up = [v for v in 0..m.verts()]
+    for f in 0..m.faces() {
+        for c in m.starts[f]..m.starts[f + 1] {
+            let (a, b) = (first_place(mut up, at[m.corners[m.starts[f]]]), first_place(mut up, at[m.corners[c]]))
+            if a < b { up[b] = a } else { up[a] = b }
+        }
+    }
+    [first_place(mut up, at[v]) for v in 0..m.verts()]
+}
+
+@overflow(wrap) priv fn Rind.of(m: Mesh, skip: [u64]) -> Rind {
+    let n = m.verts()
+    let none = v3(0.0, 0.0, 0.0)
+    let at = m.places()
+    let flat = m.normals()
+    let drawn = Vec.filled<bool>(m.faces(), true)
+    if m.find(MATERIAL) is .Some(l) { for f in 0..m.faces() { for k in skip { if m.layers[l].data[f].to_u64() == k { drawn[f] = false } } } }
+    // The same faces on the places, so that an edge between two pieces that lie against each other is no end.
+    let whole = Mesh { co: m.co.clone(), starts: [0], corners: [], layers: [] }
+    let from = Vec.new<u64>()
+    for f in 0..m.faces() {
+        if !drawn[f] || flat[f].length() < 0.5 { continue }
+        whole.face([at[v] for v in m.corners[m.starts[f]..m.starts[f + 1]]])
+        from.push(f)
+    }
+    let r = Rind { piece: whole.pieces_of(at), at: move at, out: Vec.filled<V3>(n, none), agree: Vec.filled<f64>(n, 0.0), miter: Vec.filled<f64>(n, 1.0), rim: Vec.filled<V3>(n, none), size: Vec.filled<f64>(n, 0.0), drawn: move drawn }
+    let around = Vec.filled<f64>(n, 0.0)
+    let twin = whole.twins()
+    for g in 0..whole.faces() {
+        let (first, end) = (whole.starts[g], whole.starts[g + 1])
+        for c in first..end {
+            let v = whole.corners[c]
+            let next = whole.corner(if c + 1 == end { first } else { c + 1 })
+            let p = whole.at(v)
+            // Weighted by the angle each face takes up there (Thürmer and Wüthrich, 1998).
+            let (a, b) = (whole.corner(if c == first { end - 1 } else { c - 1 }).sub(p).unit(), next.sub(p).unit())
+            let wide = std.f64.acos(std.f64.clamp(a.dot(b), -1.0, 1.0))
+            r.out[v] = r.out[v].add(flat[from[g]].mul(wide))
+            around[v] = around[v] + wide
+            if twin[c] == NONE {
+                let on = next.sub(p).unit().cross(flat[from[g]])
+                let w = whole.corners[if c + 1 == end { first } else { c + 1 }]
+                r.rim[v] = r.rim[v].add(on)
+                r.rim[w] = r.rim[w].add(on)
+            }
+        }
+    }
+    for v in 0..n {
+        if around[v] > 0.0 { r.agree[v] = r.out[v].length() / around[v] }
+        r.out[v] = r.out[v].unit()
+        r.rim[v] = r.rim[v].unit()
+    }
+    let least = Vec.filled<f64>(n, 1.0)
+    for g in 0..whole.faces() { for c in whole.starts[g]..whole.starts[g + 1] {
+        let v = whole.corners[c]
+        least[v] = lesser(least[v], r.out[v].dot(flat[from[g]]))
+    } }
+    let low = Vec.filled<V3>(n, v3(1.0e300, 1.0e300, 1.0e300))
+    let high = Vec.filled<V3>(n, v3(-1.0e300, -1.0e300, -1.0e300))
+    for v in 0..n {
+        r.miter[v] = 1.0 / std.f64.clamp(least[v], 0.6, 1.0)
+        let k = r.piece[v]
+        low[k] = low[k].least(m.at(v))
+        high[k] = high[k].most(m.at(v))
+    }
+    for v in 0..n { r.size[v] = high[r.piece[v]].sub(low[r.piece[v]]).length() }
+    r
+}
+
+/// How far the skin turns up around each place: 0 where it is flat or bulges, and 1 in a slot.
+@overflow(wrap) priv fn Rind.hollows(r: Rind, m: Mesh) -> Vec<f64> {
+    let (sum, all) = (Vec.filled<f64>(m.verts(), 0.0), Vec.filled<f64>(m.verts(), 0.0))
+    let (ends, _of) = m.edges()
+    for (a, b) in ends {
+        let (p, q) = (r.at[a], r.at[b])
+        let way = m.at(q).sub(m.at(p))
+        sum[p] = sum[p] + way.dot(r.out[p])
+        sum[q] = sum[q] - way.dot(r.out[q])
+        all[p] = all[p] + way.length()
+        all[q] = all[q] + way.length()
+    }
+    [if all[v] > 0.0 { greater(sum[v] / all[v], 0.0) } else { 0.0 } for v in 0..m.verts()]
+}
+
+/// How wide the line around a shape is at each of its points, for one `width` wide on the whole. It is heavier below and on the side away from the
+/// light that comes from `toward`, no wider than a share of how thick the form is there, and goes to nothing on small pieces, spikes
+/// and blades, where it would be a blob. Faces of the materials in `skip` have none.
+@overflow(wrap) pub fn line_widths(m: Mesh, width: f64, toward: V3, skip: [u64]) -> Vec<f64> {
+    let r = Rind.of(m, skip)
+    let n = m.verts()
+    let tri = m.triangles()
+    let low = Vec.with_capacity<V3>(tri.len() / 3)
+    let high = Vec.with_capacity<V3>(tri.len() / 3)
+    for t in 0..(tri.len() / 3) {
+        let (a, b, c) = (m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+        low.push(a.least(b).least(c))
+        high.push(a.most(b).most(c))
+    }
+    let piece = [r.piece[m.corners[tri[t * 3]]] for t in 0..(tri.len() / 3)]
+    let boxes = Boxes.new(move low, move high, piece)
+    let light = toward.unit()
+    let wide = Vec.filled<f64>(n, 0.0)
+    // No line is wider than this, so nothing further off matters.
+    let most = width * 1.75
+    let hollow = r.hollows(m)
+    for v in 0..n {
+        if r.at[v] != v || r.agree[v] == 0.0 { continue }
+        let up = r.out[v]
+        let heavy = 0.5 - 0.5 * (0.65 * up.dot(light) + 0.35 * up.y)
+        let w = lesser(width * (0.35 + 1.4 * heavy), r.size[v] * 0.02)
+        // How thick the form is there, straight through. An open sheet has no inside.
+        if boxes.behind(m, tri, m.at(v).sub(up.mul(most * 1.0e-4)), up.mul(-1.0), most * 5.0, r.piece[v]) is .Some(t) { w = lesser(w, 0.2 * t + most * 2.0e-5) }
+        // Down in a fold the line runs out to a point, as between two fingers.
+        w = w * std.f64.smoothstep(0.06, 0.45, r.agree[v]) * (1.0 - std.f64.smoothstep(0.04, 0.4, hollow[v]))
+        wide[v] = if r.size[v] < width * 6.0 { 0.0 } else { w }
+    }
+    // Lines swell and thin slowly: each place goes half way to those around it.
+    let (ends, _of) = m.edges()
+    let (sum, many) = (Vec.filled<f64>(n, 0.0), Vec.filled<f64>(n, 0.0))
+    for (a, b) in ends {
+        let (p, q) = (r.at[a], r.at[b])
+        sum[p] = sum[p] + wide[q]
+        sum[q] = sum[q] + wide[p]
+        many[p] = many[p] + 1.0
+        many[q] = many[q] + 1.0
+    }
+    for v in 0..n { if wide[v] > 0.0 && many[v] > 0.0 { wide[v] = lesser((wide[v] + sum[v] / many[v]) / 2.0, wide[v] * 1.5) } }
+    [if wide[r.at[v]] < width * 0.1 { 0.0 } else { wide[r.at[v]] } for v in 0..n]
+}
+
+/// How far on the first triangle of a piece is on the way from `p` along `d`.
+@overflow(wrap) priv fn Boxes.behind(b: Boxes, m: Mesh, tri: [u64], p: V3, d: V3, most: f64, piece: u64) -> Option<f64> {
+    if b.nodes.len() == 0 { return .None }
+    let best = most
+    let hit = false
+    let (low, high) = (p.least(p.add(d.mul(most))), p.most(p.add(d.mul(most))))
+    let list = Vec.new<u64>()
+    b.touching(low, high, mut list)
+    for t in list {
+        if b.part[t] != piece { continue }
+        let (det, far) = pass(m, tri, t, p, d)
+        if det != 0.0 && far > 0.0 && far < best {
+            best = far
+            hit = true
+        }
+    }
+    if hit { .Some(best) } else { .None }
+}
+
+/// The copy of a shape that shows as the line around it: `wide` says how far each point goes out. Everything its points carry stays on them, so
+/// bones and morphs move the line along. A sheet that is seen from behind too, of the materials in `both`, gets a copy on each side.
+@overflow(wrap) pub fn hull(m: Mesh, wide: [f64], both: [u64], skip: [u64]) -> Mesh {
+    let r = Rind.of(m, skip)
+    let n = m.verts()
+    let made = m.find(MATERIAL)
+    let thin = Vec.filled<bool>(m.faces(), false)
+    if made is .Some(l) { for f in 0..m.faces() { for k in both { if m.layers[l].data[f].to_u64() == k { thin[f] = true } } } }
+    let out = Mesh.empty()
+    let from = Vec.new<u64>()
+    for side in 0..2u64 {
+        let way = if side == 0 { 1.0 } else { -1.0 }
+        let now = Vec.filled<u64>(n, NONE)
+        for f in 0..m.faces() {
+            if !r.drawn[f] || side == 1 && !thin[f] { continue }
+            let (first, end) = (m.starts[f], m.starts[f + 1])
+            let shows = false
+            for c in first..end { if wide[m.corners[c]] > 0.0 { shows = true } }
+            if !shows { continue }
+            let loop_ = Vec.with_capacity<u64>(end - first)
+            for k in 0..(end - first) {
+                let v = m.corners[if side == 0 { end - 1 - k } else { first + k }]
+                if now[v] == NONE {
+                    let q = r.at[v]
+                    now[v] = out.vert(m.at(v).add(r.out[q].mul(way * r.miter[q] * wide[v])).add(r.rim[q].mul(wide[v])))
+                    from.push(v)
+                }
+                loop_.push(now[v])
+            }
+            out.face(loop_)
+        }
+    }
+    for l in m.layers {
+        if l.on != ON_VERTEX { continue }
+        let data = Vec.with_capacity<f64>(from.len() * l.width)
+        for v in from { for k in 0..l.width { data.push(l.data[v * l.width + k]) } }
+        out.layers.push(Layer { id: l.id, on: l.on, width: l.width, mixes: l.mixes, data: move data })
+    }
+    // One soft skin: it has one colour, so its edges are nobody's business, and it takes fewer points.
+    out.layers.push(Layer { id: CREASE, on: ON_FACE, width: 1, mixes: false, data: Vec.filled<f64>(out.faces(), 180.0) })
+    out
+}

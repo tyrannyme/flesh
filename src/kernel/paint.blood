@@ -17,7 +17,7 @@ struct Canvas { size: u64, done: Vec<u8>, colors: Vec<u8>, finishes: Vec<u8>, gl
 @derive(Copy)
 struct Use { big: f64, low: f64, tall: f64, amount: f64, strong: f64, bright: f64, fine: f64 }
 
-priv fn Old.read(mut r: Reader) -> Old {
+pub fn Old.read(mut r: Reader) -> Old {
     let wide = r.count()
     let high = r.count()
     let rgb = Vec.with_capacity<u32>(wide * high)
@@ -382,7 +382,7 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, o
 /// and the pixels of each picture.
 /// `apart` gives how far the pixels on both sides of each one of a row are apart in space, and those above and below: an empty one
 /// counts as the pixel itself.
-priv fn Canvas.give(mut c: Canvas, mut out: Block, apart: (u64, [u8], mut [f64], mut [f64]) -> ()) {
+pub fn Canvas.give(mut c: Canvas, mut out: Block, apart: (u64, [u8], mut [f64], mut [f64]) -> ()) {
     let all = c.size * c.size
     out.b.reserve(all * (4 + (if c.bumpy { 7u64 } else { 0 }) + (if c.rougher { 3u64 } else { 0 }) + (if c.glowing { 3u64 } else { 0 })))
     out.b.push_bytes(c.done)

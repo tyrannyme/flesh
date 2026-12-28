@@ -6,6 +6,7 @@ import type * as Person from "./person.ts";
 import type * as Sockets from "./socket.ts";
 import type * as Eyes from "./eye.ts";
 import type * as Hands from "./hand.ts";
+import type * as Hairs from "./hair.ts";
 import type * as Looks from "./look.ts";
 import type * as Finish from "./finish.ts";
 
@@ -44,6 +45,10 @@ export type Grip = Hands.Grip;
 export const Grip = none;
 export type Hand = Hands.Hand;
 export const Hand = none;
+export type Hair = Hairs.Hair;
+export const Hair = none;
+export type Lock = Hairs.Lock;
+export const Lock = none;
 export type Folds = Shapes.Folds;
 export const Folds = none;
 export type Pose = Motion.Pose;

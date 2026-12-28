@@ -1,6 +1,6 @@
 import { call, MATERIAL, MORPH, op } from "./kernel.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton } from "./rig.ts";
-import { materials, type Point, type Shape, type Texture } from "./shape.ts";
+import { lined, materials, type Point, type Shape, type Texture } from "./shape.ts";
 import { halved, shows, type Web } from "./web.ts";
 
 /** One part of a model: a shape, or parts of its own. */
@@ -63,7 +63,9 @@ const said = ({ loop, speed, layer, extras: own }: Clip) => {
 };
 
 /** The finished model as a binary glTF file. `smaller` says which widths were halved, and `flat` which materials lost their bumps. */
-export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}, { web, packed = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
+export function glb(name: string, given: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}, { web, packed = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
+  const drawn = (ps: Part[]): Part[] => ps.map((p) => ({ ...p, ...(p.shape && { shape: lined(p.shape) }), parts: drawn(p.parts) }));
+  const parts = drawn(given);
   const views: object[] = [];
   const accessors: object[] = [];
   const chunks: Uint8Array[] = [];
@@ -268,10 +270,12 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
       ...(m.glass || m.pane ? { alphaMode: "BLEND" } : m.cut ? { alphaMode: "MASK", alphaCutoff: 0.5 } : {}),
       ...(m.double ? { doubleSided: true } : {}),
       ...(lit ? { emissiveFactor: m.glow.map((x) => round(x / strength)) } : {}),
-      ...(strength > 1 ? { extensions: { KHR_materials_emissive_strength: { emissiveStrength: round(strength) } } } : {}),
+      ...(strength > 1 || m.unlit ? { extensions: { ...(strength > 1 && { KHR_materials_emissive_strength: { emissiveStrength: round(strength) } }), ...(m.unlit && { KHR_materials_unlit: {} }) } } : {}),
+      ...(m.line ? { extras: { line: "outline" } } : {}),
     };
   });
   const likes = [...used.keys()].some((k) => Math.max(...materials[k]!.glow) > 1) ? ["KHR_materials_emissive_strength"] : [];
+  if ([...used.keys()].some((k) => materials[k]!.unlit)) likes.push("KHR_materials_unlit");
   const needs = packed && meshes.length ? ["KHR_mesh_quantization"] : [];
   const json = {
     asset: { version: "2.0", generator: "flesh" },

@@ -122,6 +122,9 @@ const REOPEN: i32 = 62
 const LEANS: i32 = 63
 const HALF: i32 = 64
 const SUNLIT: i32 = 65
+const LINES: i32 = 66
+const HULL: i32 = 67
+const COMIC: i32 = 68
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -373,6 +376,24 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let m = r.mesh()
             sunlit(m, at, places, size, toward, reach, lift, mut out.f)
         }
+        LINES => {
+            let n = r.count()
+            let skip = [k.to_u64() for k in r.ints(n)]
+            let width = r.num()
+            let toward = r.point()
+            let m = r.mesh()
+            out.f.append_copy(line_widths(m, width, toward, skip))
+        }
+        HULL => {
+            let (n, k) = (r.count(), r.count())
+            let skip = [i.to_u64() for i in r.ints(n)]
+            let both = [i.to_u64() for i in r.ints(k)]
+            let points = r.count()
+            let wide = r.nums(points)
+            let m = r.mesh()
+            out.mesh(hull(m, wide, both, skip))
+        }
+        COMIC => comic(mut r, mut out)
         _ => { return false }
     }
     true

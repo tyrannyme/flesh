@@ -7,10 +7,12 @@ import { pixelsOf } from "./png.ts";
 import { handsIn } from "./hand.ts";
 import { hanging, pace, sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
-import { cutOut, join, materials, type Point, type Shape } from "./shape.ts";
+import { carried, cutOut, distance, form, join, materials, type Point, type Shape } from "./shape.ts";
 
 export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
+/** The same without the lines around them, to measure and judge. */
+const forms = (parts: Part[]) => flat(parts).flatMap(({ name, shape }) => (form(shape) ? [{ name, shape: form(shape)! }] : []));
 
 /** The named places of a model: what has a name and a place, and nothing in it. `bones` are the paths of what is no such place. */
 export const sockets = (parts: Part[], bones: readonly string[] = [], above = "", stands: Matrix = NOWHERE): { name: string; at: Point }[] =>
@@ -45,10 +47,10 @@ const between = (a: Box, b: Box): number => Math.hypot(...[0, 1, 2].map((k) => M
  * meet. */
 export function kitOf(parts: Part[]): Part[] | undefined {
   // A finished file may have parts with nothing in them.
-  const full = parts.filter((p) => flat([p]).length);
+  const full = parts.filter((p) => forms([p]).length);
   if (full.length < 2) return undefined;
   const each = full.map((p) => {
-    const all = flat([p]).map((q) => q.shape.bounds);
+    const all = forms([p]).map((q) => q.shape.bounds);
     const far = (end: "low" | "high", pick: (...x: number[]) => number) => [0, 1, 2].map((a) => pick(...all.map((b) => b[end][a]!))) as unknown as Point;
     return { low: far("low", Math.min), high: far("high", Math.max) };
   });
@@ -87,7 +89,8 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   more(air, "groups hang in the air");
 
   more(
-    flush(all, mesh).map((p) => {
+    // The lights on an eye lie on its ball, as they should.
+    flush(all, mesh).filter((p) => p.a !== p.b || !onEye(all.find((o) => o.name === p.a)!.shape, p.at)).map((p) => {
       const who = p.a === p.b ? `Two pieces of ${p.a}` : `${p.a} and ${p.b}`;
       const how = p.lean < 0.5 ? "lie in one plane" : `lie nearly in one plane, ${+p.lean.toFixed(1)}° apart,`;
       const by = Math.max(p.half / 400, 0.0005);
@@ -106,6 +109,18 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   }
   more(inward, "pieces look inward");
   return said;
+}
+
+/** Whether a place is on the ball of an eye. */
+function onEye({ mesh: { co, layers } }: Shape, at: readonly number[]): boolean {
+  const marks = layers.find((l) => carried(l.id)?.kind === "eye")?.data ?? [];
+  const spots: { [mark: number]: Point[] } = { 1: [], 2: [] };
+  marks.forEach((m, p) => spots[m]?.push([co[p * 3]!, co[p * 3 + 1]!, co[p * 3 + 2]!]));
+  return spots[1]!.some((back) => {
+    const front = spots[2]!.reduce((a, b) => (distance(b, back) < distance(a, back) ? b : a));
+    const middle = back.map((x, a) => (x + front[a]!) / 2) as unknown as Point;
+    return distance(middle, at as Point) < distance(front, back) * 0.56;
+  });
 }
 
 /** Two parts, or two pieces of one, that share a plane where it shows, in two colours. */
@@ -185,8 +200,8 @@ function apart(all: { name: string; shape: Shape }[]): { part: string; from: str
 }
 
 /** Measures a finished model, and names what looks like a mistake. */
-export function check(parts: Part[], handed = flat(parts).some(({ shape }) => handsIn(shape).length > 0), moves = false): Report {
-  const all = flat(parts);
+export function check(parts: Part[], handed = forms(parts).some(({ shape }) => handsIn(shape).length > 0), moves = false): Report {
+  const all = forms(parts);
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
   for (const { shape } of all)
@@ -220,10 +235,10 @@ export function check(parts: Part[], handed = flat(parts).some(({ shape }) => ha
       if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
     }
   // Each piece of a kit stands by itself, and what is a gap in it follows its own size, not that of the whole row.
-  notes.push(...(kit ? kit.map((p) => flat([p])) : [all]).flatMap((each) => faults(each, n)), ...cardNotes(all, Math.hypot(...size), n));
+  notes.push(...(kit ? kit.map((p) => forms([p])) : [all]).flatMap((each) => faults(each, n)), ...cardNotes(all, Math.hypot(...size), n));
   const ideas: string[] = kit ? ["The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps."] : [];
   const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
-  const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));
+  const bare = [...used].filter((m) => !m.unlit && !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));
   const metal = bare.filter((m) => m.metal > 0.5);
   const unseen = [...used].filter((m) => m.glass >= 0.9 && !m.pane);
   if (unseen.length) ideas.push(`Glass that lets ${Math.round(Math.max(...unseen.map((m) => m.glass)) * 100)} of 100 parts of the light through can't be seen in a game, and what stands in it seems to float. Take .glass(0.7), with a rim and a foot that are less clear.`);
@@ -278,7 +293,7 @@ function drawn(rest: { shape: Shape }[], moments: { shape: Shape }[][], size: nu
 
 /** The height a model stands on, or nothing for one that hangs or flies as it is made. */
 export function standing(parts: Part[]): number | undefined {
-  const all = flat(parts).map((p) => p.shape.bounds);
+  const all = forms(parts).map((p) => p.shape.bounds);
   const [low, high] = [[0, 1, 2].map((a) => Math.min(...all.map((b) => b.low[a]!))), [0, 1, 2].map((a) => Math.max(...all.map((b) => b.high[a]!)))];
   return Math.abs(low[1]!) <= Math.hypot(...high.map((x, a) => x - low[a]!)) * 0.01 ? low[1] : undefined;
 }
@@ -287,7 +302,7 @@ export function standing(parts: Part[]): number | undefined {
  * What a script calls loose is left out. */
 export function strays(motion: Moving): string[] {
   const bound = (all: { name: string; shape: Shape }[]) => all.filter(({ name }) => !motion.loose.some((l) => name === l || name.startsWith(`${l}.`)));
-  const rest = bound(flat(motion.still));
+  const rest = bound(forms(motion.still));
   const size = Math.hypot(...[0, 1, 2].map((a) => Math.max(...rest.map((p) => p.shape.bounds.high[a]!)) - Math.min(...rest.map((p) => p.shape.bounds.low[a]!))));
   const n = (x: number) => `${metres(x, size)} m`;
   const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(" and "));
@@ -304,7 +319,7 @@ export function strays(motion: Moving): string[] {
     const moments: { name: string; shape: Shape }[][] = [];
     for (let k = 0; k < LOOKS; k++) {
       const at = (long * k) / LOOKS;
-      const now = bound(flat(motion.at(name, at)));
+      const now = bound(forms(motion.at(name, at)));
       moments.push(now);
       now.forEach(({ name: part, shape }, i) => {
         const by = Math.min(0, rest[i]!.shape.bounds.low[1]) - shape.bounds.low[1];
@@ -326,7 +341,7 @@ export function strays(motion: Moving): string[] {
     }
     for (const { part, by, k, at } of drawn(rest, moments, size).slice(0, 3))
       said.push(`In the clip ${name}, the skin of ${rest[part]!.name} is drawn out by ${n(by)} into a point at ${+((long * k) / LOOKS).toFixed(2)} s, around ${at.map((x) => metres(x, size)).join(", ")}: neighbours there follow different bones. If .follow(f) shares its points out, leave that away, and each point follows the bones near it, or let the shares change more slowly there.`);
-    const posed = (at: number) => bound(flat(motion.at(name, at)));
+    const posed = (at: number) => bound(forms(motion.at(name, at)));
     const hung = stands === undefined ? undefined : hanging(motion, name, moments, stands, size, posed);
     if (hung)
       said.push(`In the clip ${name}, nothing touches the ground from ${+hung.from.toFixed(2)} to ${+hung.to.toFixed(2)} s, and it hangs ${n(hung.by)} above it: too long for a step, too low for a jump. Keep what carries the weight on the ground until the next thing has landed: lower the body by that, or hold the feet with reach().`);

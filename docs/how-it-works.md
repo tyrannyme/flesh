@@ -73,4 +73,6 @@ Blender is under the GPL. Flesh uses what it does when it runs and its public do
 | Smooth lines | Catmull and Rom, 1974, with the spacing of Yuksel and others, 2011 |
 | Rays, nearest points | bounding volume hierarchy; Möller and Trumbore, 1997 |
 | Pictures | shadow maps: Williams, 1978; ambient occlusion from the depth buffer |
+| Lines around a shape | the inverted hull: Akenine-Möller and others, Real-Time Rendering, 2018 |
+| Flat tones | light by a threshold: Lake and others, 2000 |
 | Files | the glTF 2.0 and PNG specifications; smaller PNGs by near lossless rounding: Weinberger, Seroussi and Sapiro, 2000 |

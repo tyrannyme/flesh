@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { handOf, human, moving, person } from "../src/ts/index.ts";
+
+const size = (n: number) => +n.toFixed(3);
+
+test("a grown person stands as person() does, as tall as asked, with a hand on each side", () => {
+  const him = human({ tall: 1.8, sex: "man" });
+  assert.equal(size(him.skin.bounds.low[1]), 0);
+  assert.equal(size(him.skin.bounds.high[1]), 1.8);
+  assert.deepEqual(Object.keys(him.bones), Object.keys(person(1.8)));
+  const { LeftUpperArm, LeftLowerArm, LeftHand, LeftUpperLeg, LeftFoot } = him.bones;
+  assert.equal(size(LeftUpperArm.from[1]), size(LeftLowerArm.from[1]));
+  assert.equal(size(LeftHand.from[2]), size(LeftUpperArm.from[2]));
+  assert.ok(Math.abs(LeftUpperLeg.from[0] - LeftFoot.from[0]) < 0.002);
+  assert.deepEqual(handOf(him.skin).map((h) => h.side).sort(), ["left", "right"]);
+  for (const h of handOf(him.skin)) assert.ok(h.palm[1] < -0.999);
+});
+
+test("a face, a build and an age change the form, and the same words give the same numbers", () => {
+  const plain = human({ sex: 0 }), nose = human({ sex: 0, face: { noseWidth: 1 } });
+  const wide = (h: typeof plain) => h.lines.noseWing.left.at(-1)![0] - h.lines.noseWing.right.at(-1)![0];
+  assert.ok(wide(nose) > wide(plain) * 1.05);
+  assert.ok(human({ weight: 1 }).bones.Hips.from[1] > 0.5);
+  assert.deepEqual(human({ age: 70, from: { asia: 1 } }).skin.mesh.co, human({ age: 70, from: { asia: 1 } }).skin.mesh.co);
+  assert.throws(() => human({ face: { nose: 1 } as object }), /face has no "nose"/);
+  assert.throws(() => human({ face: { earsPointed: -1 } }), /from 0 to 1/);
+  assert.throws(() => human({ age: 12 }), /from 18 to 90/);
+});
+
+test("a hand closes around what it holds, and a smile is a morph", () => {
+  const him = human({ hands: { right: { hold: 0.02 } }, morphs: ["smile"] });
+  const right = handOf(him.skin).find((h) => h.side === "right")!;
+  assert.equal(size(right.hold!.radius), 0.02);
+  const off = him.skin.points.filter((p) => p[0] < him.bones.RightHand.from[0] - 0.02 && Math.abs(p[2] - right.hold!.at[2]) < 0.03).map((p) => Math.hypot(p[0] - right.hold!.at[0], p[1] - right.hold!.at[1]));
+  // Flesh gives way by a few millimetres, and the hand closes around.
+  assert.ok(Math.min(...off) > 0.015, `a finger is ${size(0.02 - Math.min(...off))} m deep in the staff`);
+  assert.ok(off.filter((d) => d < 0.026).length > 60);
+  assert.deepEqual(Object.keys(moving({ face: him.bare("Head") }, { bones: him.bones, clips: { glad: { face: { 0: {}, 1: { smile: 1 } } } } })).length > 0, true);
+});
+
+test("cloth lies around the body, ends in a clean hem where it is told to, and bends with it", () => {
+  const him = human({});
+  const shirt = him.wear(([x, y]) => y > 1 && Math.abs(x) < 0.4, { loose: 0.01, thick: 0.004, even: 0 });
+  const { low, high } = shirt.bounds;
+  assert.ok(Math.abs(low[1] - 1) < 0.012 && Math.abs(high[0] - 0.4) < 0.012, `${low} ${high}`);
+  assert.throws(() => him.wear(() => false), /covers nothing/);
+  const inside = him.skin.points.filter(([x, y, z]) => y > 1.1 && y < 1.2 && Math.abs(x) < 0.3 && z > 0);
+  const front = Math.max(...shirt.points.filter(([, y]) => y > 1.1 && y < 1.2).map((p) => p[2]));
+  assert.ok(front > Math.max(...inside.map((p) => p[2])));
+});

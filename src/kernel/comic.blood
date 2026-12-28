@@ -1,0 +1,90 @@
+namespace flesh
+
+// The colours of a drawing in flat tones, painted on the surface itself: each part's own colour, and one darker and cooler tone where the sun
+// doesn't reach. The edge between them is one pixel soft and no more: a number that is 0 on the edge is asked at a pixel and at the ones
+// beside it, which says how far off the edge runs. (Two tones by a threshold: Lake and others, Stylized Rendering Techniques for Scalable
+// Real-Time 3D Animation, 2000.)
+
+/// The light falls on a surface that leans toward it by more than this. A little above 0, so that the flat faces that stand for a round form
+/// don't throw their shadows on each other just where the light ends.
+const LEANS_TO: f64 = 0.11
+
+/// What a part is made of, for a drawing: its number and the picture it had.
+struct Pigment { id: u64, image: Old }
+
+/// How much of a pixel lies inside an edge, by the number there and to its right and below.
+@inline(always) priv fn covered(at: f64, across: f64, down: f64) -> f64 {
+    let step = std.f64.sqrt((across - at) * (across - at) + (down - at) * (down - at))
+    if step < 1.0e-9 { return if at > 0.0 { 1.0 } else { 0.0 } }
+    std.f64.clamp(0.5 + at / step, 0.0, 1.0)
+}
+
+@inline(always) priv fn V3.toward(a: V3, b: V3, much: f64) -> V3 { a.add(b.sub(a).mul(much)) }
+
+@inline(always) priv fn Old.lit_at(o: Old, t: Tones, u: f64, v: f64) -> V3 {
+    let (r, g, b) = o.at(u, v)
+    v3(t.light[r], t.light[g], t.light[b])
+}
+
+/// The colour of an old picture at a place, blended from the four pixels around it, as light.
+@overflow(wrap) priv fn Old.blended(o: Old, t: Tones, u: f64, v: f64) -> V3 {
+    let (w, h) = (1.0 / o.wide.to_f64(), 1.0 / o.high.to_f64())
+    let (x, y) = (u * o.wide.to_f64() - 0.5, (1.0 - v) * o.high.to_f64() - 0.5)
+    let (l, d) = ((std.f64.floor(x) + 0.5) * w, 1.0 - (std.f64.floor(y) + 0.5) * h)
+    let (fx, fy) = (x - std.f64.floor(x), y - std.f64.floor(y))
+    o.lit_at(t, l, d).toward(o.lit_at(t, l + w, d), fx).toward(o.lit_at(t, l, d - h).toward(o.lit_at(t, l + w, d - h), fx), fy)
+}
+
+/// Lays a surface out and paints it. Gives how many pieces it falls into when the picture is too small for them, or 0, the mesh and its picture.
+@overflow(wrap) pub fn comic(mut r: Reader, mut out: Block) {
+    let size = r.count()
+    let toward = r.point().unit()
+    // How far off a thing still throws a shadow, how far above the surface that is asked, and what is left of a colour in the shade.
+    let reach = r.num()
+    let lift = r.num()
+    let shade = r.point()
+    let pigments = Vec.new<Pigment>()
+    for _k in 0..r.count() { pigments.push(Pigment { id: r.count(), image: Old.read(mut r) }) }
+    let m = r.mesh()
+    let sheet = Sheet.of(m, size, 1.0, false, 0, [], Cards.none())
+    out.i.push(sheet.crowd.to_i32())
+    if sheet.crowd > 0 { return }
+    let of = Vec.filled<u64>(m.faces(), 0u64)
+    if m.find(MATERIAL) is .Some(l) { for f in 0..m.faces() { for k in 0..pigments.len() { if pigments[k].id == m.layers[l].data[f].to_u64() { of[f] = k } } } }
+    let n = sheet.pixels.len()
+    let lights = Vec.filled<f32>(n, 0.0f32)
+    // What leans toward the light asks whether anything stands before it.
+    let (at, places, asks) = (Vec.new<f64>(), Vec.new<u64>(), Vec.new<u64>())
+    for i in 0..n {
+        let patch = sheet.patch(sheet.under[i].to_u64())
+        let l = patch.lies
+        let (s, q) = l.under(sheet.pixels[i], size)
+        let up = patch.n.at(s, q).unit()
+        let light = covered(up.dot(toward) - LEANS_TO, patch.n.at(s + l.sx, q + l.qx).unit().dot(toward) - LEANS_TO, patch.n.at(s + l.sy, q + l.qy).unit().dot(toward) - LEANS_TO)
+        lights[i] = light.to_f32()
+        if light == 0.0 { continue }
+        let p = patch.p.at(s, q)
+        for x in [p.x, p.y, p.z, up.x, up.y, up.z] { at.push(x) }
+        places.push(sheet.pixels[i].to_u64())
+        asks.push(i)
+    }
+    let sun = Vec.with_capacity<f64>(asks.len())
+    sunlit(m, at, places, size, toward, reach, lift, mut sun)
+    for k in 0..asks.len() { lights[asks[k]] = std.f32.min(lights[asks[k]], sun[k].to_f32()) }
+    let all = size * size
+    let tones = Tones.new()
+    let canvas = Canvas { size: size, done: Vec.filled<u8>(all, 0u8), colors: Vec.filled<u8>(all * 3, 0u8), finishes: [], glows: [], high: [], rougher: false, glowing: false, bumpy: false }
+    for i in 0..n {
+        let u = sheet.at(i)
+        let p = pigments[of[sheet.face(i)]]
+        let own = if p.image.wide > 0 { u.c.times(p.image.blended(tones, u.old.u, u.old.v)) } else { u.c }
+        let c = own.times(shade).toward(own, lights[i].to_f64())
+        let k = sheet.pixels[i].to_u64()
+        canvas.done[k] = 1u8
+        canvas.colors[k * 3] = tones.of(c.x)
+        canvas.colors[k * 3 + 1] = tones.of(c.y)
+        canvas.colors[k * 3 + 2] = tones.of(c.z)
+    }
+    out.mesh(sheet.mesh)
+    canvas.give(mut out) { (_y: u64, _done: [u8], mut _across: [f64], mut _down: [f64]) -> () => {} }
+}

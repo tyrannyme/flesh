@@ -261,6 +261,8 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
       // How open each place is lies in the same picture, in red, or it is left out.
       ...(open && open.index === pbr.metallicRoughnessTexture?.index && (open.strength ?? 1) === 1 ? { shaded: true } : {}),
       ...texture(m.emissiveTexture, "shine"),
+      ...(m.extensions?.KHR_materials_unlit ? { unlit: true } : {}),
+      ...(m.extras?.line === "outline" ? { line: true } : {}),
     });
   });
 
@@ -443,7 +445,8 @@ export function surfaces(file: Uint8Array): { objects: Surface[]; empties: strin
       // A mirrored node turns the order of the corners round.
       const mirrored = !pose.length && a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) < 0;
       for (const p of json.meshes[n.mesh].primitives) {
-        if (p.attributes.POSITION === undefined) continue;
+        // The line around a form is no surface of it.
+        if (p.attributes.POSITION === undefined || json.materials?.[p.material]?.extras?.line) continue;
         const pos = numbers(p.attributes.POSITION);
         const points = pos.length / 3;
         const pull = pulled(p.attributes, points, pose.length);

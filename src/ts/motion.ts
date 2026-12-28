@@ -295,10 +295,11 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
   let eye: Float64Array | undefined;
   for (const l of shape.mesh.layers) {
     const c = carried(l.id);
-    if (!c) bare.push(l);
+    if (!c || c.kind === "outline") bare.push(l);
     // Painted together, every part gets what any of them has, as zeros.
     else if (empty(l.data)) continue;
-    else if (c.kind === "eye") eye = l.data;
+    // It stays on the shape as well: the check for what flickers asks where an eye's ball is.
+    else if (c.kind === "eye") eye = l.data, bare.push(l);
     else if (c.kind === "hand") continue;
     else ({ bone: bones, chain: chains, morph: morphs })[c.kind].set(c.name, l.data);
   }

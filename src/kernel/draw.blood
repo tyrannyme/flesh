@@ -22,7 +22,9 @@ struct Look { cloth: u64, rough: f64, metal: f64, glow: V3, base: V3, clear: f64
     /// Whether its faces are seen from behind too, whether its picture cuts them out, and whether its finish says how open it is.
     both: bool, cut: bool, open: bool,
     /// Whether it stands in the way of light. A line drawn around a shape doesn't.
-    casts: bool }
+    casts: bool,
+    /// Whether it shows its own colour whatever light falls on it.
+    own: bool }
 
 // 1. Textures
 
@@ -853,6 +855,12 @@ priv fn Shot.met(f: Shot, t: u64, px: f64, py: f64) -> (f32, f32) {
     ((s.dot(h) / det).to_f32(), (dir.dot(s.cross(ab)) / det).to_f32())
 }
 
+/// The colour of a picture where the glow's would be, for what shows its own colour in any light.
+@inline(always) priv fn Fours.as_glow(f: Fours) -> Fours {
+    let (one, r, g, b) = (1.0f32, std.simd.f32x4.lane(f.x, 0), std.simd.f32x4.lane(f.y, 0), std.simd.f32x4.lane(f.z, 0))
+    Fours { x: std.simd.f32x4.from_array([one, one, 0.501960784f32, r]), y: std.simd.f32x4.from_array([one, one, 0.501960784f32, g]), z: std.simd.f32x4.from_array([one, one, 1.0f32, b]) }
+}
+
 /// Looks up what the surface is at every place of the batch.
 @overflow(wrap) @inline(never) priv fn Shot.look_up(f: Shot, seen: Seen, mut b: Batch) {
     let last = 0u32
@@ -903,12 +911,13 @@ priv fn Shot.met(f: Shot, t: u64, px: f64, py: f64) -> (f32, f32) {
         // The back of a face that shows is lit as its own side.
         std.simd.f32x4.store_slice(n * std.simd.f32x4.splat(lie.side), mut b.normal, k * 4)
         std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(from, 36), mut b.along, k * 4)
-        std.simd.f32x4.store_slice(c, mut b.color, k * 4)
+        std.simd.f32x4.store_slice(if look.own { all4(0.0) } else { c }, mut b.color, k * 4)
         let got = if f.cloths[cloth].levels.len() > 0 { f.cloths[cloth].at(level, su, sv) } else { apart_at(f.cloths[cloth].of, f.pictures, lie.across, su, sv) }
+        if look.own { got = got.as_glow() }
         std.simd.f32x4.store_slice(got.x * open + say, mut b.red, k * 4)
         std.simd.f32x4.store_slice(got.y * rough, mut b.green, k * 4)
         std.simd.f32x4.store_slice(got.z * metal, mut b.blue, k * 4)
-        if f.glows { std.simd.f32x4.store_slice(glow, mut b.glow, k * 4) }
+        if f.glows { std.simd.f32x4.store_slice(if look.own { glow * c } else { glow }, mut b.glow, k * 4) }
     }
 }
 
@@ -1455,7 +1464,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
         let finish = r.num().to_u64()
         let bumps = r.num().to_u64()
         let sides = r.int()
-        looks.push(Look { cloth: 0, rough: rough, metal: metal, glow: glow, base: base, clear: clear, picture: picture, shine: shine, finish: finish, bumps: bumps, both: sides % 2 != 0, cut: sides / 2 % 2 != 0, open: sides / 4 % 2 != 0 && finish > 0, casts: sides < 8 })
+        looks.push(Look { cloth: 0, rough: rough, metal: metal, glow: glow, base: base, clear: clear, picture: picture, shine: shine, finish: finish, bumps: bumps, both: sides % 2 != 0, cut: sides / 2 % 2 != 0, open: sides / 4 % 2 != 0 && finish > 0, casts: sides / 8 % 2 == 0, own: sides / 16 % 2 != 0 })
     }
     let textures = r.count()
     let most = r.count()

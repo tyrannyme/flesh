@@ -1,8 +1,6 @@
-import { type Mesh } from "./kernel.ts";
 import { Moving } from "./motion.ts";
 import { Socket } from "./socket.ts";
-import { MATERIAL } from "./kernel.ts";
-import { aged, crowned, cutOut, join, materials, Shape, type Here, type Ink, type Point } from "./shape.ts";
+import { aged, crowned, cutOut, drawn, faces, join, parted, Shape, SUN, unit, unlit, type Color, type Here, type Ink, type Material, type Point } from "./shape.ts";
 
 /** Parts by name, as a script exports them. */
 export type Parts = { [name: string]: Shape | Socket | Parts };
@@ -15,7 +13,7 @@ export function paint<T extends Shape | Parts>(model: T, f: (p: Point, here: Her
 
 /** Does something to the surface of all shapes of a model at once, and takes them apart again. Cards keep the picture that all copies
  * share: they are only given to `change`, and to `shade`. */
-function whole<T extends Shape | Parts>(model: T, change: (all: Shape, cards?: Shape) => Shape, shade?: (cards: Shape, rest?: Shape) => Shape): T {
+function whole<T extends Shape | Parts>(model: T, change: (all: Shape, cards?: Shape) => Shape, shade?: (cards: Shape, rest?: Shape) => Shape, aside: (m: Material) => boolean = () => false): T {
   const all: Shape[] = [];
   const walk = (x: Shape | Socket | Parts, name: string): void => {
     if (x instanceof Socket) return;
@@ -26,73 +24,29 @@ function whole<T extends Shape | Parts>(model: T, change: (all: Shape, cards?: S
   };
   walk(model, "");
   if (all.length === 0) throw new Error("paint: there is no shape in this model.");
-  const split = all.map(apart);
+  // What a finished file has around it stays as it is.
+  const split = all.map((s) => {
+    const { rest, those: lines } = parted(s, (m) => !!m.line || aside(m));
+    const { rest: solid, those: cards } = rest ? parted(rest, cutOut) : {};
+    return { rest: solid, cards, lines };
+  });
   const [solid, cut] = [split.flatMap((s) => s.rest ?? []), split.flatMap((s) => s.cards ?? [])];
   const [rest, cards] = [solid.length ? join(...solid) : undefined, cut.length ? join(...cut) : undefined];
   const done = rest && change(rest, cards);
   const shaded = cards && shade ? shade(cards, rest) : cards;
   const at = { rest: 0, cards: 0 };
   const taken = (from: Shape | undefined, which: "rest" | "cards", had: Shape | undefined) => (from && had ? [new Shape(faces(from.mesh, at[which], (at[which] += had.mesh.starts.length - 1)))] : []);
-  const parts = all.map((s, k) => new Shape(join(...taken(done, "rest", split[k]!.rest), ...taken(shaded, "cards", split[k]!.cards)).mesh, s.origin));
+  const parts = all.map((s, k) => new Shape(join(...taken(done, "rest", split[k]!.rest), ...taken(shaded, "cards", split[k]!.cards), ...(split[k]!.lines ? [split[k]!.lines!] : [])).mesh, s.origin));
   let next = 0;
   const put = (x: Shape | Socket | Parts): Shape | Socket | Parts =>
     x instanceof Socket ? x : x instanceof Shape ? parts[next++]! : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, put(v)]));
   return put(model) as T;
 }
 
-/** A shape as what has cards for its material, and the rest. */
-function apart(s: Shape): { rest?: Shape; cards?: Shape } {
-  const of = s.mesh.layers.find((l) => l.id === MATERIAL)?.data;
-  const cut = of && [...of].map((k) => cutOut(materials[k]!));
-  if (!cut?.includes(true)) return { rest: s };
-  if (!cut.includes(false)) return { cards: s };
-  const runs = (which: boolean) => cut.flatMap((c, f) => (c === which && cut[f - 1] !== which ? [f] : [])).map((from) => {
-    let to = from;
-    while (cut[to] === which) to++;
-    return new Shape(faces(s.mesh, from, to));
-  });
-  return { rest: join(...runs(false)), cards: join(...runs(true)) };
-}
-
-/** The faces from `from` up to `to` as a mesh of their own. */
-function faces(m: Mesh, from: number, to: number): Mesh {
-  const [first, last] = [m.starts[from]!, m.starts[to]!];
-  const now = new Map<number, number>();
-  const corners = m.corners.slice(first, last).map((v) => {
-    if (!now.has(v)) now.set(v, now.size);
-    return now.get(v)!;
-  });
-  const kept = [...now.keys()];
-  const co = new Float64Array(kept.length * 3);
-  kept.forEach((v, i) => co.set(m.co.subarray(v * 3, v * 3 + 3), i * 3));
-  return {
-    co,
-    starts: m.starts.slice(from, to + 1).map((c) => c - first),
-    corners,
-    layers: m.layers.map((l) => {
-      if (l.on === 1) return { ...l, data: l.data.slice(from * l.width, to * l.width) };
-      if (l.on === 2) return { ...l, data: l.data.slice(first * l.width, last * l.width) };
-      const data = new Float64Array(kept.length * l.width);
-      kept.forEach((v, i) => data.set(l.data.subarray(v * l.width, (v + 1) * l.width), i * l.width));
-      return { ...l, data };
-    }),
-  };
-}
-
 interface Box { low: number[]; high: number[] }
 
-/** How large its picture is, in pixels, and which blotches it gets. Without a size it is 1024, or 2048 where drawing would go soft. */
-type Finish = { size?: number; seed?: number };
-
-/** Finishes a model: paints all of it in one picture, with the grain of what each part is made of, soft shade where little light
- * comes, and as much wear as you say: grime in corners and where parts meet, edges rubbed bare, dirt near the ground, dull spots on
- * metal. `wear` goes from 0, as new, to 1, dug up. Glass and what glows stay as they are. A material keeps its name and can still
- * be recoloured. */
-export function finish<T extends Shape | Parts>(model: T, wear?: number, options?: Finish): T;
-export function finish<T extends Shape | Parts>(model: T, options?: Finish & { wear?: number }): T;
-export function finish<T extends Shape | Parts>(model: T, first: number | (Finish & { wear?: number }) = {}, more: Finish = {}): T {
-  const { wear = 0.35, size, seed = 0 } = typeof first === "number" ? { ...more, wear: first } : { ...first, ...more };
-  if (!(wear >= 0 && wear <= 1)) throw new Error(`finish: a wear of ${wear} is not between 0, as new, and 1, dug up.`);
+/** How large a model is, or the largest piece of a kit, from corner to corner and upward, and where it stands. */
+function measured(model: Shape | Parts): { big: number; low: number; tall: number } {
   const none = (): Box => ({ low: [Infinity, Infinity, Infinity], high: [-Infinity, -Infinity, -Infinity] });
   const measure = (x: Shape | Socket | Parts, box: Box): Box => {
     if (x instanceof Socket) return box;
@@ -111,7 +65,36 @@ export function finish<T extends Shape | Parts>(model: T, first: number | (Finis
   const kit = pieces.length > 1 && pieces.every((a, i) => pieces.every((b, j) => i === j || gap(a, b) > span(all) * 0.002));
   const largest = kit ? pieces.reduce((a, b) => (span(b) > span(a) ? b : a)) : all;
   const big = span(largest);
-  const low = all.low;
+  const low = all.low[1]!;
   const tall = largest.high[1]! - largest.low[1]!;
-  return whole(model, (shapes, cards) => aged(shapes, { amount: wear, size, seed, big, low: low[1]!, tall, cards }), crowned);
+  return { big, low, tall };
+}
+
+/** How large its picture is, in pixels, and which blotches it gets. Without a size it is 1024, or 2048 where drawing would go soft. */
+type Finish = { size?: number; seed?: number };
+
+/** Finishes a model: paints all of it in one picture, with the grain of what each part is made of, soft shade where little light
+ * comes, and as much wear as you say: grime in corners and where parts meet, edges rubbed bare, dirt near the ground, dull spots on
+ * metal. `wear` goes from 0, as new, to 1, dug up. Glass and what glows stay as they are. A material keeps its name and can still
+ * be recoloured. */
+export function finish<T extends Shape | Parts>(model: T, wear?: number, options?: Finish): T;
+export function finish<T extends Shape | Parts>(model: T, options?: Finish & { wear?: number }): T;
+export function finish<T extends Shape | Parts>(model: T, first: number | (Finish & { wear?: number }) = {}, more: Finish = {}): T {
+  const { wear = 0.35, size, seed = 0 } = typeof first === "number" ? { ...more, wear: first } : { ...first, ...more };
+  if (!(wear >= 0 && wear <= 1)) throw new Error(`finish: a wear of ${wear} is not between 0, as new, and 1, dug up.`);
+  const { big, low, tall } = measured(model);
+  return whole(model, (shapes, cards) => aged(shapes, { amount: wear, size, seed, big, low, tall, cards }), crowned);
+}
+
+/** Draws a model in the flat tones of a comic, in the place of `finish`: each part's own colour, one darker and cooler tone with a hard edge where the
+ * sun doesn't reach, and a dark line around it all. A game shows it so whatever its lamps do. `light` is the way toward the sun,
+ * `shade` what is left of a colour in the dark tone, and `line` how wide the line is on the whole, in metres: 0 leaves it out. Glass and what glows stay as they are. */
+export function comic<T extends Shape | Parts>(model: T, { light = SUN, shade = "#a3a7ba", line, ink, size = 2048 }: { light?: Point; shade?: Color; line?: number; ink?: Color; size?: number } = {}): T {
+  if (line !== undefined && !(line >= 0 && Number.isFinite(line))) throw new Error(`comic: a line ${line} m wide can't be drawn. Give it 0 or more, or leave it out.`);
+  const { big } = measured(model);
+  const toward = unit(light);
+  const done = whole(model, (all) => drawn(all, { size, light: toward, shade, reach: big * 0.25, lift: big * 0.003 }), unlit, (m) => m.glass > 0 || !!m.pane || m.glow.some((x) => x > 0));
+  const lined = (x: Shape | Socket | Parts): Shape | Socket | Parts =>
+    x instanceof Socket ? x : x instanceof Shape ? x.outline(line ?? big * 0.004, ink, toward) : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, lined(v)]));
+  return lined(done) as T;
 }

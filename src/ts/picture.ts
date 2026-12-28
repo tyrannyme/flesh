@@ -1,9 +1,9 @@
 import { call, MATERIAL, op } from "./kernel.ts";
-import { join, linear, materials, Shape, type Point, type Texture } from "./shape.ts";
+import { join, lined, linear, materials, Shape, type Point, type Texture } from "./shape.ts";
 import type { Part } from "./glb.ts";
 import { pixelsOf } from "./png.ts";
 
-const everything = (parts: Part[]): Shape[] => parts.flatMap((p) => [...(p.shape ? [p.shape] : []), ...everything(p.parts)]);
+const everything = (parts: Part[]): Shape[] => parts.flatMap((p) => [...(p.shape ? [lined(p.shape)] : []), ...everything(p.parts)]);
 
 /** The front three-quarter view, the side, the back three-quarter view and one from above. */
 export const FOUR: Point[] = [[0.62, 0.38, 1], [1, 0.12, 0.001], [-0.62, 0.38, -1], [-0.35, 1.5, 0.75]];
@@ -61,14 +61,14 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
   const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, options.bare ? 1 : options.floor === undefined ? 0 : 2, looks.length, ...looks.map(({ m, cut }) => (m.double || !options.sides ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0)), textures.length, most];
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, options.bare ? 1 : options.floor === undefined ? 0 : 2, looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.length, most];
   const drawn = textures.flatMap((t) => pixels(t, cuts.has(t), most));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);
   const { bytes } = call(
     op.draw,
-    [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.rough, m.metal, ...m.glow, ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide]), ...(options.bare || options.floor === undefined ? [] : [options.floor])],
+    [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.unlit ? 1 : m.rough, m.unlit ? 0 : m.metal, ...(m.unlit ? [1, 1, 1] : m.glow), ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide]), ...(options.bare || options.floor === undefined ? [] : [options.floor])],
     ints,
     [whole.mesh],
   );

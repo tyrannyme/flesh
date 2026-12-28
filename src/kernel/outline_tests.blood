@@ -1,0 +1,31 @@
+namespace flesh
+
+priv fn lines_of(m: Mesh) -> Vec<f64> { line_widths(m, 0.02, v3(0.0, 1.0, 0.0), []) }
+
+test "the line around a box is one closed skin outside it that looks inward" {
+    let m = box(1.0, 1.0, 1.0)
+    let h = hull(m, lines_of(m), [], [])
+    for t in h.twins() { assert t != NONE }
+    assert h.volume() < -1.03
+    assert h.volume() > -1.3
+}
+
+test "a line is thicker below than above" {
+    let wide = lines_of(box(1.0, 1.0, 1.0))
+    let m = box(1.0, 1.0, 1.0)
+    for v in 0..8u64 { for w in 0..8u64 { if m.at(v).y < m.at(w).y { assert wide[v] > wide[w] * 1.2 } } }
+}
+
+test "what is thin has a thin line, and a crumb has none" {
+    // Through a corner the plate is a little thicker than straight through.
+    for w in lines_of(box(1.0, 1.0, 0.01)) { assert w < 0.004 }
+    for w in lines_of(box(0.05, 0.05, 0.05)) { assert w == 0.0 }
+}
+
+test "a line leaves out the materials it is told to" {
+    let m = box(1.0, 1.0, 1.0)
+    let wide = lines_of(m)
+    m.layers.push(Layer { id: MATERIAL, on: ON_FACE, width: 1, mixes: false, data: [3.0, 3.0, 3.0, 3.0, 3.0, 4.0] })
+    assert hull(m, wide, [], [3]).faces() == 1
+    assert hull(m, wide, [3], []).faces() == 11
+}
