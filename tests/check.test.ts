@@ -3,7 +3,7 @@ import test from "node:test";
 import { check, strays } from "../src/ts/check.ts";
 import { facts } from "../src/ts/facts.ts";
 import { glb } from "../src/ts/glb.ts";
-import { box, join, material, mesh, moving, socket } from "../src/ts/index.ts";
+import { box, eye, join, material, mesh, moving, socket } from "../src/ts/index.ts";
 import { partsOf } from "../src/ts/script.ts";
 import { png } from "../src/ts/png.ts";
 
@@ -85,4 +85,21 @@ test("a socket has unit scale and a rigid carrier, and bone names also reach the
   assert.match(strays(model(false)).join(), /axle.socket_tip.*transformed.*follow/);
   assert.deepEqual(strays(model(true)), []);
   assert.match(strays(moving({ base }, { bones: { socket_L_tip: bone } })).join(), /socket_L_tip.*side last/);
+});
+
+test("the glint on an eye does not excuse a visible overlap nearby", () => {
+  const ball = eye(0.1);
+  assert.deepEqual(notes({ face: ball.stand() }), []);
+  const face = join(ball, box(0.04, 0.04, 0.03).front(0.095).color("#f33"), box(0.02, 0.03, 0.02).front(0.1).color("#44f")).stand();
+  const parts = partsOf({ face }, "m");
+  assert.ok(facts(glb("m", parts).bytes).overlaps!.some((o) => !o.sameColor && o.samples >= 3));
+  assert.match(check(parts).notes.join(), /face .*flickers/);
+});
+
+test("a shared cutout material does not hide different colours on two solids", () => {
+  const paint = material("patch", "#fff", { cut: true });
+  const plaque = join(base.of(paint).color("#b33"), box(0.3, 0.4, 0.4).up(0.5).front(0.3).of(paint).color("#33b"));
+  const parts = partsOf({ plaque }, "m");
+  assert.ok(facts(glb("m", parts).bytes).overlaps!.some((o) => !o.sameColor && o.samples >= 3));
+  assert.match(check(parts).notes.join(), /plaque .*flickers/);
 });

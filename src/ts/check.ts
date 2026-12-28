@@ -164,7 +164,7 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
   const pairs = new Map(row.map((p) => [pair(p), p]));
   for (const p of flush(all, mesh)) if (!pairs.has(pair(p))) pairs.set(pair(p), p);
   more(
-    [...pairs.values()].filter((p) => p.a !== p.b || !onEye(all.find((o) => o.name === p.a)!.shape, p.at)).map((p) => {
+    [...pairs.values()].filter((p) => p.points >= 3 || p.a !== p.b || !onEye(all.find((o) => o.name === p.a)!.shape, p.at)).map((p) => {
       const gap = p.gap < 1e-5 ? "" : `${+(p.gap * 1000).toFixed(2)} mm`;
       const angle = p.lean < 0.01 ? "" : `${+p.lean.toFixed(2)}°`;
       const apart = [gap, angle].filter(Boolean).join(" and ");
@@ -239,8 +239,8 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
       r.num();
       const [lean, gap, area] = [r.num(), r.num(), r.num()];
       const sizes = [[r.num(), r.num(), r.num()], [r.num(), r.num(), r.num()]];
-      // Sheets of one picture of tufts or leaves cross all the time, and nobody sees which of two is in front.
-      if (same || (first === second && materials[first]!.cut && a === b)) continue;
+      // A single object’s leaf cards form one mass in the finished file. Other cutouts can flicker.
+      if (same || (first === second && materials[first]!.name.startsWith("CatKit cards") && a === b)) continue;
       const names = [all[a]!.name, all[b]!.name].sort() as [string, string];
       const known = pairs.get(names.join("\n")) ?? { a: names[0], b: names[1], points: 0, area: 0, most: -1, at, lean, half, gap, sizes };
       pairs.set(names.join("\n"), known);
