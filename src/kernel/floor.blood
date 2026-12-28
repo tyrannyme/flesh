@@ -29,16 +29,7 @@ priv const BREADTH: f64 = 0.28
         at.all(tri, casts, -1.0f32, wide, mut low)
         at.cut_ones(tri, casts, holes, wide, mut low)
         let share = s.weight[k].to_f64() * dy
-        for i in 0..squares {
-            if low[i] == -1.0e30f32 { continue }
-            let spread = greater(0.0 - low[i].to_f64(), 0.0) / dy * BREADTH * scale
-            let want = lesser(spread * spread, soft[RADII.len()])
-            let l = 0u64
-            while l + 2 < soft.len() && soft[l + 1] < want { l += 1 }
-            let more = (want - soft[l]) / (soft[l + 1] - soft[l])
-            layers[l * squares + i] = layers[l * squares + i] + share * (1.0 - more)
-            layers[(l + 1) * squares + i] = layers[(l + 1) * squares + i] + share * more
-        }
+        for j in 0..wide { gathered(low[(j * wide)..((j + 1) * wide)], j * wide, squares, soft, BREADTH * scale / dy, share, mut layers) }
     }
     let sum = Vec.filled<f64>(squares, 0.0)
     let line = Vec.filled<f64>(wide, 0.0)
@@ -53,6 +44,21 @@ priv const BREADTH: f64 = 0.28
     }
     for i in 0..squares { sum[i] = greater(1.0 - sum[i] - layers[i], 0.0) }
     sum
+}
+
+/// Shares out one row of what one part of the sky doesn't reach to the two layers whose softness its height lies between.
+@overflow(wrap) @inline(never) priv fn gathered(low: [f32], from: u64, squares: u64, soft: [f64], slope: f64, share: f64, mut layers: [f64]) {
+    for i in 0..low.len() {
+        if low[i] == -1.0e30f32 { continue }
+        let spread = greater(0.0 - low[i].to_f64(), 0.0) * slope
+        let want = lesser(spread * spread, soft[soft.len() - 1])
+        let l = 0u64
+        while l + 2 < soft.len() && soft[l + 1] < want { l += 1 }
+        let more = (want - soft[l]) / (soft[l + 1] - soft[l])
+        let at = l * squares + from + i
+        layers[at] = layers[at] + share * (1.0 - more)
+        layers[at + squares] = layers[at + squares] + share * more
+    }
 }
 
 /// Gives every number in a line the mean of those up to `r` away from it. There is nothing past its ends.
