@@ -345,3 +345,10 @@ test("a named follow detects dotted paths that name two parts", () => {
   const lid = box(1, 1, 1);
   assert.throws(() => partsOf({ "kit.lid": lid, kit: { lid: lid.up(2) }, lamp: lid.follow("kit.lid") }, "kit"), /kit\.lid.*same path/);
 });
+
+test("following a rigid surface keeps the whole weight on its part", () => {
+  const lid = ball(1, 16).follow("base");
+  const handle = ball(1, 10).up(1).follow(lid);
+  const parts = partsOf({ kit: { handle }, lid, base: box(1, 1, 1) }, "m");
+  assert.deepEqual(flat(parts).map((p) => p.name), ["base", "base.handle", "base.lid"]);
+});

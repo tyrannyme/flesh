@@ -411,6 +411,8 @@ export class Shape {
     const { f, i } = call(op.ride, at, [n], [{ ...on.mesh, layers: [] }]);
     const layers = passed.map((l): Layer => {
       const data = new Float64Array(n * l.width);
+      // Interpolating three ones can round away from one, which would let a rigid follower come loose.
+      if (held(l) && l.data.every((x) => x === 1)) return { ...l, data: data.fill(1) };
       for (let v = 0; v < n; v++) for (let c = v * 3; c < v * 3 + 3; c++) for (let a = 0; a < l.width; a++) data[v * l.width + a]! += f[c]! * l.data[i[c]! * l.width + a]!;
       return { ...l, data };
     }).filter((l) => l.data.some((x) => x !== 0));
