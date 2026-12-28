@@ -82,3 +82,14 @@ test("a script with brackets in its name gets the line of the error", () => {
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test("a model cannot depend on the time at which the script runs", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flesh-"));
+  try {
+    fs.writeFileSync(path.join(dir, "clock.ts"), 'import { ball } from "flesh";\nexport default ball(performance.now());\n');
+    const { stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), "clock.ts"], { cwd: dir, encoding: "utf8" });
+    assert.match(stderr, /^clock\.ts:2 {2}performance.now.*same script/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});

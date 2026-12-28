@@ -30,6 +30,7 @@ export function steady(): void {
   const today = refuse("The date of today", "Write the date you mean.") as never;
   globalThis.Date = new Proxy(Date, { construct: (date, given) => (given.length ? Reflect.construct(date, given) : (today as () => never)()), apply: today }) as DateConstructor;
   Date.now = today;
+  performance.now = refuse("performance.now", "Write the time you mean.");
 }
 
 /** Runs a script and gives the parts it exports, and what it says about `--web` and about the ground. */
