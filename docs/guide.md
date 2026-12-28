@@ -233,6 +233,21 @@ varnished. `.of(material)` replaces everything, so say it before the colour and 
 needs. `noise` or a `bump` of your own on top of it, for beaten copper or old bark, shouts louder than the shape. Grain goes along the longest side of
 every piece, so build a plank wall from planks, and a stone wall from stones.
 
+**What is soft swells.** A cushion, a mattress, a velvet lining: the folds go down to nothing, and what lies between them bulges out. Lines drawn on a board stay a board. Buttoned
+velvet is rows of cushions on their corners, with a stud where four of them meet:
+
+```ts
+const step = 0.18, side = step / Math.SQRT2;
+const swell = (t: number) => Math.sqrt(1 - (2 * t / side) ** 2 * 0.96);
+const cushion = box(side, side, 0.11).subdivide(3, 1).move(([x, y, z]) => [x, y, z * swell(x) * swell(y)]).smooth().turn("z", 45);
+const rows = <T>(count: number, make: (x: number, y: number) => T) =>
+  Array.from({ length: count }, (_, r) => Array.from({ length: 6 + (r % 2) }, (_, c) => make((c - 2.5 - (r % 2) / 2) * step, r * step / 2))).flat();
+const opening = box(0.9, 0.54, 0.2).at(0, 0.27, 0.1);
+const lining = join(...rows(7, (x, y) => cushion.at(x, y, 0))).keep(opening).color("#a3182b").cloth();
+const studs = join(...rows(5, (x, y) => ball(0.014, 14).scale(1, 1, 0.6).at(x, y + step / 2, 0.012))).keep(opening).color("#e0b04a").metal(0.3);
+const frame = box(0.98, 0.62, 0.1).at(0, 0.27, 0.03).cut(opening).color("#6b3d22").wood();
+```
+
 ### Finish it
 
 ```ts
@@ -433,6 +448,8 @@ What gave earlier figures away, and what to do instead:
 - **Small head, thin limbs.** A cartoon is about 3 heads tall: `person(1.2, { heads: 3 })` puts the joints there, with the waist at 45 in 100 and a hand half a head
   long. A dwarf has 2.8 to 3.2 heads, a wizard 3.2 to 3.5. Places of your own go before it. Clear air between arms and body.
 - **A coarse, angular outline.** Few points, `smooth: 4`, and 32 to 44 sides on a robe, a head or a beard.
+- **Arms of no known length.** Hanging, a hand ends beside the hip. Raised, it just clears the top of the head, on a bear or a doll as well. Bend an arm that has
+  to reach further, or move the body: a longer one is what people see first.
 - **Pieces that show.** One tube from the neck to the hem, one from the shoulder to the cuff, each with `.follow([bones])`. Grow nose, ears and
   cheeks out of the head with `blend`. Only what is another material is another part.
 - **A crude face.** One feeling, said by brows, lids and mouth alike, that reads from across a room. Everything curves: a straight edge or an even row looks flat. `eye()` big and low on the head, with a
@@ -467,6 +484,23 @@ for (const [end, z] of [["Fore", 0.24], ["Hind", -0.26]] as const)
   }
 const fox = blend(0.05, trunk, neck, head, tail, both(leg(0.24, -0.02)), both(leg(-0.26, 0.035)), { triangles: 6000 })
   .paint(([, y, z]) => (y < 0.2 ? "#4a2c22" : z < -0.74 ? "#fff1dc" : "#d9692b")).skin().follow(Object.keys(bones));   // then muzzle, ears and paws, blended in too
+```
+
+An animal's eye is nearly all iris. White all around it is a frightened person's: `eye(0.05, { iris: "#e8901a", size: 0.9, white: "#2b1a12", open: 0.8, lean: 14 })` has a
+dark rim instead, and a heavy brow over it makes an eagle.
+
+Feathers lie like tiles, in rows from the bottom up, each row half a feather on. The root sinks in and the tip stands off, so every one throws a shadow on the next. Large
+and few on the back and the wings, small toward the neck, in two or three tones close together, and none on the face:
+
+```ts
+const breast = tube([[0, 0, 0], [0, 0.25, 0.02], [0, 0.6, 0.04], [0, 0.9, 0]], [0.2, 0.3, 0.27, 0.13], 40, { smooth: 5 }).color("#9c6226");
+const feather = plate(curve([[0, 0.02], [0.077, 0], [0.074, -0.12], [0, -0.2], [-0.074, -0.12], [-0.077, 0]], 2, { closed: true }), 0.007)
+  .move(([x, y, z]) => [x, y, z - 0.004 - y * 0.2]);   // the root sinks in, the tip stands off
+const rows = Array.from({ length: 6 }, (_, r) => Array.from({ length: 12 }, (_, k) => {
+  const turn = ((k + (r % 2) / 2) * Math.PI) / 6, tone = ["#c5873b", "#bd7d33", "#cc9145"][(k * 2 + r) % 3]!;
+  return feather.scale(1.1 - r * 0.07).color(tone).onto(breast, [Math.sin(turn) * 0.3, 0.24 + r * 0.1, Math.cos(turn) * 0.3]);
+})).flat();
+const bird = join(breast, ...rows).skin();
 ```
 
 Hands. They end inside the sleeve, 8 hundredths of their size behind the wrist, and take `.skin()`, `.leather()` for gloves, and any colour:
