@@ -60,3 +60,16 @@ test("seams do not hide inside-out shells or make a two-sided shell show holes",
   assert.match(notes({ cover: mesh(points, faces.map((f, i) => i ? f.toReversed() : f)) }).join(), /cover look the other way.*counter-clockwise/);
   assert.deepEqual(notes({ cover: mesh(points, faces.map((f) => f.toReversed())) }), []);
 });
+
+test("a prop can stand alone in a scene, but loose pieces still need support", () => {
+  const scene = { base, cap: box(0.5, 0.1, 0.5).on(base), seat: base.left(3) };
+  const report = check(partsOf(scene, "m"));
+  assert.deepEqual(report.notes, []);
+  assert.match(report.ideas.join(), /seat stands at least 2 m/);
+  const field = join(...Array.from({ length: 8 }, (_, i) => base.right(2 * i).up(i % 2)));
+  const parts = partsOf({ field }, "m");
+  assert.equal(facts(glb("m", parts).bytes).floating!.length, 4);
+  const loose = check(parts).notes;
+  assert.equal(loose.length, 4);
+  assert.match(loose.join(), /field around 2, 1.5, 0 hangs in the air.*\.down\(1\)/);
+});

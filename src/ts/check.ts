@@ -138,7 +138,8 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string,
     const [low, high] = [spot(), spot()];
     const middle = place(low.map((l, a) => (l + high[a]!) / 2));
     const rest = near < 0 ? "" : ` The nearest is ${part(near) === of ? "the rest of it" : part(near)}, ${n(gap)} away at ${place(at)}.`;
-    air.push(`${pieces === 1 ? "A piece" : `${pieces} pieces`} of ${of} around ${middle} hang${pieces === 1 ? "s" : ""} in the air, ${n(above)} above the ground.${rest} Make them meet.`);
+    const what = pieces === 1 ? `A piece of ${of}` : `A group of ${pieces} pieces including part of ${of}`;
+    air.push(`${what} around ${middle} hangs in the air, ${n(above)} above the ground.${rest} Lower it with .down(${metres(above, above)}) or join it to a support.`);
   }
   more(air, "groups hang in the air");
 
@@ -312,7 +313,7 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
   if (uneven) {
     for (const [name, y] of begins)
       if (Math.abs(y) > big * 0.002)
-        notes.push(`${name} begins ${n(Math.abs(y))} ${y < 0 ? "below" : "above"} the ground${y < 0 ? more(name) : ""}, and each piece of a kit stands on it. ${y < 0 ? `Lift it: .up(${metres(-y, big)}).pivot(x, ${metres(-y, big)}, z) stands there and still turns and snaps at the height it had.` : "Put it down."}`);
+        notes.push(`${name} begins ${n(Math.abs(y))} ${y < 0 ? "below" : "above"} the ground${y < 0 ? more(name) : ""}, and each piece of a kit stands on it. ${y < 0 ? `Lift it: .up(${metres(-y, big)}). To keep the same pivot, set .pivot(x, y, z) to its old position afterwards.` : `Put it down with .down(${metres(y, big)}).`}`);
   } else {
     // All pieces of a kit begin at one height here.
     const y = kit ? Math.min(...begins.values()) : least;
@@ -323,10 +324,17 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
   }
+  const ideas: string[] = kit ? ["The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps."] : [];
   if (!kit && all.length > 1)
     for (const [i, { name, shape }] of all.entries()) {
-      const gap = Math.min(...all.map(({ shape: other }, j) => (i === j ? Infinity : between(shape.bounds, other.bounds))));
-      if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
+      // Boxes give only a lower bound. A prop can stand by itself in a scene.
+      let gap = Infinity;
+      for (let j = 0; j < all.length && gap > big * 0.002; j++)
+        if (i !== j) gap = Math.min(gap, between(shape.bounds, all[j]!.shape.bounds));
+      if (gap > big * 0.002) {
+        const grounded = shape.bounds.low[1] <= low[1]! + Math.hypot(...size) * 0.005;
+        (grounded ? ideas : notes).push(`${name} stands at least ${n(gap)} from the other parts. If they should meet, move it against one with .on() or .rightOf().`);
+      }
     }
   // Each piece of a kit stands by itself, and what is a gap in it follows its own size, not that of the whole row.
   if (kit) {
@@ -337,7 +345,6 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     for (const group of groups) notes.push(...faults(group, n, row.filter((p) => group.some((q) => q.name === p.a))));
   } else notes.push(...faults(all, n));
   notes.push(...cardNotes(all, Math.hypot(...size), n));
-  const ideas: string[] = kit ? ["The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps."] : [];
   const used = new Set<Material>();
   for (const { name, shape } of all) {
     const uv = shape.mesh.layers.some((l) => l.id === UV);
