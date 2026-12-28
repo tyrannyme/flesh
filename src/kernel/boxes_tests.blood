@@ -38,3 +38,19 @@ test "a way through a heap of triangles misses none that it goes through, and fe
     assert some > 0
     assert some * 3 < many
 }
+
+test "box searches return the leaves in order across runs, including the last" {
+    let low = [v3(((i * 43) % 79).to_f64(), 0.0, 0.0) for i in 0..79u64]
+    let high = [p.add(v3(0.5, 0.5, 0.5)) for p in low]
+    let part = [i / 11 for i in 0..79u64]
+    let tree = Boxes.new(low.clone(), high.clone(), part)
+    let found = Vec.new<u64>()
+    for k in 0..79u64 {
+        tree.touching(low[k], high[k], mut found)
+        assert found.len() == 1 && found[0] == k
+        tree.crossed(low[k], high[k], mut found)
+        assert found.len() == 1 && found[0] == k
+        tree.around(low[k], high[k], Vec.filled<V3>(8, v3(0.0, 0.0, 0.0)), Vec.filled<V3>(8, v3(80.0, 1.0, 1.0)), mut found)
+        assert found.len() == 1 && found[0] == k
+    }
+}

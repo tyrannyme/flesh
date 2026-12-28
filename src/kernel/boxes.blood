@@ -13,7 +13,8 @@ pub struct Boxes {
 }
 
 @derive(Copy)
-priv struct Node { low: V3, high: V3, from: u64, to: u64, right: u64, part: u64 }
+// Nodes are in depth-first order. A miss jumps to past, the first node outside this subtree.
+priv struct Node { past: u64, low: V3, high: V3, from: u64, to: u64, right: u64, part: u64 }
 
 const LEAF: u64 = 4
 
@@ -76,12 +77,13 @@ priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64) -> u64 {
     if to - from == 1 { return b.grow(runs[from].from, runs[from].to) }
     let at = b.nodes.len()
     let z = v3(0.0, 0.0, 0.0)
-    b.nodes.push(Node { low: z, high: z, from: runs[from].from, to: runs[from].from, right: 0, part: NONE })
+    b.nodes.push(Node { past: at + 1, low: z, high: z, from: runs[from].from, to: runs[from].from, right: 0, part: NONE })
     let middle = (from + to) / 2
     let l = b.gather(runs, from, middle)
     let r = b.gather(runs, middle, to)
     b.nodes[at].low = b.nodes[l].low.least(b.nodes[r].low)
     b.nodes[at].high = b.nodes[l].high.most(b.nodes[r].high)
+    b.nodes[at].past = b.nodes.len()
     b.nodes[at].right = r
     // How many boxes, to say which of two nodes to open.
     b.nodes[at].to = b.nodes[at].from + (b.nodes[l].to - b.nodes[l].from) + (b.nodes[r].to - b.nodes[r].from)
@@ -92,7 +94,7 @@ priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64) -> u64 {
 @overflow(wrap) priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64) -> u64 {
     let at = b.nodes.len()
     let z = v3(0.0, 0.0, 0.0)
-    b.nodes.push(Node { low: z, high: z, from: from, to: to, right: 0, part: NONE })
+    b.nodes.push(Node { past: at + 1, low: z, high: z, from: from, to: to, right: 0, part: NONE })
     if to - from <= LEAF {
         let low = b.low[b.order[from]]
         let high = b.high[b.order[from]]
@@ -112,6 +114,7 @@ priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64) -> u64 {
     let r = b.grow(middle, to)
     b.nodes[at].low = b.nodes[l].low.least(b.nodes[r].low)
     b.nodes[at].high = b.nodes[l].high.most(b.nodes[r].high)
+    b.nodes[at].past = b.nodes.len()
     b.nodes[at].right = r
     b.nodes[at].part = if b.nodes[l].part == b.nodes[r].part { b.nodes[l].part } else { NONE }
     at
@@ -188,21 +191,20 @@ pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
 @overflow(wrap) pub fn Boxes.touching(b: Boxes, low: V3, high: V3, mut out: Vec<u64>) {
     out.clear()
     if b.nodes.len() == 0 { return }
-    let left: Vec<u64> = [0]
-    while left.len() > 0 {
-        let at = left[left.len() - 1]
-        left.truncate(left.len() - 1)
+    let at = 0u64
+    while at < b.nodes.len() {
         let x = b.nodes[at]
-        if !meets(x.low, x.high, low, high) { continue }
+        if !meets(x.low, x.high, low, high) {
+            at = x.past
+            continue
+        }
         if x.right == 0 {
             for i in x.from..x.to {
                 let s = b.order[i]
                 if meets(b.low[s], b.high[s], low, high) { out.push(s) }
             }
-        } else {
-            left.push(x.right)
-            left.push(at + 1)
         }
+        at += 1
     }
 }
 
@@ -217,23 +219,20 @@ pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
     let wide = (all.high.sub(all.low).length() + q.sub(p).length() + p.sub(all.low).length()) * 1.0e-9
     let mid = p.add(q).mul(0.5)
     let h = q.sub(p).mul(0.5)
-    let left: [u64; 72] = [0u64; 72]
-    let n = 1u64
-    while n > 0 {
-        n -= 1
-        let at = left[n]
+    let at = 0u64
+    while at < b.nodes.len() {
         let x = b.nodes[at]
-        if !meets(x.low, x.high, low, high) || !on_way(x.low, x.high, mid, h, wide) { continue }
+        if !meets(x.low, x.high, low, high) || !on_way(x.low, x.high, mid, h, wide) {
+            at = x.past
+            continue
+        }
         if x.right == 0 {
             for i in x.from..x.to {
                 let s = b.order[i]
                 if meets(b.low[s], b.high[s], low, high) && on_way(b.low[s], b.high[s], mid, h, wide) { out.push(s) }
             }
-        } else {
-            left[n] = x.right
-            left[n + 1] = at + 1
-            n += 2
         }
+        at += 1
     }
 }
 
@@ -250,24 +249,24 @@ pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
 @overflow(wrap) pub fn Boxes.around(b: Boxes, low: V3, high: V3, least: [V3], most: [V3], mut out: Vec<u64>) {
     out.clear()
     if b.nodes.len() == 0 { return }
-    let left: [u64; 72] = [0u64; 72]
-    let n = 1u64
-    while n > 0 {
-        n -= 1
-        let at = left[n]
+    let at = 0u64
+    while at < b.nodes.len() {
         let x = b.nodes[at]
-        if !meets(x.low, x.high, low, high) { continue }
-        if x.part != NONE && !meets(least[x.part], most[x.part], low, low) { continue }
+        if !meets(x.low, x.high, low, high) {
+            at = x.past
+            continue
+        }
+        if x.part != NONE && !meets(least[x.part], most[x.part], low, low) {
+            at = x.past
+            continue
+        }
         if x.right == 0 {
             for i in x.from..x.to {
                 let s = b.order[i]
                 if meets(b.low[s], b.high[s], low, high) { out.push(s) }
             }
-        } else {
-            left[n] = x.right
-            left[n + 1] = at + 1
-            n += 2
         }
+        at += 1
     }
 }
 
