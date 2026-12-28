@@ -146,6 +146,7 @@ const SHARE: f64 = 0.5
         // How far each bone is, or the nearest of those that hang on it.
         let foot = [toward(p, ends[k * 2], ends[k * 2 + 1]) for k in 0..bones]
         let far = [foot[k].sub(p).length() for k in 0..bones]
+        let spot = foot.clone()
         // The same from its skin, so a flank isn't nearer to a thin arm than to its own spine. And how far along the bones that place lies.
         let alone = [far[k] - half[k] for k in 0..bones]
         let skin = alone.clone()
@@ -153,7 +154,10 @@ const SHARE: f64 = 0.5
         for back in 0..bones {
             let k = bones - 1 - back
             if on[k] == NONE { continue }
-            far[on[k]] = lesser(far[on[k]], far[k])
+            if far[k] < far[on[k]] {
+                far[on[k]] = far[k]
+                spot[on[k]] = spot[k]
+            }
             if skin[k] < skin[on[k]] {
                 skin[on[k]] = skin[k]
                 deep[on[k]] = root[k].sub(ends[on[k] * 2]).length() + deep[k]
@@ -169,6 +173,7 @@ const SHARE: f64 = 0.5
             for k in 0..bones { if on[k] == from && (near == NONE || far[k] < far[near]) { near = k } }
             if near == NONE { continue }
             let claim = Vec.filled<f64>(bones, 0.0)
+            let whole = over_a_gap(m, own, boxes, p, spot[near], size, mut found) == false
             let sum = 0.0f64
             for k in 0..bones {
                 if on[k] != from { continue }
@@ -184,6 +189,8 @@ const SHARE: f64 = 0.5
                 }
                 claim[k] = past
                 share[k] = past * soft(1.0 - (far[k] - far[near]) / half[k])
+                // The other leg may be as near as a finger's breadth, but where the way to it leaves this one it has no say.
+                if whole && k != near && share[k] > 0.0 && over_a_gap(m, own, boxes, p, spot[k], size, mut found) { share[k] = 0.0 }
                 sum = sum + share[k]
             }
             let taken = 0.0f64
@@ -380,6 +387,10 @@ const STEEP: f64 = 1.25
     let one = in_air(m, tri, boxes, p, q.add(off), long, size, mut found)
     if one <= 1.0 { return one }
     lesser(one, in_air(m, tri, boxes, p, q.sub(off), long, size, mut found))
+}
+/// Whether the way from `p` to `q` leaves the shape.
+@inline(always) priv fn over_a_gap(m: Mesh, tri: [u64], boxes: Boxes, p: V3, q: V3, size: f64, mut found: Vec<u64>) -> bool {
+    (through(m, tri, boxes, p, q, size, mut found) - 1.0) * q.sub(p).length() > size * 1.0e-4
 }
 /// The same for one way, slightly off, so it doesn't run along an edge. Past the shape's end there is only air, so counting back from there
 /// tells what is inside.

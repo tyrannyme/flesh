@@ -69,6 +69,26 @@ test "a big head moves only what is at the neck, not the trousers" {
     assert out.f[(all.verts() - 13) * 4 + 3] > 0.999
 }
 
+test "trousers that name their bones keep the legs apart, a finger's breadth from each other" {
+    // The gap is 0.01 wide and the legs 0.1 thick to either side, so the other bone is hardly further than the own one.
+    let ring: Vec<f64> = []
+    for k in 0..21u64 {
+        ring.push(0.1)
+        ring.push(k.to_f64() * 0.05)
+    }
+    let m = Mesh { co: [], starts: [0], corners: [], layers: [] }
+    beside(mut m, lathe(ring, 24, false), v3(-0.105, 0.0, 0.0))
+    let one = m.verts()
+    beside(mut m, lathe(ring, 24, false), v3(0.105, 0.0, 0.0))
+    m.layers.push(Layer { id: 0, on: 0, width: 1, mixes: true, data: Vec.filled<f64>(m.verts(), 1.0) })
+    let out = Block.new()
+    hand_over(m, [v3(0.0, 1.1, 0.0), v3(0.0, 1.3, 0.0), v3(-0.105, 1.0, 0.0), v3(-0.105, 0.0, 0.0), v3(0.105, 1.0, 0.0), v3(0.105, 0.0, 0.0)], [NONE, 0, 0], mut out)
+    for v in 0..m.verts() {
+        assert out.f[v * 3 + (if v < one { 2u64 } else { 1u64 })] < 1.0e-9
+        if m.at(v).y < 0.8 { assert out.f[v * 3 + (if v < one { 1u64 } else { 2u64 })] > 0.999999 }
+    }
+}
+
 test "a sleeve that names its bones hands over at the elbow, as wide as it is thick, and keeps its thickness bent by 100 degrees" {
     // Along X, 0.1 thick to either side, with the elbow at 0.6. Beside it another shape that has no say.
     let ring: Vec<f64> = []
