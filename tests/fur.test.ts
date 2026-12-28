@@ -7,7 +7,7 @@ import { check } from "../src/ts/check.ts";
 import { glb } from "../src/ts/glb.ts";
 import { COLOR, load, NORMAL } from "../src/ts/kernel.ts";
 import { partsOf } from "../src/ts/script.ts";
-import { ball, finish, fur, type Point } from "../src/ts/index.ts";
+import { ball, box, finish, fur, mesh, type Point } from "../src/ts/index.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
@@ -65,4 +65,9 @@ test("what it can't do, it says", () => {
   assert.throws(() => fur(skin, { long: 40 }), /long is 40/);
   assert.throws(() => fur(skin, { lift: 3 }), /lift is 3/);
   assert.throws(() => fur(skin, { where: () => false }), /no place for it/);
+});
+
+test("fur says how long a tuft must be and needs a surface", () => {
+  assert.throws(() => fur(box(1, 1, 1), { long: 0.005, triangles: 80 }), /long.*above 0.0069/);
+  assert.throws(() => fur(mesh([], [])), /fur: .*no faces/);
 });

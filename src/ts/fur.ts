@@ -77,6 +77,7 @@ export function fur(skin: Shape, options: Fur = {}): Shape {
   if (!(skin instanceof Shape)) throw new Error("fur: say what it grows on first: fur(body, { long: 0.05 }).");
   const odd = Object.keys(options).find((k) => !OPTIONS.includes(k));
   if (odd) throw new Error(`fur: there is no "${odd}". It has ${OPTIONS.slice(0, -1).join(", ")} and ${OPTIONS.at(-1)}.`);
+  if (!skin.mesh.corners.length) throw new Error("fur: the skin has no faces. Give it a shape to grow on, such as ball(0.2).");
   const big = Math.hypot(...skin.size);
   const { long = big * 0.09, color = ["#b9a07c", "#efe2c6"], flow = [0, -1, 0], lift = 0.3, where = () => true, triangles = 4000, seed = 1 } = options;
   const some = (x: number) => String(+x.toPrecision(2));
@@ -113,7 +114,7 @@ export function fur(skin: Shape, options: Fur = {}): Shape {
     const p = plus(plus(a, plus(b, a, -1), u), plus(c, a, -1), v);
     if (where(p) && reach(p) > big * 0.004) tried.push(p);
   }
-  if (!tried.length) throw new Error("fur: there is no place for it. where(p) says no everywhere on this skin, or long is 0.");
+  if (!tried.length) throw new Error(`fur: there is no place for it. Give it a patch where where(p) says yes and long is above ${some(big * 0.004)} m.`);
   let roots: Point[] = [];
   for (let apart = Math.sqrt((area * (tried.length / (many * 8))) / many) * 1.05; ; apart *= 0.93) {
     roots = spread(tried, apart, many);
