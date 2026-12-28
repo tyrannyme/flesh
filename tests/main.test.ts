@@ -50,3 +50,23 @@ test("the six moments of a clip can be looked at from near, from a side, and wit
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test("an error names the file and the line where it is, also in a file that the script imports", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flesh-"));
+  try {
+    const said = (script: string, shared: string) => {
+      fs.mkdirSync(path.join(dir, "lib"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "table.ts"), script);
+      fs.writeFileSync(path.join(dir, "lib/leg.ts"), shared);
+      const { status, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), "table.ts"], { cwd: dir, encoding: "utf8" });
+      assert.equal(status, 1);
+      return stderr;
+    };
+    const table = 'import { leg } from "./lib/leg.ts";\n\nexport default leg();\n';
+    assert.match(said(table, 'import { tube } from "flesh";\nexport const leg = () =>\n  tube([[0, 0, 0]], 1);\n'), /^lib\/leg\.ts:3, from table\.ts:3 {2}tube: the path needs/);
+    assert.match(said(table, "\nexport const leg: = 3;\n"), /^lib\/leg\.ts:2 {2}Unexpected token/);
+    assert.match(said('import { box } from "flesh";\nexport default box(1, 1, 1).nope();\n', ""), /^table\.ts:2 {2}There is no nope/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});

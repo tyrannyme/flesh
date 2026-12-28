@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Part } from "./glb.ts";
 import type { Clip } from "./rig.ts";
 import type { Point } from "./shape.ts";
@@ -226,8 +227,19 @@ try {
 } catch (error) {
   const { explain } = await import("./help.ts");
   const e = error as Error;
-  const line = e.stack?.split("\n").find((l) => l.includes(path.basename(file)))?.match(/:(\d+)(?::\d+\)?)?$/)?.[1];
-  console.error(`${path.basename(file)}${line ? `:${line}` : ""}  ${explain(e)}`);
+  // Where it went wrong in the script or in a file that it imports, and then where the script asked for that.
+  const engine = fileURLToPath(new URL("./", import.meta.url));
+  const home = path.dirname(path.resolve(file));
+  const places = (e.stack ?? "").split("\n").flatMap((l) => {
+    const [, at, line] = /((?:file:\/\/|[A-Za-z]:[\\/]|\/)[^()]*?\.[cm]?[jt]s)(?:\?[^:]*)?:(\d+)(?::\d+)?\)?$/.exec(l) ?? [];
+    if (!at) return [];
+    const full = at.startsWith("file:") ? fileURLToPath(at) : path.normalize(at);
+    return full.startsWith(engine) || full.includes("node_modules") ? [] : [{ name: path.relative(home, full).replaceAll("\\", "/"), line }];
+  });
+  const own = places.find((p) => p.name === path.basename(file));
+  const [first] = places;
+  const where = !first ? path.basename(file) : `${first.name}:${first.line}${own && own.name !== first.name ? `, from ${own.name}:${own.line}` : ""}`;
+  console.error(`${where}  ${explain(e)}`);
   if (process.env["FLESH_TRACE"]) console.error(e);
   process.exit(1);
 }
