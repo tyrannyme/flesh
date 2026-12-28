@@ -355,7 +355,7 @@ pub fn tree_of(m: Mesh, tri: [u64], part: [u64]) -> Boxes {
         low.push(a.least(b).least(c))
         high.push(a.most(b).most(c))
     }
-    Boxes.new(move low, move high, part)
+    Boxes.sorted(move low, move high, part, true)
 }
 
 /// The pieces that a point is inside of: a line out of it leaves them once more than it enters.

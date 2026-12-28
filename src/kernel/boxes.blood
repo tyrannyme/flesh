@@ -1,7 +1,7 @@
 namespace flesh
 
 /// Boxes in a tree, to find those that touch without comparing all of them. They are sorted along a Morton curve (Morton,
-/// 1966) and halved from there.
+/// 1966) and split by position or by their common prefix.
 pub struct Boxes {
     low: Vec<V3>
     high: Vec<V3>
@@ -31,6 +31,13 @@ const LEAF: u64 = 4
 @inline(always) pub fn V3.most(a: V3, b: V3) -> V3 { v3(std.f64.max(a.x, b.x), std.f64.max(a.y, b.y), std.f64.max(a.z, b.z)) }
 
 pub fn Boxes.new(move low: Vec<V3>, move high: Vec<V3>, part: [u64]) -> Boxes {
+    Boxes.sorted(move low, move high, part, false)
+}
+
+/// For many rays, split each piece at changes of Morton prefix (Karras, 2012).
+/// Keep the same order of the leaves. Pair searches keep their original splits
+/// too, since those determine the order of the pairs.
+pub fn Boxes.sorted(move low: Vec<V3>, move high: Vec<V3>, part: [u64], rays: bool) -> Boxes {
     let n = low.len()
     let b = Boxes { low: move low, high: move high, order: Vec.with_capacity<u64>(n), nodes: Vec.with_capacity<Node>(n), part: part.to_vec() }
     if n == 0 { return b }
@@ -59,11 +66,11 @@ pub fn Boxes.new(move low: Vec<V3>, move high: Vec<V3>, part: [u64]) -> Boxes {
             i += 1
         }
         keys.sort_unstable()
-        for k in keys { b.order.push(k & 0xffffffff) }
+        b.order.append_copy(keys)
         runs.push(Run { key: morton(low.add(high).mul(0.5).sub(from).mul(s)), from: first, to: i })
     }
     runs.sort_by { (x: Run, y: Run) -> std.Ordering => if x.key != y.key { x.key.cmp(y.key) } else { x.from.cmp(y.from) } }
-    let _root = b.gather(runs, 0, runs.len())
+    let _root = b.gather(runs, 0, runs.len(), if rays { 36 } else { 0 })
     b
 }
 
@@ -73,14 +80,16 @@ priv struct Run { key: u64, from: u64, to: u64 }
 @inline(always) @overflow(wrap) priv fn morton(p: V3) -> u64 { apart3(p.x.to_u64()) << 2 | apart3(p.y.to_u64()) << 1 | apart3(p.z.to_u64()) }
 
 /// A tree of the trees of some runs.
-priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64) -> u64 {
-    if to - from == 1 { return b.grow(runs[from].from, runs[from].to) }
+priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64, limit: u64) -> u64 {
+    if to - from == 1 { return b.grow(runs[from].from, runs[from].to, limit) }
     let at = b.nodes.len()
     let z = v3(0.0, 0.0, 0.0)
     b.nodes.push(Node { past: at + 1, low: z, high: z, from: runs[from].from, to: runs[from].from, right: 0, part: NONE })
     let middle = (from + to) / 2
-    let l = b.gather(runs, from, middle)
-    let r = b.gather(runs, middle, to)
+    // Beyond this depth at most 32 further halvings fit in the search stack.
+    let left = if limit > 0 { limit - 1 } else { 0u64 }
+    let l = b.gather(runs, from, middle, left)
+    let r = b.gather(runs, middle, to, left)
     b.nodes[at].low = b.nodes[l].low.least(b.nodes[r].low)
     b.nodes[at].high = b.nodes[l].high.most(b.nodes[r].high)
     b.nodes[at].past = b.nodes.len()
@@ -91,11 +100,12 @@ priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64) -> u64 {
     at
 }
 
-@overflow(wrap) priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64) -> u64 {
+@overflow(wrap) priv fn Boxes.grow(mut b: Boxes, from: u64, to: u64, limit: u64) -> u64 {
     let at = b.nodes.len()
     let z = v3(0.0, 0.0, 0.0)
     b.nodes.push(Node { past: at + 1, low: z, high: z, from: from, to: to, right: 0, part: NONE })
     if to - from <= LEAF {
+        for i in from..to { b.order[i] = b.order[i] & 0xffffffff }
         let low = b.low[b.order[from]]
         let high = b.high[b.order[from]]
         let part = b.part[b.order[from]]
@@ -110,8 +120,22 @@ priv fn Boxes.gather(mut b: Boxes, runs: [Run], from: u64, to: u64) -> u64 {
         return at
     }
     let middle = (from + to) / 2
-    let l = b.grow(from, middle)
-    let r = b.grow(middle, to)
+    let left = limit
+    if limit > 0 {
+        let (first, last) = (b.order[from], b.order[to - 1])
+        // The xor with the longer common prefix is the smaller one.
+        if first >> 32 != last >> 32 {
+            let (lo, hi) = (from, to - 1)
+            while hi - lo > 1 {
+                let k = (lo + hi) / 2
+                if (first ^ b.order[k]) < (last ^ b.order[k]) { lo = k } else { hi = k }
+            }
+            middle = hi
+        }
+        left -= 1
+    }
+    let l = b.grow(from, middle, left)
+    let r = b.grow(middle, to, left)
     b.nodes[at].low = b.nodes[l].low.least(b.nodes[r].low)
     b.nodes[at].high = b.nodes[l].high.most(b.nodes[r].high)
     b.nodes[at].past = b.nodes.len()

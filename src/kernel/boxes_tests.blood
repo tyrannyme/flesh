@@ -18,6 +18,8 @@ test "a way through a heap of triangles misses none that it goes through, and fe
     }
     let tri = m.triangles()
     let tree = tree_of(m, tri, Vec.filled<u64>(400, NONE))
+    let halves = Boxes.new(tree.low.clone(), tree.high.clone(), tree.part)
+    let original = Vec.new<u64>()
     let (near, wide) = (Vec.new<u64>(), Vec.new<u64>())
     let (some, many) = (0u64, 0u64)
     for k in 0..200u64 {
@@ -27,6 +29,8 @@ test "a way through a heap of triangles misses none that it goes through, and fe
         if k % 5 == 0 { q = v3(q.x, p.y, p.z) }
         tree.crossed(p, q, mut near)
         tree.touching(p.least(q), p.most(q), mut wide)
+        halves.crossed(p, q, mut original)
+        assert near.view_of() == original.view_of()
         some += near.len()
         many += wide.len()
         for t in wide {
