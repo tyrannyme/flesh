@@ -101,7 +101,8 @@ export const materials: Material[] = [];
 const known = new Map<string, number>();
 const textures = new Map<Texture, number>();
 export function store(m: Material): number {
-  const key = JSON.stringify(m, (_, v) => {
+  // Whatever order it was put together in.
+  const key = JSON.stringify(Object.entries(m).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)), (_, v) => {
     if (!v || !(painted.has(v) || v.png instanceof Uint8Array)) return v;
     if (!textures.has(v)) textures.set(v, textures.size);
     return textures.get(v);

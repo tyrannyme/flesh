@@ -5,7 +5,10 @@ import fs from "node:fs";
 import test from "node:test";
 import { ball, blend, box, join, loft, material, mesh, plate, rock, rod, star, type Point } from "../src/ts/index.ts";
 import { carried, materials, type Shape } from "../src/ts/shape.ts";
-import { load, COLOR, MATERIAL, SHARP, UV } from "../src/ts/kernel.ts";
+import { load, COLOR, MATERIAL, NORMAL, SHARP, UV } from "../src/ts/kernel.ts";
+import { glb } from "../src/ts/glb.ts";
+import { read } from "../src/ts/read.ts";
+import { partsOf } from "../src/ts/script.ts";
 
 if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
 
@@ -228,4 +231,25 @@ test("what blend can't do is refused, with the shape and what to write instead",
   assert.throws(() => blend(0.1, b, mesh([[0, 0, 0], [1, 0, 0], [0, 0, 1]], [[0, 1, 2]])), /argument 3, .* has a hole.*thickness/);
   assert.throws(() => blend(0.1, b, box(1, 0.00001, 1).up(1)), /argument 3, .* too thin.* join\(blend/);
   assert.throws(() => blend(0.1, b, ball(0.5).paint(([, y]) => (y > 0 ? "#ff0000" : "#0000ff"), 128)), /picture.*Blend first/);
+});
+
+test("a cut or a union beside a rounded edge leaves the flat faces flat to the light", () => {
+  const flat = plate([[-0.025, 0.03], [0.025, 0.03], [0.07, 0.17], [0.02, 0.21], [-0.05, 0.16]], 0.012).round(0.005).color("#f0a35b");
+  for (const [name, made] of [["union", flat.union(ball(0.045, 20).scale(1, 1, 0.7))], ["cut", flat.cut(box(0.02, 0.02, 0.1).up(0.12))]] as const) {
+    const [{ mesh: { co, corners, layers } }] = read(glb("m", partsOf({ blade: made })).bytes).map((p) => p.shape) as [Shape];
+    const normals = layers.find((l) => l.id === NORMAL)!.data;
+    let seen = 0;
+    for (let t = 0; t < corners.length; t += 3) {
+      if (![0, 1, 2].every((k) => Math.abs(co[corners[t + k]! * 3 + 2]! - 0.006) < 1e-6)) continue;
+      seen++;
+      for (let k = 0; k < 3; k++) assert.ok(normals[(t + k) * 3 + 2]! > 0.999, `${name}: a corner of the front leans to ${normals[(t + k) * 3 + 2]}`);
+    }
+    assert.ok(seen > 2, `${name}: the front has ${seen} triangles`);
+  }
+});
+
+test("the same material put together in another order is the same material", () => {
+  const [a, b] = [box(1, 1, 1).color("#e2674a").rough(0.4), box(1, 1, 1).rough(0.4).color("#e2674a")];
+  const of = (s: Shape) => s.mesh.layers.find((l) => l.id === MATERIAL)!.data[0];
+  assert.equal(of(a), of(b));
 });

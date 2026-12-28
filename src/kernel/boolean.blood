@@ -1229,6 +1229,7 @@ priv fn Skin.dress(move k: Skin, j: Job, shapes: [Mesh]) -> Carved {
         }
     }
     if m.layers.len() > 0 { k.fill(j, shapes, shape, face, mut m) }
+    if m.find(SOFT) is .Some(l) { k.end_bevels(j, shapes, shape, face, l, mut m) }
     Carved { mesh: move m, shape: move shape, face: move face, wrong: j.wrong.clone(), trouble: k.trouble, again: 0 }
 }
 
@@ -1288,6 +1289,36 @@ priv fn Skin.fill(k: Skin, j: Job, shapes: [Mesh], shape: [u64], face: [u64], mu
             }
         }
         m.layers[i].data = move data
+    }
+}
+
+/// A bevel runs on into the faces beside it, however far it turns. An edge that the cut made is none of those: there it is as sharp as its angle.
+priv fn Skin.end_bevels(k: Skin, j: Job, shapes: [Mesh], shape: [u64], face: [u64], soft: u64, mut m: Mesh) {
+    let flat = m.normals()
+    let twin = m.twins()
+    let owner = m.owners()
+    let least = std.f64.cos(40.0 * TURN / 360.0)
+    let hard = Vec.filled<f64>(m.corners.len(), 0.0)
+    let any = false
+    for c in 0..m.corners.len() {
+        let t = twin[c]
+        if t == NONE || t < c { continue }
+        let f = owner[c]
+        let g = owner[t]
+        if (m.layers[soft].data[f] == 0.0 && m.layers[soft].data[g] == 0.0) || flat[f].dot(flat[g]) >= least { continue }
+        let c2 = if c + 1 == m.starts[f + 1] { m.starts[f] } else { c + 1 }
+        let t2 = if t + 1 == m.starts[g + 1] { m.starts[g] } else { t + 1 }
+        let old = shape[f] == shape[g] && k.edge_of(j, shapes[shape[f]], face[f], c, c2) != NONE && k.edge_of(j, shapes[shape[g]], face[g], t, t2) != NONE
+        if old { continue }
+        hard[c] = 1.0
+        hard[t] = 1.0
+        any = true
+    }
+    if !any { return }
+    if m.find(SHARP) is .Some(l) {
+        if m.layers[l].on == ON_CORNER { for c in 0..hard.len() { if hard[c] != 0.0 { m.layers[l].data[c * m.layers[l].width] = 1.0 } } }
+    } else {
+        m.layers.push(Layer { id: SHARP, on: ON_CORNER, width: 1, mixes: false, data: move hard })
     }
 }
 
