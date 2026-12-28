@@ -12,11 +12,24 @@ namespace flesh
 // through a wall, that cuts its skin in two. The part that lies within the bounds of the hollow thing went in. A hand that reached in by
 // the opening is still in one with its arm, and so is a finger that lies around a rim and presses into it.
 
+/// Only pairs that meet need a record. The order of the keys, never that
+/// of the map, decides the order of ties in a clip.
+@derive(Copy)
+priv struct Breach { by: f64, when: u64, at: V3 }
+priv struct Breaches { keys: Vec<u64>, hits: Map<u64, Breach> }
+
+priv fn Breaches.keep(mut b: Breaches, key: u64, by: f64, when: u64, at: V3) {
+    if b.hits.lookup(key) is .Some(old) {
+        if by <= old.by { return }
+    } else { b.keys.push(key) }
+    b.hits.insert(key, Breach { by: by, when: when, at: at })
+}
+
 /// The rest form is `m`, and `moves` has the places of its points at each moment, one moment after the other. Points belong to the
-/// groups `of`, and `may[a * groups + b]` says whether to look at a point of `a` in a surface of `b`. Reported for each such pair is the
+/// groups `of`, and `allows(a, b, false)` says whether to check entry, `allows(a, b, true)` escape. Reported for each pair is the
 /// deepest point past `least`: 0, a, b, the moment, then how deep and where. Starting with 1 are those where a came out through b,
-/// where b is something that a `wears`, in the same order as `may`. `beside` is how near two surfaces lie side by side.
-@overflow(wrap) pub fn pierced(m: Mesh, moves: [f64], of: [u64], groups: u64, wears: [bool], may: [bool], least: f64, beside: f64, mut out: Block) {
+/// where b is something that a wears. `beside` is how near two surfaces lie side by side.
+@overflow(wrap) pub fn pierced(m: Mesh, moves: [f64], of: [u64], groups: u64, inward: bool, clothed: [bool], least: f64, beside: f64, mut out: Block, allows: (u64, u64, bool) -> bool) {
     let n = m.verts()
     let tri = m.triangles()
     let count = tri.len() / 3
@@ -27,9 +40,7 @@ namespace flesh
     for c in 0..twins.len() { if twins[c] == NONE { whole[pieces[owner[c]]] = false } }
     let part = [pieces[owner[tri[t * 3]]] for t in 0..count]
     let still = tree_of(m, tri, part)
-    let deep = Vec.filled<f64>(groups * groups, 0.0)
-    let when = Vec.filled<u64>(groups * groups, 0)
-    let place = Vec.filled<V3>(groups * groups, v3(0.0, 0.0, 0.0))
+    let reports = Breaches { keys: [], hits: Map.new<u64, Breach>() }
     let used = Vec.filled<bool>(n, false)
     let own = Vec.filled<u64>(n, NONE)
     for c in 0..m.corners.len() {
@@ -41,8 +52,6 @@ namespace flesh
     let covers: Vec<(u64, u64)> = []
     // The second look at a thigh asks only what comes out. A group with no clothing
     // to check cannot supply a covered point, whichever way its surface faces.
-    let inward = std.slice.any(may) { (yes: bool) -> bool => yes }
-    let clothed = [std.slice.any(wears[(g * groups)..((g + 1) * groups)]) { (yes: bool) -> bool => yes } for g in 0..groups]
     let way = ways_out(m)
     let reach = least * 10.0
     let hits: Vec<(u64, f64, bool)> = []
@@ -50,7 +59,7 @@ namespace flesh
         if !used[v] || !clothed[of[v]] || way[v].length() <= 0.0 { continue }
         crossings(m, tri, still, part, m.at(v), way[v], reach, mut found, mut hits)
         let over = Vec.new<u64>()
-        for (b, _, _) in hits { if whole[b] && !over.contains(b) && wears[of[v] * groups + of[b]] { over.push(b) } }
+        for (b, _, _) in hits { if whole[b] && !over.contains(b) && allows(of[v], of[b], true) { over.push(b) } }
         if over.is_empty() { continue }
         crossings(m, tri, still, part, m.at(v), way[v].mul(-1.0), reach * 10.0, mut found, mut hits)
         for b in over {
@@ -66,17 +75,14 @@ namespace flesh
     let (first_least, first_most) = boxes_of(m, own)
     let asked = Vec.filled<bool>(n, false)
     let began = Vec.filled<Vec<u64>>(n, [])
-    let far_out = Vec.filled<f64>(groups * groups, 0.0)
-    let when_out = Vec.filled<u64>(groups * groups, 0)
-    let place_out = Vec.filled<V3>(groups * groups, v3(0.0, 0.0, 0.0))
     let now = m.clone()
     now.layers.clear()
     let edges = if inward { m.edges().0 } else { [] }
     // What lay across a wall when the figure was made belongs there.
-    let belong = Belong { groups: groups, wears: wears, of: [], made: [] }
+    let belong = Belong { of: [], made: [] }
     // They come in the order of their pairs.
     if inward {
-        for cut in cuts(m, tri, still, part, edges, own, whole, first_least, first_most, belong, mut found, mut hits) {
+        for cut in cuts(m, tri, still, part, edges, own, whole, first_least, first_most, belong, mut found, mut hits, allows) {
             if belong.made.is_empty() || belong.made[belong.made.len() - 1] != (cut.a, cut.b) { belong.made.push((cut.a, cut.b)) }
         }
         belong.of = groups_of(m, of, own)
@@ -91,7 +97,7 @@ namespace flesh
             crossings(now, tri, tree, part, now.at(v), out_of[v].mul(-1.0), reach * 10.0, mut found, mut hits)
             let far = within_flesh(hits, own[v], b)
             let pair = of[v] * groups + of[b]
-            if far <= least * 0.5 || far <= far_out[pair] { continue }
+            if far <= least * 0.5 { continue }
             crossings(now, tri, tree, part, now.at(v), out_of[v], reach * 3.0, mut found, mut hits)
             let hidden = false
             for (q, _, _) in hits { if q == b { hidden = true } }
@@ -100,10 +106,7 @@ namespace flesh
             not[b] = false
             if tree.nearest_but(corners, now.at(v), far, not) is .Some(hit) { far = hit.far }
             not[b] = true
-            if far <= least * 0.5 || far <= far_out[pair] { continue }
-            far_out[pair] = far
-            when_out[pair] = k
-            place_out[pair] = now.at(v)
+            if far > least * 0.5 { reports.keep(pair * 2 + 1, far, k, now.at(v)) }
         }
         if !inward { continue }
         let (least_of, most_of) = boxes_of(now, own)
@@ -131,43 +134,35 @@ namespace flesh
                 if hit.far <= least { continue }
                 let to = of[m.corners[tri[hit.tri * 3]]]
                 let pair = of[v] * groups + to
-                if !may[pair] || hit.far <= deep[pair] { continue }
+                if !allows(of[v], to, false) { continue }
                 let near = false
                 for c in 0..3u64 { if m.corner(tri[hit.tri * 3 + c]).sub(m.at(v)).length() < beside { near = true } }
                 if near { continue }
-                deep[pair] = hit.far
-                when[pair] = k
-                place[pair] = now.at(v)
+                reports.keep(pair * 2, hit.far, k, now.at(v))
             }
         }
-        let cut = cuts(now, tri, tree, part, edges, own, whole, least_of, most_of, belong, mut found, mut hits)
+        let cut = cuts(now, tri, tree, part, edges, own, whole, least_of, most_of, belong, mut found, mut hits, allows)
         let from = 0u64
         while from < cut.len() {
             let to = from
             while to < cut.len() && cut[to].a == cut[from].a && cut[to].b == cut[from].b { to += 1 }
             for deepest in swallowed(now, tree, corners, edges, cut[from..to], own, least_of, most_of, least, mut not) {
                 let (v, hit) = deepest
-                let pair = of[v] * groups + of[m.corners[tri[hit.tri * 3]]]
-                if !may[pair] || hit.far <= deep[pair] { continue }
+                let to_group = of[m.corners[tri[hit.tri * 3]]]
+                let pair = of[v] * groups + to_group
+                if !allows(of[v], to_group, false) { continue }
                 if holders(m, tri, still, part, first_least, first_most, m.at(v), mut found).contains(cut[from].b) { continue }
-                deep[pair] = hit.far
-                when[pair] = k
-                place[pair] = now.at(v)
+                reports.keep(pair * 2, hit.far, k, now.at(v))
             }
             from = to
         }
     }
-    for a in 0..groups {
-        for b in 0..groups {
-            let pair = a * groups + b
-            if deep[pair] > 0.0 {
-                for x in [0u64, a, b, when[pair]] { out.i.push(x.to_i32()) }
-                for x in [deep[pair], place[pair].x, place[pair].y, place[pair].z] { out.f.push(x) }
-            }
-            if far_out[pair] > 0.0 {
-                for x in [1u64, a, b, when_out[pair]] { out.i.push(x.to_i32()) }
-                for x in [far_out[pair], place_out[pair].x, place_out[pair].y, place_out[pair].z] { out.f.push(x) }
-            }
+    reports.keys.sort_unstable()
+    for key in reports.keys {
+        if reports.hits.lookup(key) is .Some(hit) {
+            let pair = key / 2
+            for x in [key % 2, pair / groups, pair % groups, hit.when] { out.i.push(x.to_i32()) }
+            for x in [hit.by, hit.at.x, hit.at.y, hit.at.z] { out.f.push(x) }
         }
     }
 }
@@ -178,11 +173,11 @@ priv struct Through { a: u64, b: u64, edge: u64 }
 
 /// What may lie across what: the pairs of pieces that did when the figure was made, in order, and those of which one wears the other. A
 /// figure with a thousand scales has a million of these, so they are asked for and never listed. Without `of`, nothing belongs.
-priv struct Belong { groups: u64, wears: [bool], of: Vec<Vec<u64>>, made: Vec<(u64, u64)> }
+priv struct Belong { of: Vec<Vec<u64>>, made: Vec<(u64, u64)> }
 
-@overflow(wrap) priv fn Belong.has(b: Belong, x: u64, y: u64) -> bool {
+@overflow(wrap) priv fn Belong.has(b: Belong, x: u64, y: u64, allows: (u64, u64, bool) -> bool) -> bool {
     if b.of.is_empty() { return false }
-    for g in b.of[x] { for h in b.of[y] { if b.wears[g * b.groups + h] || b.wears[h * b.groups + g] { return true } } }
+    for g in b.of[x] { for h in b.of[y] { if allows(g, h, true) || allows(h, g, true) { return true } } }
     let (from, to) = (0u64, b.made.len())
     while from < to {
         let mid = (from + to) / 2
@@ -201,7 +196,7 @@ priv struct Belong { groups: u64, wears: [bool], of: Vec<Vec<u64>>, made: Vec<(u
 }
 
 /// The edges that go through the surface of another piece, but for those that `belong`, those of one pair together.
-@overflow(wrap) priv fn cuts(m: Mesh, tri: [u64], tree: Boxes, part: [u64], edges: [(u64, u64)], own: [u64], whole: [bool], low: [V3], high: [V3], belong: Belong, mut found: Vec<u64>, mut hits: Vec<(u64, f64, bool)>) -> Vec<Through> {
+@overflow(wrap) priv fn cuts(m: Mesh, tri: [u64], tree: Boxes, part: [u64], edges: [(u64, u64)], own: [u64], whole: [bool], low: [V3], high: [V3], belong: Belong, mut found: Vec<u64>, mut hits: Vec<(u64, f64, bool)>, allows: (u64, u64, bool) -> bool) -> Vec<Through> {
     let out = Vec.new<Through>()
     let solid = [b for b in 0..low.len() if whole[b] && low[b].x <= high[b].x]
     let boxes = Boxes.new([low[b] for b in solid], [high[b] for b in solid], Vec.filled<u64>(solid.len(), NONE))
@@ -216,7 +211,7 @@ priv struct Belong { groups: u64, wears: [bool], of: Vec<Vec<u64>>, made: Vec<(u
             boxes.touching(low[a], high[a], mut candidates)
             for index in candidates {
                 let b = solid[index]
-                if b != a && !belong.has(a, b) { near.push(b) }
+                if b != a && !belong.has(a, b, allows) { near.push(b) }
             }
         }
         let (p, q) = (m.at(u), m.at(v))

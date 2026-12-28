@@ -63,33 +63,51 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
       }
     }
   }
-  // No two limbs, and no cloth that could share a bone. This includes any
-  // number of rigid parts at the root, or all on a single carrier.
-  if (new Set(groups.map((g) => g.bone).filter(Boolean)).size < 2) return () => [];
-  const apart = (a: string, b: string) => {
-    const [p, q] = [a.split("."), b.split(".")];
-    let same = 0;
-    while (same < p.length && same < q.length && p[same] === q[same]) same++;
-    return p.length + q.length - 2 * same;
-  };
-  // A limb may press into what it hangs on.
-  const may = groups.flatMap((g) => groups.map((h) => (g.bone && h.bone && apart(g.bone, h.bone) >= 2 ? 1 : 0)));
-  // A limb wears what bends with the same bone, as a sleeve does. That bone hangs on another that moves one of them, too: a leg and the
-  // trunk it hangs on share the trunk's bone, and neither wears the other.
-  const holders = new Map<string, string[]>();
+  // A limb may press into itself or what it hangs on. Every other pair
+  // of nonempty bone paths is at least two steps apart.
+  const paths = [...new Set(groups.map((g) => g.bone).filter(Boolean))];
+  if (paths.length < 2) return () => [];
+  const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf(".")));
+  const inward = paths.length > 2 || (parent(paths[0]!) !== paths[1] && parent(paths[1]!) !== paths[0]);
+  const id = new Map(paths.map((path, i) => [path, i + 1]));
+  const parts = new Map<string, Set<string>>();
   for (const { part, bone } of groups) {
-    if (!holders.has(part)) holders.set(part, []);
-    holders.get(part)!.push(bone);
+    if (!parts.has(part)) parts.set(part, new Set());
+    parts.get(part)!.add(bone);
   }
-  const held = (part: string) => holders.get(part)!;
-  const worn = (g: (typeof groups)[number], by: string) => {
-    if (g.part === by) return false;
-    const has = held(by);
-    return has.includes(g.bone) && [...held(g.part), ...has].some((above) => above && g.bone.startsWith(`${above}.`));
+  const above = (part: string, bone: string) => {
+    for (let p = parent(bone); p; p = parent(p)) if (parts.get(part)!.has(p)) return true;
+    return false;
   };
-  const wears = groups.flatMap((g) => groups.map((h) => (worn(g, h.part) ? 1 : 0)));
-  const under = groups.flatMap((g) => groups.map((h) => (g.low && g.part !== h.part && !held(h.part).includes(g.bone) && held(h.part).some((above) => above && g.bone.startsWith(`${above}.`)) ? 1 : 0)));
-  if (!may.includes(1) && !wears.includes(1) && !under.includes(1)) return () => [];
+  // A sleeve shares a bone with a limb and at least one of them also
+  // follows a bone above it. Index these bindings once per part.
+  const partId = new Map([...parts.keys()].map((name, k) => [name, k]));
+  const held: number[] = [];
+  const counts = new Map<string, { all: number; higher: number }>();
+  const legs = new Set(groups.filter((g) => g.low).map((g) => g.bone));
+  const under = (g: (typeof groups)[number], other: string) => !!g.low && g.part !== other && !parts.get(other)!.has(g.bone) && above(other, g.bone);
+  const skirts = new Set<string>();
+  for (const [part, bones] of parts) {
+    for (const bone of bones) {
+      const higher = +above(part, bone);
+      const n = counts.get(bone) ?? { all: 0, higher: 0 };
+      n.all++;
+      n.higher += higher;
+      counts.set(bone, n);
+      held.push(partId.get(part)!, id.get(bone) ?? 0, higher);
+    }
+    for (const leg of legs) if (!bones.has(leg) && above(part, leg)) {
+      skirts.add(leg);
+      held.push(partId.get(part)!, id.get(leg)!, 2);
+    }
+  }
+  const bindings = groups.flatMap(({ part, bone, low }) => {
+    const higher = above(part, bone);
+    const n = counts.get(bone)!;
+    const clothed = higher ? n.all > 1 : n.higher > 0;
+    return [partId.get(part)!, id.get(bone) ?? 0, id.get(parent(bone)) ?? 0, +higher, +clothed, +(!!low && skirts.has(bone))];
+  });
+  if (!inward && !skirts.size && ![...counts.values()].some((n) => n.higher && n.all > 1)) return () => [];
   const { mesh } = join(...rest.map((p) => p.shape));
   // What a clip tucks away goes with all that hangs on it.
   const tuck = (g: (typeof groups)[number], tucks: readonly string[]) => tucks.find((t) => g.part === t || g.part.startsWith(`${t}.`) || g.bone.split(".").includes(t));
@@ -100,15 +118,15 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
     const places = poses.flatMap((now) => now.map((p) => p.shape.mesh.co));
     const all = new Float64Array(places.reduce((n, p) => n + p.length, 0));
     places.reduce((at, p) => (all.set(p, at), at + p.length), 0);
-    const look = (least: number, wears: number[], may: number[]) => {
+    const look = (least: number, leg: boolean) => {
       const numbers = new Float64Array(all.length + 2);
       numbers.set([size * least, size * 0.06]);
       numbers.set(all, 2);
-      return call(op.pierced, numbers, [groups.length, poses.length, of.length, ...of, ...wears, ...may], [{ ...mesh, layers: [] }]);
+      return call(op.pierced, numbers, [groups.length, poses.length, of.length, ...of, +(!leg && inward), +leg, ...bindings, held.length / 3, ...held], [{ ...mesh, layers: [] }]);
     };
-    const looked = [look(0.012, wears, may)];
+    const looked = [look(0.012, false)];
     // A thigh that swings against a skirt cuts it open from the hem up, and shows long before it is deep.
-    if (under.includes(1)) looked.push(look(0.003, under, under.map(() => 0)));
+    if (skirts.size) looked.push(look(0.003, true));
     const [f, i] = [looked.flatMap((l) => [...l.f]), looked.flatMap((l) => [...l.i])];
     const found = new Map<string, Deep>();
     for (let k = 0; k < i.length / 4; k++) {
@@ -122,7 +140,7 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
       const bones = [last(g.bone), last(h.bone)] as const;
       const key = [String(out), tucked ?? "", ...(out ? [g.part, h.part] : [`${g.part}\t${bones[0]}`, `${h.part}\t${bones[1]}`]).sort()].join("\n");
       const by = f[k * 4]!;
-      if (by > (found.get(key)?.by ?? 0)) found.set(key, { a, b, out, thigh: under[i[k * 4 + 1]! * groups.length + i[k * 4 + 2]!] === 1, by, k: times[i[k * 4 + 3]!]!, at: [f[k * 4 + 1]!, f[k * 4 + 2]!, f[k * 4 + 3]!], bones, ...(tucked !== undefined && { tucked }) });
+      if (by > (found.get(key)?.by ?? 0)) found.set(key, { a, b, out, thigh: under(g, h.part), by, k: times[i[k * 4 + 3]!]!, at: [f[k * 4 + 1]!, f[k * 4 + 2]!, f[k * 4 + 3]!], bones, ...(tucked !== undefined && { tucked }) });
     }
     return [...found.values()].sort((x, y) => y.by - x.by);
   };

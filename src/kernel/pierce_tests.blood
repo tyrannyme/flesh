@@ -1,5 +1,14 @@
 namespace flesh
 
+/// Small tests list the two directions explicitly, even for asymmetric checks.
+priv fn probe_clip(m: Mesh, moves: [f64], of: [u64], groups: u64, wears: [bool], may: [bool], least: f64, beside: f64, mut out: Block) {
+    let inward = std.slice.any(may) { (yes: bool) -> bool => yes }
+    let clothed = [std.slice.any(wears[(g * groups)..((g + 1) * groups)]) { (yes: bool) -> bool => yes } for g in 0..groups]
+    pierced(m, moves, of, groups, inward, clothed, least, beside, mut out) { (a: u64, b: u64, escape: bool) -> bool =>
+        if escape { wears[a * groups + b] } else { may[a * groups + b] }
+    }
+}
+
 test "a ball that moves into a drum is told, and one that began in it is not" {
     let m = lathe([0.3, 0.0, 0.3, 1.0], 16, false)
     let body = m.verts()
@@ -16,7 +25,7 @@ test "a ball that moves into a drum is told, and one that began in it is not" {
     let moved = m.co.clone()
     for v in body..m.verts() { moved[v * 3] = moved[v * 3] - 0.45 }
     let out = Block.new()
-    pierced(m, moved, of, 2, [false, false, true, false], [false, false, true, false], 0.02, 0.05, mut out)
+    probe_clip(m, moved, of, 2, [false, false, true, false], [false, false, true, false], 0.02, 0.05, mut out)
     assert out.i.len() == 4 && out.i[0] == 0 && out.i[1] == 1 && out.i[2] == 0
     // Its side is at 0.25, and the drum's flat side a little within 0.3.
     assert out.f[0] > 0.03 && out.f[0] < 0.051
@@ -24,7 +33,7 @@ test "a ball that moves into a drum is told, and one that began in it is not" {
     let start = m.clone()
     start.co = move moved
     let none = Block.new()
-    pierced(start, m.co, of, 2, [false, false, true, false], [false, false, true, false], 0.02, 0.05, mut none)
+    probe_clip(start, m.co, of, 2, [false, false, true, false], [false, false, true, false], 0.02, 0.05, mut none)
     assert none.i.is_empty()
 }
 
@@ -41,15 +50,15 @@ test "an elbow that comes through its sleeve is told, and a hand that leaves by 
         up[v * 3 + 1] = up[v * 3 + 1] + 0.6
     }
     let none = Block.new()
-    pierced(m, up, of, 2, [false, false, true, false], [false, false, false, false], 0.02, 0.05, mut none)
+    probe_clip(m, up, of, 2, [false, false, true, false], [false, false, false, false], 0.02, 0.05, mut none)
     assert none.i.is_empty()
     let out = Block.new()
-    pierced(m, aside, of, 2, [false, false, true, false], [false, false, false, false], 0.02, 0.05, mut out)
+    probe_clip(m, aside, of, 2, [false, false, true, false], [false, false, false, false], 0.02, 0.05, mut out)
     assert out.i.len() == 4 && out.i[0] == 1 && out.i[1] == 1 && out.i[2] == 0
     assert out.f[0] > 0.03 && out.f[0] < 0.045
     // Asking about the other direction as well gives the same account of the sleeve.
     let both = Block.new()
-    pierced(m, aside, of, 2, [false, false, true, false], [false, true, false, false], 0.02, 0.05, mut both)
+    probe_clip(m, aside, of, 2, [false, false, true, false], [false, true, false, false], 0.02, 0.05, mut both)
     let last = both.i.len() - 4
     for k in 0..4u64 { assert out.i[k] == both.i[last + k] && out.f[k] == both.f[last + k] }
 }
@@ -75,10 +84,10 @@ test "an arm that goes through the wall of a hollow thing is told, and one that 
         across[v * 3 + 1] = m.co[v * 3] + 0.5
     }
     let none = Block.new()
-    pierced(m, inn, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut none)
+    probe_clip(m, inn, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut none)
     assert none.i.is_empty()
     let out = Block.new()
-    pierced(m, across, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut out)
+    probe_clip(m, across, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut out)
     assert out.i.len() == 4 && out.i[0] == 0 && out.i[1] == 1 && out.i[2] == 0
     // Its end is in the middle, 0.29 from the wall all around.
     assert out.f[0] > 0.2 && out.f[0] < 0.29

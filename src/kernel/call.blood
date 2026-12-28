@@ -295,13 +295,32 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let moments = r.count()
             let n = r.count()
             let of = [x.to_u64() for x in r.ints(n)]
-            let wears = [x != 0 for x in r.ints(groups * groups)]
-            let may = [x != 0 for x in r.ints(groups * groups)]
+            let inward = r.int() != 0
+            let leg = r.int() != 0
+            // Part, bone, parent, also follows an ancestor, has clothing, has a skirt.
+            let bindings = r.ints(groups * 6)
+            let clothed = [bindings[k * 6 + (if leg { 5u64 } else { 4 })] != 0 for k in 0..groups]
+            let held = Map.new<u64, i32>()
+            let count = r.count()
+            for _k in 0..count {
+                let part = r.count()
+                let bone = r.count()
+                held.insert(part << 32 | bone, r.int())
+            }
             let least = r.num()
             let beside = r.num()
             let moves = r.nums(moments * n * 3)
             let m = r.mesh()
-            pierced(m, moves, of, groups, wears, may, least, beside, mut out)
+            pierced(m, moves, of, groups, inward, clothed, least, beside, mut out) { (a: u64, b: u64, escape: bool) -> bool =>
+                let (x, y) = (a * 6, b * 6)
+                let (p, q) = (bindings[x + 1], bindings[y + 1])
+                if !escape {
+                    p != 0 && q != 0 && p != q && bindings[x + 2] != q && bindings[y + 2] != p
+                } else if !clothed[a] || bindings[x] == bindings[y] { false }
+                else if held.lookup(bindings[y].to_u64() << 32 | p.to_u64()) is .Some(h) {
+                    if leg { h == 2 } else { h != 2 && (h == 1 || bindings[x + 3] != 0) }
+                } else { false }
+            }
         }
         CARD => card(mut r, mut out)
         CROWN => crown(mut r, mut out)
