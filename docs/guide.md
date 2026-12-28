@@ -494,11 +494,11 @@ and few on the back and the wings, small toward the neck, in two or three tones 
 
 ```ts
 const breast = tube([[0, 0, 0], [0, 0.25, 0.02], [0, 0.6, 0.04], [0, 0.9, 0]], [0.2, 0.3, 0.27, 0.13], 40, { smooth: 5 }).color("#9c6226");
-const feather = plate(curve([[0, 0.02], [0.077, 0], [0.074, -0.12], [0, -0.2], [-0.074, -0.12], [-0.077, 0]], 2, { closed: true }), 0.007)
+const feather = plate(curve([[0, 0.02], [0.085, 0], [0.074, -0.12], [0, -0.2], [-0.074, -0.12], [-0.085, 0]], 2, { closed: true }), 0.007)
   .move(([x, y, z]) => [x, y, z - 0.004 - y * 0.2]);   // the root sinks in, the tip stands off
 const rows = Array.from({ length: 6 }, (_, r) => Array.from({ length: 12 }, (_, k) => {
   const turn = ((k + (r % 2) / 2) * Math.PI) / 6, tone = ["#c5873b", "#bd7d33", "#cc9145"][(k * 2 + r) % 3]!;
-  return feather.scale(1.1 - r * 0.07).color(tone).onto(breast, [Math.sin(turn) * 0.3, 0.24 + r * 0.1, Math.cos(turn) * 0.3]);
+  return feather.scale(1.1 - r * 0.07).color(tone).onto(breast, [Math.sin(turn) * 0.3, 0.24 + r * 0.1, Math.cos(turn) * 0.3], (k % 2) * 0.004);   // neighbours never in one plane
 })).flat();
 const bird = join(breast, ...rows).skin();
 ```
