@@ -94,8 +94,9 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
   // Parts by path, such as `arm.hand`, and by name, for bones and clips: undefined when two share it.
   const paths = new Map<string, { at: number; rest: Matrix; part: Part } | undefined>();
   const named = new Map<string, { at: number; rest: Matrix; part: Part } | undefined>();
-  const find = (part: string, who: string) => {
-    const found = paths.get(part) ?? named.get(part);
+  const find = (part: string, who: string, track = false) => {
+    // A clip gives the file path even at the root. A skeleton can also name bones by their short names.
+    const found = (track || part.includes(".")) && paths.has(part) ? paths.get(part) : named.get(part);
     if (found) return found;
     if (named.has(part)) throw new Error(`${who} moves "${part}", but two parts have that name. Give each its own, or say which by its path, as in "arm.hand".`);
     throw new Error(`${who} moves "${part}", which is no part of the model. Parts: ${[...named.keys()].slice(0, 12).join(", ")}.`);
@@ -205,7 +206,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
     const rest = times(above, placed({ ...(written.translation && { at: written.translation }), ...(written.rotation && { turn: written.rotation }), ...(written.scale && { scale: written.scale }) }));
     named.set(part.name, named.has(part.name) ? undefined : { at, rest, part });
     const path = group + part.name;
-    if (group) paths.set(path, paths.has(path) ? undefined : { at, rest, part });
+    paths.set(path, paths.has(path) ? undefined : { at, rest, part });
     const inside = [...(holds.has(at) ? [holds.get(at)!] : []), ...part.parts.map((p) => node(p, rest, `${path}.`, from))];
     if (inside.length) made["children"] = inside;
     nodes[at] = made;
@@ -232,7 +233,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
     // Tracks often share their times.
     const inputs = new Map<string, number>();
     const channels = clip.tracks.map((track) => {
-      const { at, part } = find(track.part, who);
+      const { at, part } = find(track.part, who, true);
       const [path, size, type] = PATHS[track.what];
       const wide = size || part.morphs?.length || 0;
       const seconds = Float32Array.from(track.times);

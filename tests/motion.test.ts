@@ -332,3 +332,11 @@ test("a hanging part keeps dots in its name and two parts cannot have one path",
   assert.throws(() => moving({ "kit.lid": lid, kit: { lid: lid.up(2) } }), /kit\.lid.*same path/);
   assert.throws(() => moving({ lid, kit: { ring } }, { clips: { go: { kit: { 0: {}, 1: { move: [0, 1, 0] } } } } }), /kit.*no parts.*follow/);
 });
+
+test("a root part is a full path even when another group uses its name", () => {
+  const lid = box(1, 1, 1);
+  const m = moving({ lid, case: { lid: lid.up(2) } }, { clips: { lift: { lid: { 0: {}, 1: { move: [0, 1, 0] } } } } });
+  const [top, group] = read(file(m), { clip: 0, at: 1 });
+  near(top!.shape!.middle, [0, 1, 0]);
+  near(group!.parts[0]!.shape!.middle, [0, 2, 0]);
+});
