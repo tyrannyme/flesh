@@ -452,13 +452,17 @@ function drawn(rest: { shape: Shape }[], moments: { shape: Shape }[][], size: nu
     const then = moments.map((m) => m[part]!.shape.mesh.co);
     let worst: { part: number; by: number; k: number; at: Point } | undefined;
     const long = (x: ArrayLike<number>, a: number, b: number) => Math.hypot(x[a]! - x[b]!, x[a + 1]! - x[b + 1]!, x[a + 2]! - x[b + 2]!);
-    const seen = then.flatMap((x, k) => (x.length === co.length ? [{ x, k }] : []));
+    const seen = then.flatMap((x, k) => (x.length === co.length && then.indexOf(x) === k ? [{ x, k }] : []));
     for (let f = 0; seen.length && f + 1 < starts.length; f++)
       for (let c = starts[f]!; c < starts[f + 1]!; c++) {
         const [a, b] = [corners[c]! * 3, corners[c + 1 === starts[f + 1] ? starts[f]! : c + 1]! * 3];
         const made = long(co, a, b);
         for (const { x, k } of seen) {
-          const now = long(x, a, b);
+          // Less than twice the largest component. Only a possible fault needs
+          // the exact length (including its rounding).
+          const dx = x[a]! - x[b]!, dy = x[a + 1]! - x[b + 1]!, dz = x[a + 2]! - x[b + 2]!;
+          if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) <= Math.max(made, size * 0.03)) continue;
+          const now = Math.hypot(dx, dy, dz);
           if (now > made * 3 && now - made > Math.max(size * 0.06, worst ? worst.by * (1 + 1e-9) : 0)) worst = { part, by: now - made, k, at: [x[a]!, x[a + 1]!, x[a + 2]!] };
         }
       }
@@ -471,6 +475,17 @@ export function standing(parts: Part[]): number | undefined {
   const all = forms(parts).map((p) => p.shape.bounds);
   const [low, high] = [[0, 1, 2].map((a) => Math.min(...all.map((b) => b.low[a]!))), [0, 1, 2].map((a) => Math.max(...all.map((b) => b.high[a]!)))];
   return Math.abs(low[1]!) <= Math.hypot(...high.map((x, a) => x - low[a]!)) * 0.01 ? low[1] : undefined;
+}
+
+/** A pause or a return to a pose. Compare every coordinate, including the sign
+ * of zero. A flip can change the order of the corners too. */
+function samePose(a: { shape: Shape }[], b: { shape: Shape }[]): boolean {
+  return a.length === b.length && a.every(({ shape: { mesh: x } }, i) => {
+    const y = b[i]!.shape.mesh;
+    if (x.starts !== y.starts || x.corners !== y.corners || x.co.length !== y.co.length) return false;
+    for (let k = 0; k < x.co.length; k++) if (!Object.is(x.co[k], y.co[k])) return false;
+    return true;
+  });
 }
 
 /** What only goes wrong while a model moves: what sinks into the ground or never touches it, what comes off the rest, and skin drawn out into points.
@@ -488,7 +503,17 @@ export function strays(motion: Moving): string[] {
   const before = new Set(apart(contacts, rest).map((l) => l.part));
   const through = piercing(motion, rest, size);
   const stands = standing(motion.still);
-  const lain = (all: { name: string; shape: Shape }[]) => flush(all, join(...all.map((p) => p.shape)).mesh);
+  type Pose = typeof rest;
+  const planes = new WeakMap<Pose, Flush[]>();
+  const lain = (all: Pose) => {
+    const known = planes.get(all);
+    if (known) return known;
+    const found = flush(all, join(...all.map((p) => p.shape)).mesh);
+    planes.set(all, found);
+    return found;
+  };
+  let start: Pose | undefined;
+  const loose = new WeakMap<Pose, ReturnType<typeof apart>>();
   let still: Set<string> | undefined;
   for (const { name, speed } of motion.clips) {
     const long = motion.long(name);
@@ -498,13 +523,18 @@ export function strays(motion: Moving): string[] {
     const moments: { name: string; shape: Shape }[][] = [];
     for (let k = 0; k < LOOKS; k++) {
       const at = (long * k) / LOOKS;
-      const now = bound(forms(motion.at(name, at)));
+      // Motion changes only the places and the normals used for lighting. Keep
+      // all the times for steps and slides, and one geometry check per pose.
+      const posed = bound(forms(motion.at(name, at)));
+      const now = (start && samePose(start, posed) ? start : moments.find((p) => samePose(p, posed))) ?? posed;
+      if (!k) start = now;
       moments.push(now);
       now.forEach(({ name: part, shape }, i) => {
         const by = Math.min(0, rest[i]!.shape.bounds.low[1]) - shape.bounds.low[1];
         if (!air && by > size * 0.01 && by > (low.get(part)?.by ?? 0)) low.set(part, { by, at });
       });
-      for (const { part, from, gap } of apart(contacts, now)) if (gap > size * 0.01 && !before.has(part) && gap > (off.get(part)?.by ?? 0)) off.set(part, { by: gap, at, from });
+      if (!loose.has(now)) loose.set(now, apart(contacts, now));
+      for (const { part, from, gap } of loose.get(now)!) if (gap > size * 0.01 && !before.has(part) && gap > (off.get(part)?.by ?? 0)) off.set(part, { by: gap, at, from });
     }
     const over = Math.min(...moments.flat().map((p) => p.shape.bounds.low[1])) - (stands ?? Infinity);
     if (!air && over > size * 0.02)

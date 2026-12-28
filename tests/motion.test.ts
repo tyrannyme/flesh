@@ -347,3 +347,14 @@ test("another part moving cannot hide malformed keys in a mood", () => {
   for (const mood of [{ 0: null, 1: { up: 1 } }, { later: {} }, {}])
     assert.throws(() => moving({ arm, face }, { clips: { go: { arm: { 0: {}, 1: { scale: 2 } }, mood: mood as never } } }), /mood in the clip go.*seconds and morphs/);
 });
+
+test("a repeated pose still names its first time in each clip", () => {
+  const body = box(0.4, 1, 0.3).up(0.5);
+  const arm = rod([0.1, 0.8, 0], [0.7, 0.8, 0], 0.05);
+  const out = { move: [0.3, 0, 0] as const };
+  const clip = { arm: { 0: {}, 0.25: out, 0.75: out, 1: {} } };
+  assert.deepEqual(strays(moving({ body, arm }, { clips: { left: clip, right: clip } })), [
+    "In the clip left, arm comes off body, by 0.2 m at 0.25 s.",
+    "In the clip right, arm comes off body, by 0.2 m at 0.25 s.",
+  ]);
+});
