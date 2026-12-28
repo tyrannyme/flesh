@@ -108,6 +108,11 @@ Use a GLB of triangles with embedded PNG pictures and one UV map per material.
 Turning and scaling happen around the origin, not around the shape. So **turn first, move after**: `.lean(20).up(1)`.
 To place one thing by another, a shape has `shape.size` and `shape.middle`, and its two corners are `shape.bounds.low` and `shape.bounds.high`, each `[x, y, z]`.
 
+`const { triangles, area, volume } = hull.measure()` counts the triangles, measures their area in square metres and gives the
+signed volume in cubic metres for a closed shape. An inside-out shell counts against the volume. Joined pieces count separately,
+even where they overlap. Use `.union` first for one solid. The other counts are `vertices`, `faces` before splitting, connected
+`pieces` and `openEdges` with no opposite side. An open shape has no `volume`.
+
 ## Many
 
 `.mirror("x")` adds a reflected copy. `.flip("x")` gives the copy alone. `.corners(width, depth)` puts four on a rectangle.

@@ -327,6 +327,17 @@ export class Shape {
     return [(high[0] + low[0]) / 2, (high[1] + low[1]) / 2, (high[2] + low[2]) / 2];
   }
 
+  /** Surface area, signed volume when closed, and counts for the shape as it stands. */
+  measure(): { vertices: number; faces: number; triangles: number; pieces: number; openEdges: number; area: number; volume?: number } {
+    // On a bent face, area and volume depend on the diagonal. Use the same one as the file.
+    const bare = triangulated({ ...this.mesh, layers: [] });
+    const { f, i } = call(op.measure, [], [], [bare]);
+    return {
+      vertices: bare.co.length / 3, faces: this.mesh.starts.length - 1, triangles: i[1]!, pieces: i[2]!, openEdges: i[0]!,
+      area: f[7]!, ...(i[0] || !i[1] ? {} : { volume: f[6]! }),
+    };
+  }
+
   /** Its corner points, each once. */
   get points(): Point[] {
     const { co } = this.mesh;

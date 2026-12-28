@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { box, material, plate, Shape } from "../src/ts/index.ts";
+import { box, material, mesh, plate, Shape } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { surfaces } from "../src/ts/read.ts";
 import { SHARP } from "../src/ts/kernel.ts";
@@ -35,4 +35,19 @@ test("a diagonal does not take a sharp mark from the edge it starts on", () => {
   const marks = shape.triangulate().mesh.layers[0]!.data;
   assert.equal(marks.length, 36);
   assert.equal(marks.reduce((a, b) => a + b), 24);
+});
+
+test("measure counts the original faces and the triangles of a closed shape separately", () => {
+  const block = box(1, 2, 3).at(10, 5, 3);
+  const one = { vertices: 8, faces: 6, triangles: 12, pieces: 1, openEdges: 0, area: 22, volume: 6 };
+  assert.deepEqual(block.measure(), one);
+  assert.deepEqual(block.triangulate().measure(), { ...one, faces: 12 });
+  assert.deepEqual(block.mirror().measure(), { vertices: 16, faces: 12, triangles: 24, pieces: 2, openEdges: 0, area: 44, volume: 12 });
+});
+
+test("a bent sheet measures both triangles and has no volume", () => {
+  const sheet = mesh([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 1]], [[0, 1, 2, 3]]);
+  assert.deepEqual(sheet.measure(), { vertices: 4, faces: 1, triangles: 2, pieces: 1, openEdges: 4, area: 0.5 + Math.sqrt(3) / 2 });
+  const inward = mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]]);
+  assert.equal(inward.measure().volume, -1 / 6);
 });
