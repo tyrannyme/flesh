@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as words from "../src/ts/index.ts";
-import { ball, box, curve, drum, finish, join, loft, mesh, random, rock, tube } from "../src/ts/index.ts";
+import { ball, box, curve, drum, finish, join, loft, mesh, random, rock, tube, type Parts, type Point } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { MATERIAL } from "../src/ts/kernel.ts";
 import { unpng } from "../src/ts/png.ts";
@@ -85,7 +85,7 @@ test("a piece of a kit wears as it does alone, however long the row", () => {
 test("a gap in a piece of a kit is told by that piece's size, however long the row", () => {
   const vial = join(box(0.05, 0.05, 0.05).up(0.025), box(0.03, 0.02, 0.03).up(0.0611));
   const row = Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`vial${k}`, (k === 7 ? vial : box(0.05, 0.08, 0.05).up(0.04)).right(k * 0.15)]));
-  const air = (parts: object) => check(partsOf(parts)).notes.filter((s) => s.includes("in the air"));
+  const air = (parts: object) => check(partsOf(parts, "m")).notes.filter((s) => s.includes("in the air"));
   assert.equal(air({ vial }).length, 1);
   assert.deepEqual(air(row).map((s) => s.match(/of (\w+) around/)![1]), ["vial7"]);
 });
@@ -195,13 +195,13 @@ test("what a part is made of stays under its paint until it is finished", () => 
 });
 
 test("a shape with a name that games read as a place is reported", () => {
-  const said = (name: string) => check(partsOf({ [name]: box(1, 1, 1) })).notes.filter((n) => /empty place/.test(n)).length;
+  const said = (name: string) => check(partsOf({ [name]: box(1, 1, 1) }, "m")).notes.filter((n) => /empty place/.test(n)).length;
   assert.deepEqual(["socket", "socket_grip", "sockets", "holder"].map(said), [1, 1, 0, 0]);
 });
 
 test("bark and leaves are never metal, have no shine, and look unlike a plain shape once finished", () => {
   const post = drum(0.2, 1, 16).color("#7d563c");
-  const bytes = (s: Shape) => Buffer.from(glb("m", partsOf(finish({ s }, 0, { size: 256 }))).bytes).toString("base64");
+  const bytes = (s: Shape) => Buffer.from(glb("m", partsOf(finish({ s }, 0, { size: 256 }), "m")).bytes).toString("base64");
   const plain = bytes(post.rough(0.92));
   for (const made of [post.bark(), post.leaf(0.92)]) {
     const m = kinds[made.mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!;

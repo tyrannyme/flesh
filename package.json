@@ -1,8 +1,25 @@
 {
   "name": "flesh",
   "version": "0.1.0",
+  "description": "A 3D modeling engine without a window: TypeScript in, GLB and pictures out",
+  "license": "MIT",
+  "repository": "github:tyrannyme/flesh",
+  "private": true,
   "type": "module",
   "exports": "./src/ts/index.ts",
-  "bin": { "flesh": "./src/ts/main.ts" },
-  "engines": { "node": ">=24" }
+  "bin": {
+    "flesh": "./src/ts/main.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.4.1",
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "node --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.3",
+    "typescript": "7.0.2"
+  }
 }

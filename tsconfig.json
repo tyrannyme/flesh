@@ -2,8 +2,7 @@
   "compilerOptions": {
     "noEmit": true, "strict": true, "noUncheckedIndexedAccess": true, "erasableSyntaxOnly": true, "verbatimModuleSyntax": true,
     "module": "nodenext", "target": "esnext", "lib": ["esnext", "dom", "dom.iterable"], "allowImportingTsExtensions": true,
-    "skipLibCheck": true, "types": ["node"]
+    "skipLibCheck": true, "types": ["node"], "paths": { "flesh": ["./src/ts/index.ts"] }
   },
-  "include": ["src/ts", "tools/eval/*.ts"],
-  "exclude": ["tools/eval/pair.ts"]
+  "include": ["src/ts", "src/fuzz", "tools", "tests", "examples"]
 }

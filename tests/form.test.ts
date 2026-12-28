@@ -195,7 +195,7 @@ test("blend keeps colours, materials, bones and morphs in their places", () => {
 
 test("where shapes of two colours meet, the colour fades over the radius, or ends in a line with fade: 0", () => {
   const of = (fade?: number) => {
-    const s = blend(0.1, ball(0.3, 24).color("#ff0000"), ball(0.3, 24).up(0.4).color("#0000ff"), ...(fade === undefined ? [] : [{ fade }]));
+    const s = blend(0.1, ball(0.3, 24).color("#ff0000"), ball(0.3, 24).up(0.4).color("#0000ff"), fade === undefined ? {} : { fade });
     const red = s.mesh.layers.find((l) => l.id === COLOR)!.data;
     let mixed = 0;
     s.mesh.corners.forEach((v, c) => {
@@ -236,7 +236,7 @@ test("what blend can't do is refused, with the shape and what to write instead",
 test("a cut or a union beside a rounded edge leaves the flat faces flat to the light", () => {
   const flat = plate([[-0.025, 0.03], [0.025, 0.03], [0.07, 0.17], [0.02, 0.21], [-0.05, 0.16]], 0.012).round(0.005).color("#f0a35b");
   for (const [name, made] of [["union", flat.union(ball(0.045, 20).scale(1, 1, 0.7))], ["cut", flat.cut(box(0.02, 0.02, 0.1).up(0.12))]] as const) {
-    const [{ mesh: { co, corners, layers } }] = read(glb("m", partsOf({ blade: made })).bytes).map((p) => p.shape) as [Shape];
+    const [{ mesh: { co, corners, layers } }] = read(glb("m", partsOf({ blade: made }, "m")).bytes).map((p) => p.shape) as [Shape];
     const normals = layers.find((l) => l.id === NORMAL)!.data;
     let seen = 0;
     for (let t = 0; t < corners.length; t += 3) {

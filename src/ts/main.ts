@@ -21,12 +21,14 @@ if (stray) {
 }
 if (args.includes("--version")) {
   const read = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../${name}`, import.meta.url), "utf8")) as Record<string, string>;
-  // tools/install.ts leaves this beside a copy it installed.
+  // tools/pack.ts leaves this in a copy it made.
   const { commit, date } = fs.existsSync(new URL("../../installed.json", import.meta.url)) ? read("installed.json") : {};
   console.log(`flesh ${read("package.json")["version"]}  ${commit ? `commit ${commit}, ${date}` : "a working copy"}`);
   process.exit(0);
 }
 const file = args.find((a) => !a.startsWith("-"));
+const folder = new URL("../../examples/", import.meta.url);
+const examples = (fs.existsSync(folder) ? fs.readdirSync(folder) : []).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3)).sort();
 if (!file || args.includes("--help")) {
   console.log(`flesh: a script in, a model out.
 
@@ -35,7 +37,7 @@ if (!file || args.includes("--help")) {
   flesh old.glb --facts  what CatKit's automatic checks need to know of a finished model, as JSON
   flesh guide        how to make a model, and every word a script can use. Read it before the first one
   flesh guide moving how to move a Blender script
-  flesh guide chair  a script to learn from. There are chair, bevels and gardener, a figure that moves
+  flesh guide chair  a script to learn from. There are ${examples.join(", ")}
   flesh --version    which engine this is: another one may make other bytes from the same script
 
   --close door         also a close-up of one part, or of a place: --close 0.2,0.5,0,0.3 (x, y, z, metres across)
@@ -49,8 +51,6 @@ if (!file || args.includes("--help")) {
 }
 if (file === "guide") {
   const which = path.basename(args[args.indexOf(file) + 1] ?? "guide").replace(/\.(ts|md)$/, "");
-  const folder = new URL("../../examples/", import.meta.url);
-  const examples = (fs.existsSync(folder) ? fs.readdirSync(folder) : []).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3)).sort();
   if (which !== "guide" && which !== "moving" && !examples.includes(which)) {
     console.error(`There is no guide "${which}". There are flesh guide, flesh guide moving, and scripts to learn from: ${examples.map((e) => `flesh guide ${e}`).join(", ")}.`);
     process.exit(1);
@@ -126,6 +126,7 @@ try {
     if (!motion && nth < 0) throw new Error(`There is no clip named ${clip}. The clips are ${ready.map((c) => c.name).join(", ")}.`);
     const long = motion ? motion.long(clip) : ready[nth]!.long;
     const loop = motion ? motion.clips.find((c) => c.name === clip)!.loop : ready[nth]!.loop;
+    if (seconds < 0 || seconds > long + 1e-6) throw new Error(`--at ${clip},${rest[0]}: the clip is ${metres(long)} s long.`);
     const stand = (at: number) => (motion ? motion.at(clip, at) : read(fs.readFileSync(file), { clip: nth, at }));
     // The end of a loop is its start again.
     if (!rest.length) strip = Array.from({ length: 6 }, (_, i) => stand((long * i) / (loop ? 6 : 5)));
@@ -135,7 +136,7 @@ try {
   const ground = values["--at"] === undefined ? undefined : standing(still);
   if (strip) {
     fs.writeFileSync(`${to}-at.png`, png(moments(strip, ground)));
-    drawn.push(`${to}-at.png`);
+    drawn.push(`${to}-at.png  six moments of ${values["--at"]}, from its start to its end`);
   } else if (closes.length || values["--only"] !== undefined || values["--from"] !== undefined || values["--at"] !== undefined) {
     const all = flat(parts);
     const named = (text: string) =>

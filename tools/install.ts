@@ -39,11 +39,9 @@ if (!fs.existsSync(place)) {
     run("tar", ["xf", tar, "-C", all], repo);
     run("blood", ["build", "door", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", "flesh.wasm"], all);
     const made = path.join(work, "made");
-    for (const part of ["src/ts", "examples", "docs/guide.md", "docs/moving.md", "flesh.wasm", "package.json", "LICENSE"]) fs.cpSync(path.join(all, part), path.join(made, part), { recursive: true });
-    fs.writeFileSync(path.join(made, "installed.json"), `${JSON.stringify({ commit, date })}\n`);
-    fs.chmodSync(path.join(made, "src/ts/main.ts"), 0o755);
-    const script = path.join(work, "chair.ts");
-    fs.copyFileSync(path.join(made, "examples/chair.ts"), script);
+    run("node", ["tools/pack.ts", made, commit, date], all);
+    const script = path.join(work, "letters.ts");
+    fs.writeFileSync(script, 'import { text } from "flesh";\nexport default text("OK", 0.3, 0.05);\n');
     run(path.join(made, "src/ts/main.ts"), [script], work);
     fs.renameSync(made, place);
   } finally {

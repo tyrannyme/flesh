@@ -1,14 +1,10 @@
 .blood/
-.venv/
-__pycache__/
+node_modules/
 *.so
 *.dylib
 *.dll
 *.o
 /out/
-/sample/
 *.wasm
 /examples/*.glb
 /examples/*.png
-/tools/speed/*.glb
-/tools/speed/*.png

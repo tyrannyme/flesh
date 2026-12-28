@@ -31,7 +31,7 @@ test("what a body can do is let through", () => {
     "a tray, elbow out": reach(bones, "LeftHand", [0.35, 1.2, 0.3], { palm: [0, 1, 0], bend: [1, -0.5, 0] }),
     "a staff": reach(bones, "RightHand", [-0.35, 1.05, 0.25], { palm: [1, 0, 0], fingers: [0, 0, 1] }),
   }))
-    assert.doesNotThrow(() => does(pose), what);
+    assert.doesNotThrow(() => does(pose as Parameters<typeof does>[0]), what);
 });
 
 test("a hand on backwards, and joints that bend the wrong way, are refused by name and moment", () => {

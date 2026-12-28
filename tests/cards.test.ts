@@ -26,12 +26,12 @@ const parsed = (bytes: Uint8Array) => {
 
 test("every copy of a card shares its one picture, in a finished file too, and the rest keeps its own", () => {
   const model = (count: number) => finish({ tree: join(rod([0, 0, 0], [0, 2, 0], 0.1).color("#80604a").bark(), card.front(0.2).around(count)).up(0) }, 0.3, { size: 256 });
-  const [few, many] = [2, 40].map((n) => glb("m", partsOf(model(n))).bytes) as [Uint8Array, Uint8Array];
+  const [few, many] = [2, 40].map((n) => glb("m", partsOf(model(n), "m")).bytes) as [Uint8Array, Uint8Array];
   assert.equal(parsed(many).images.length, parsed(few).images.length);
   const cut = parsed(many).materials.filter((m) => m.alphaMode === "MASK");
   assert.deepEqual(cut.map((m) => [m.name, m.doubleSided]), [["CatKit cards: leaves", true]]);
   assert.equal(madeOf(model(2).tree).find((m) => m.cut)!.image, madeOf(card)[0]!.image);
-  assert.ok(Buffer.from(many).equals(Buffer.from(glb("m", partsOf(model(40))).bytes)), "the same bytes twice");
+  assert.ok(Buffer.from(many).equals(Buffer.from(glb("m", partsOf(model(40), "m")).bytes)), "the same bytes twice");
   const painted = paint({ card, post: box(1, 1, 1) }, () => "#ff0000", 64);
   assert.equal(madeOf(painted.card)[0]!.image, madeOf(card)[0]!.image);
   assert.ok(check(read(many)).parts[0]!.triangles > 40 * 16);
@@ -89,7 +89,7 @@ test("what can't be a card is refused, and what will look wrong is told", () => 
   assert.throws(() => rod([-1, -1, 0], [1, 1, 0], 0.002).card(), /next to nothing/);
   assert.throws(() => ball(1).glass(0.5).card(), /glass/);
   assert.throws(() => card.paint(() => "#ff0000", 64), /before \.card\(\)/);
-  const said = (s: Shape) => check(partsOf({ s })).notes.join("\n");
+  const said = (s: Shape) => check(partsOf({ s }, "m")).notes.join("\n");
   assert.match(said(card.scale(4)), /only a line when seen from the side/);
   assert.match(said(twig.card({ size: 128 }).scale(4)), /coarse/);
   assert.match(said(card.front(0.3).around(16)), /\.lit\(\)/);

@@ -335,7 +335,7 @@ export class Shape {
    * `sleeve.follow(["LeftUpperArm", "LeftLowerArm"])` bends it softly with these and no others, and
    * `leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] }))` shares each point as you say. Where `f` gives nothing, a point follows the
    * bones near it, as all do without this. */
-  follow(bones: string | readonly string[] | ((p: Point) => { [bone: string]: number } | undefined | void)): Shape {
+  follow(bones: string | readonly string[] | ((p: Point) => { [bone: string]: number | undefined } | undefined | void)): Shape {
     const list = Array.isArray(bones) ? (bones as readonly string[]) : undefined;
     if (list ? !list.length || !list.every((b) => typeof b === "string" && b) : typeof bones !== "string" && typeof bones !== "function") throw new Error('follow: name a bone, as in sword.follow("hand"), or the bones it bends with: sleeve.follow(["LeftUpperArm", "LeftLowerArm"]), or give a function: leg.follow((p) => ({ hip: p[1], knee: 1 - p[1] })).');
     if (list) {
@@ -346,7 +346,8 @@ export class Shape {
     const pull = new Map<string, Float64Array>();
     const n = this.mesh.co.length / 3;
     this.points.forEach((p, v) => {
-      for (const [bone, much] of Object.entries((typeof bones === "string" ? { [bones]: 1 } : (bones as (p: Point) => { [bone: string]: number })(p)) ?? {})) {
+      for (const [bone, much] of Object.entries((typeof bones === "string" ? { [bones]: 1 } : (bones as (p: Point) => { [bone: string]: number | undefined })(p)) ?? {})) {
+        if (much === undefined) continue;
         if (typeof much !== "number" || !(much >= 0) || much === Infinity) throw new Error(`follow: "${bone}" pulls the point [${p.map((x) => +x.toFixed(3)).join(", ")}] by ${much}. It must be 0 or more.`);
         if (!pull.has(bone)) pull.set(bone, new Float64Array(n));
         pull.get(bone)![v] = much;

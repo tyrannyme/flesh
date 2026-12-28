@@ -178,7 +178,7 @@ test("a finished file's faces look the way they are turned, however a clip or a 
       const [a, b, d] = [0, 1, 2].map((k) => [0, 1, 2].map((x) => co[corners[c + k]! * 3 + x]!)) as [number[], number[], number[]];
       const [u, v] = [b.map((x, k) => x - a[k]!), d.map((x, k) => x - a[k]!)] as [number[], number[]];
       const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
-      near(ways.subarray(c * 3, c * 3 + 3), n.map((x) => x / Math.hypot(...n)), 1e-4);
+      near([...ways.subarray(c * 3, c * 3 + 3)], n.map((x) => x / Math.hypot(...n)), 1e-4);
     }
   }
 });

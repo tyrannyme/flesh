@@ -214,15 +214,14 @@ export function check(parts: Part[], handed = flat(parts).some(({ shape }) => ha
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
   }
-  if (kit) notes.push("The parts all stand apart. That is right for a kit, and wrong for one model.");
-  else if (all.length > 1)
+  if (!kit && all.length > 1)
     for (const [i, { name, shape }] of all.entries()) {
       const gap = Math.min(...all.map(({ shape: other }, j) => (i === j ? Infinity : between(shape.bounds, other.bounds))));
       if (gap > big * 0.002) notes.push(`${name} touches nothing: the nearest part is ${n(gap)} away.`);
     }
   // Each piece of a kit stands by itself, and what is a gap in it follows its own size, not that of the whole row.
   notes.push(...(kit ? kit.map((p) => flat([p])) : [all]).flatMap((each) => faults(each, n)), ...cardNotes(all, Math.hypot(...size), n));
-  const ideas: string[] = [];
+  const ideas: string[] = kit ? ["The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps."] : [];
   const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
   const bare = [...used].filter((m) => !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));
   const metal = bare.filter((m) => m.metal > 0.5);
