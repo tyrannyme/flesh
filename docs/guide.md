@@ -299,6 +299,21 @@ light is a game's to make. Take `shade: "#ffffff"` then, so that no tone is pain
 All parts share that one picture, so what `.paint(f, 1024)` drew on one part is drawn again with the pixels that part gets. The
 picture is 1024 pixels wide, or 2048 where such drawing would go soft. Small, sharp drawing is better made from shapes.
 
+### A picture of your own
+
+```ts
+import { readFileSync } from "node:fs";
+const image = { name: "brick", png: readFileSync(new URL("./brick.png", import.meta.url)) };
+const wall = box(3, 2, 0.2).of(material("brick", "#fff", { image }))
+  .uv(([x, y, z], { normal: [a, b] }) => Math.abs(b) > 0.5 ? [x, z] : [Math.abs(a) > 0.5 ? z : x, y]);
+```
+
+`.uv` gives each corner a place in the picture, from `[0, 0]` at its bottom left to `[1, 1]` at its top right.
+The picture repeats both ways. Here one metre is one copy. The same point can take a different colour on the next face.
+The second argument has the face's `middle`, `normal` and `material`, the numbers `face` and `corner` from 0, and the old `uv` if any.
+For twice as many tiles on a mapped shape, write `.uv((p, { uv }) => [uv![0] * 2, uv![1] * 2])`.
+Set `hard: true` on the image for square pixels. Leave out `finish` to keep the picture as it is.
+
 ### Painted pictures
 
 `.paint(f)` colours corner points, so it is as fine as the mesh. `.paint(f, 1024)` lays a picture of 1024 pixels over the whole

@@ -1202,10 +1202,8 @@ export class Shape {
     return this.#hung(r.mesh(), r, size, new Map(used(this).map((k) => [k, [1, 1, 1]])), 1, {}).#material(plain);
   }
 
-  /** A colour chosen for each whole face, from its middle and the way it looks. Return nothing to leave the colour there. */
-  paintFaces(f: (middle: Point, face: { normal: Point }) => Color | undefined | void): Shape {
+  #eachFace(f: (index: number, middle: Point, normal: Point) => void): void {
     const { co, starts, corners } = this.mesh;
-    const picked: (readonly number[] | undefined)[] = [];
     for (let k = 0; k + 1 < starts.length; k++) {
       const sum: [number, number, number] = [0, 0, 0];
       const n = starts[k + 1]! - starts[k]!;
@@ -1217,10 +1215,40 @@ export class Shape {
         for (let a = 0; a < 3; a++) way[a]! += (co[p + ((a + 1) % 3)]! - co[q + ((a + 1) % 3)]!) * (co[p + ((a + 2) % 3)]! + co[q + ((a + 2) % 3)]!);
       }
       const long = Math.sqrt(way[0] ** 2 + way[1] ** 2 + way[2] ** 2) || 1;
-      const color = f(sum, { normal: [way[0] / long, way[1] / long, way[2] / long] });
-      const paint = color ? linear(color) : undefined;
-      for (let c = 0; c < n; c++) picked.push(paint);
+      f(k, sum, [way[0] / long, way[1] / long, way[2] / long]);
     }
+  }
+
+  /** Sets the place in a picture for each corner. The same point may have a different place on each face. */
+  uv(f: (p: Point, here: { normal: Point; middle: Point; face: number; corner: number; material: Material; uv?: Flat }) => Flat): Shape {
+    if (typeof f !== "function") throw new Error("uv: give a function of a point, as in .uv(([x, y]) => [x, y]).");
+    const { co, starts, corners, layers } = this.mesh;
+    const old = layers.find((l) => l.id === UV);
+    const data = new Float64Array(corners.length * 2);
+    this.#eachFace((face, middle, normal) => {
+      const material = this.#made(face);
+      for (let c = starts[face]!; c < starts[face + 1]!; c++) {
+        const v = corners[c]! * 3;
+        const uv: Flat | undefined = old && [old.data[c * 2]!, old.data[c * 2 + 1]!];
+        const corner = c - starts[face]!;
+        const pair = f([co[v]!, co[v + 1]!, co[v + 2]!], { normal, middle, face, corner, material, uv });
+        if (!Array.isArray(pair) || pair.length !== 2 || ![pair[0], pair[1]].every((x) => typeof x === "number" && Number.isFinite(Math.fround(x))))
+          throw new Error(`uv: face ${face}, corner ${corner} needs two finite numbers. Give back [u, v], as in .uv(([x, y]) => [x, y]).`);
+        data[c * 2] = pair[0];
+        data[c * 2 + 1] = pair[1];
+      }
+    });
+    return this.#layer({ id: UV, on: 2, width: 2, mixes: true, data });
+  }
+
+  /** A colour chosen for each whole face, from its middle and the way it looks. Return nothing to leave the colour there. */
+  paintFaces(f: (middle: Point, face: { normal: Point }) => Color | undefined | void): Shape {
+    const picked: (readonly number[] | undefined)[] = [];
+    this.#eachFace((k, middle, normal) => {
+      const color = f(middle, { normal });
+      const paint = color ? linear(color) : undefined;
+      for (let c = this.mesh.starts[k]!; c < this.mesh.starts[k + 1]!; c++) picked.push(paint);
+    });
     let c = 0;
     return this.#paint((_, had) => picked[c++] ?? had);
   }

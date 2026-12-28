@@ -105,7 +105,7 @@ For types in your editor, put this in the `tsconfig.json` beside your scripts, w
 
 - **Shapes:** boxes, balls, tubes along a curve, lathes, lofts, plates from an outline, letters from any TrueType font.
 - **Changing them:** union, cut and overlap, rounded and cut edges, soft blends as in clay, subdivision, remeshing, decimation, bending by any function you write.
-- **Surfaces:** one word for wood, stone, metal, leather, cloth, glaze, skin, bark and leaves. `finish` paints the whole model into one picture, with grain, soft shade and as much wear as you say. You can also paint by place, in code. `psx` paints a model as an old console showed it, in one small picture with hard pixels.
+- **Surfaces:** one word for wood, stone, metal, leather, cloth, glaze, skin, bark and leaves. `finish` paints the whole model into one picture, with grain, soft shade and as much wear as you say. You can also paint by place, tile a PNG or lay out an atlas by face. `psx` paints a model as an old console showed it, in one small picture with hard pixels.
 - **Movement:** bones, weights, morphs and clips. Hands and limbs that know how a body bends.
 - **Files:** GLB with textures, skeletons and clips, named parts, and named empty places for a game to put things. A script can take the shapes of a finished GLB in one pose and change them.
 
@@ -115,7 +115,7 @@ For types in your editor, put this in the `tsconfig.json` beside your scripts, w
 
 - **People.** Hands are right, because the engine measures them, but faces are plain, and clothes and poses need work. A cartoon gardener comes out well. A person you would look at up close doesn't.
 - **Hair and fur.** Hair is thick locks, and fur is soft tufts. There are no strands.
-- **Realism.** Its surfaces are clean and a little cartoonish. There is no sculpting and no photo textures.
+- **Realism.** Its surfaces are clean and a little cartoonish. There is no sculpting. Bring your own photos as PNG files.
 - **Collision shapes and levels of detail.** It makes none. Your engine has to, or you write a second, simpler model.
 - **Compressed files.** Textures are PNG, at 1024 or 2048 pixels, three for a finished model. The files are small, 0.6 to 4 MB. On the graphics card those pictures take about 16 or 64 MB unless your engine compresses them, so make small props with `finish(model, 0.3, { size: 512 })`.
 - **Other formats.** It reads and writes GLB. No FBX, no `.blend`, no USD.
