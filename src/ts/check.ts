@@ -8,7 +8,7 @@ import { pixelsOf } from "./png.ts";
 import { handsIn } from "./hand.ts";
 import { hanging, pace, sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
-import { carried, cutOut, distance, form, join, materials, type Material, type Point, type Shape } from "./shape.ts";
+import { carried, cutOut, distance, form, join, materials, type Material, type Point, Shape } from "./shape.ts";
 
 export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
@@ -119,12 +119,26 @@ export function kitOf(parts: Part[]): Part[] | undefined {
   return standApart(each, big * 0.002) ? full : undefined;
 }
 
+/** Each part occupies a consecutive run of faces in the joined mesh. */
+function faceNames(all: { name: string; shape: Shape }[]) {
+  const ends: number[] = [];
+  for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
+  const part = (face: number) => {
+    let low = 0, high = ends.length;
+    while (low < high) {
+      const mid = (high + low) >>> 1;
+      if (face < ends[mid]!) high = mid;
+      else low = mid + 1;
+    }
+    return all[low]!.name;
+  };
+  return { ends, part };
+}
+
 /** What nobody means: pieces in the air, two surfaces in one place, faces that look inward. */
 function faults(all: { name: string; shape: Shape }[], n: (x: number) => string, seen = new Set<string>()): string[] {
   const { mesh } = join(...all.map((p) => p.shape));
-  const ends: number[] = [];
-  for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
-  const part = (face: number) => all[ends.findIndex((e) => face < e)]!.name;
+  const { part, ends } = faceNames(all);
   // Rest geometry only. Splits along a material seam still belong to the same shell.
   const data = new Float64Array((mesh.starts.length - 1) * 2);
   const made = mesh.layers.find((l) => l.id === MATERIAL)?.data;
@@ -267,12 +281,11 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
 }
 
 /** The groups of pieces that hang in the air though something is near, and how far off that is. */
-function apart(all: { name: string; shape: Shape }[]): { part: string; from: string; gap: number }[] {
-  const { mesh } = join(...all.map((p) => p.shape));
-  const ends: number[] = [];
-  for (const { shape } of all) ends.push((ends.at(-1) ?? 0) + shape.mesh.starts.length - 1);
-  const part = (face: number) => all[ends.findIndex((e) => face < e)]!.name;
-  const r = call(op.judge, [], [], [{ ...mesh, layers: [] }]);
+function apart(contacts: { pairs: Int32Array }, all: { name: string; shape: Shape }[]): { part: string; from: string; gap: number }[] {
+  const { mesh } = join(...all.map(({ shape }) => new Shape({ ...shape.mesh, layers: [] })));
+  const { part } = faceNames(all);
+  const { pairs } = contacts;
+  const r = call(op.judge, [], [-1, pairs.length, ...pairs], [mesh]);
   const loose = r.int();
   const out: { part: string; from: string; gap: number }[] = [];
   for (let k = 0; k < loose; k++) {
@@ -281,6 +294,8 @@ function apart(all: { name: string; shape: Shape }[]): { part: string; from: str
     for (let q = 0; q < 10; q++) r.num();
     if (near >= 0) out.push({ part: of, from: part(near) === of ? "the rest of it" : part(near), gap });
   }
+  r.int(); // A pose has no shell reports.
+  contacts.pairs = r.rest().i;
   return out;
 }
 
@@ -345,7 +360,7 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
   // vertex sets the support plane for the whole file. Check contact before calling a piece loose.
   const touch = Math.max(0.001, Math.hypot(...size) / 2) * 0.01;
   if (kit && !uneven && low[1]! < 0 && kit.some((p) => under(p) > low[1]! + touch)) {
-    const loose = new Set(apart(all).map(({ part }) => part));
+    const loose = new Set(apart({ pairs: new Int32Array() }, all).map(({ part }) => part));
     for (const p of kit) {
       const y = under(p);
       if (y > low[1]! + touch && forms([p]).some(({ name }) => loose.has(name)))
@@ -469,7 +484,8 @@ export function strays(motion: Moving): string[] {
   const size = Math.hypot(...[0, 1, 2].map((a) => Math.max(...rest.map((p) => p.shape.bounds.high[a]!)) - Math.min(...rest.map((p) => p.shape.bounds.low[a]!))));
   const n = (x: number) => `${metres(x, size)} m`;
   const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(" and "));
-  const before = new Set(apart(rest).map((l) => l.part));
+  const contacts: { pairs: Int32Array } = { pairs: new Int32Array() };
+  const before = new Set(apart(contacts, rest).map((l) => l.part));
   const through = piercing(motion, rest, size);
   const stands = standing(motion.still);
   const lain = (all: { name: string; shape: Shape }[]) => flush(all, join(...all.map((p) => p.shape)).mesh);
@@ -488,7 +504,7 @@ export function strays(motion: Moving): string[] {
         const by = Math.min(0, rest[i]!.shape.bounds.low[1]) - shape.bounds.low[1];
         if (!air && by > size * 0.01 && by > (low.get(part)?.by ?? 0)) low.set(part, { by, at });
       });
-      for (const { part, from, gap } of apart(now)) if (gap > size * 0.01 && !before.has(part) && gap > (off.get(part)?.by ?? 0)) off.set(part, { by: gap, at, from });
+      for (const { part, from, gap } of apart(contacts, now)) if (gap > size * 0.01 && !before.has(part) && gap > (off.get(part)?.by ?? 0)) off.set(part, { by: gap, at, from });
     }
     const over = Math.min(...moments.flat().map((p) => p.shape.bounds.low[1])) - (stands ?? Infinity);
     if (!air && over > size * 0.02)

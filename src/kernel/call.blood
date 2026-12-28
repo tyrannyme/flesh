@@ -236,7 +236,13 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             measure(m, mut out)
         }
         JUDGE => {
-            judge(r.mesh(), mut out)
+            // A negative vertex count introduces the contacts of an earlier pose.
+            if r.i[r.iat] == -1 {
+                let _pose = r.int()
+                let n = r.count()
+                let previous = r.ints(n)
+                judged(r.mesh(), true, previous, mut out)
+            } else { judge(r.mesh(), mut out) }
         }
         DRAW => draw(mut r, mut out)
         FACTS => read_facts(mut r, mut out)

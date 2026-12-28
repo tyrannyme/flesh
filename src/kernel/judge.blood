@@ -12,7 +12,11 @@ const FLICKER: f64 = 0.0005
 
 /// Loose groups, then shells with reversed faces. A pose needs only the groups: the winding of the faces
 /// is checked once on the model, with each object's vertex end and double-sided flag on its faces.
-@overflow(wrap) pub fn judge(m: Mesh, mut out: Block) {
+pub fn judge(m: Mesh, mut out: Block) { judged(m, false, [], mut out) }
+
+/// A pose asks only about loose groups. It brings the pairs of triangles that held
+/// the last pose together and takes back the pairs to try first next time.
+@overflow(wrap) pub fn judged(m: Mesh, pose: bool, previous: [i32], mut out: Block) {
     let tri = m.triangles()
     let n = tri.len() / 3
     let owner = m.owners()
@@ -52,6 +56,7 @@ const FLICKER: f64 = 0.0005
     }
     let half = std.f64.max(high.sub(low).length() / 2.0, 1.0e-3)
     let touch = half * TOUCH
+    let contacts = Vec.new<i32>()
     let loose = Vec.new<Loose>()
     let above = false
     for p in piece_low { if p.y > low.y + touch { above = true } }
@@ -59,15 +64,28 @@ const FLICKER: f64 = 0.0005
     if above {
         let thin = half * FLICKER
         let grow = v3(thin / 2.0, thin / 2.0, thin / 2.0)
+        let hold = [k for k in 0..count]
+        if pose && supported(corners, of, piece_low, low.y + touch, thin, grow, previous, mut hold) {
+            out.i.push(0)
+            out.i.push(0)
+            for item in previous { out.i.push(item) }
+            return
+        }
+        // A partial proof would change the order in which loose groups are found.
+        for k in 0..count { hold[k] = k }
         let tree = Boxes.new([c[0].least(c[1]).least(c[2]).sub(grow) for c in corners], [c[0].most(c[1]).most(c[2]).add(grow) for c in corners], of)
 
-        let hold = Vec.with_capacity<u64>(count)
-        for k in 0..count { hold.push(k) }
         // What two pieces have that hang together already is not looked into.
         tree.each_pair() { (x: u64, y: u64, p: Pair) -> bool =>
             let a = top_of(mut hold, x)
             let b = top_of(mut hold, y)
-            if a != b && p.a != NONE && close(corners[p.a], corners[p.b], thin) { hold[b] = a }
+            if a != b && p.a != NONE && close(corners[p.a], corners[p.b], thin) {
+                hold[b] = a
+                if pose {
+                    contacts.push(p.a.to_i32())
+                    contacts.push(p.b.to_i32())
+                }
+            }
             a != b
         }
         loose = loose_of(tree, corners, of, owner, tri, mut hold, piece_low, piece_high, low.y, touch)
@@ -105,6 +123,26 @@ const FLICKER: f64 = 0.0005
         let skins = [Matter { double: both, card: false, image: NONE, clear: false, base: v3(1.0, 1.0, 1.0) } for both in [false, true]]
         inside_out(pieces_of(cut, points, start, made, skins, true), skins, mut out)
     } else { out.i.push(0) }
+    if pose { out.i.append_copy(contacts) }
+}
+
+/// Every link must still pass the same box and triangle tests, whichever way
+/// round a new tree would visit the pair. Each connected group needs a foot.
+priv fn supported(corners: [[V3; 3]], of: [u64], low: [V3], floor: f64, thin: f64, grow: V3, previous: [i32], mut hold: Vec<u64>) -> bool {
+    for i in 0..(previous.len() / 2) {
+        let (s, t) = (previous[i * 2].to_u64(), previous[i * 2 + 1].to_u64())
+        if s >= of.len() || t >= of.len() { return false }
+        let (x, y) = (corners[s], corners[t])
+        if !meets(x[0].least(x[1]).least(x[2]).sub(grow), x[0].most(x[1]).most(x[2]).add(grow),
+                  y[0].least(y[1]).least(y[2]).sub(grow), y[0].most(y[1]).most(y[2]).add(grow)) { return false }
+        if !close(x, y, thin) || !close(y, x, thin) { return false }
+        let b = top_of(mut hold, of[t])
+        hold[b] = top_of(mut hold, of[s])
+    }
+    let held = Vec.filled<bool>(low.len(), false)
+    for k in 0..low.len() { if low[k].y <= floor { held[top_of(mut hold, k)] = true } }
+    for k in 0..low.len() { if !held[top_of(mut hold, k)] { return false } }
+    true
 }
 
 /// The groups of pieces that hang in the air. A piece buried in another is held by it.
@@ -128,6 +166,10 @@ const FLICKER: f64 = 0.0005
             hold[now] = b
         }
     }
+    let loose = false
+    for k in 0..count { if !held[top_of(mut hold, k)] { loose = true } }
+    if !loose { return [] }
+    let boxes = Boxes.new(low.to_vec(), high.to_vec(), Vec.filled<u64>(count, NONE))
     let first = Vec.filled<u64>(count, NONE)
     for t in 0..of.len() { if first[of[t]] == NONE { first[of[t]] = t } }
     // The triangles of each piece, in their order.
@@ -144,8 +186,10 @@ const FLICKER: f64 = 0.0005
         let mine = top_of(mut hold, k)
         if held[mine] || first[k] == NONE { continue }
         let p = corners[first[k]][0]
-        for j in 0..count {
-            if p.x < low[j].x || p.y < low[j].y || p.z < low[j].z || p.x > high[j].x || p.y > high[j].y || p.z > high[j].z { continue }
+        boxes.touching(p, p, mut near)
+        near.sort_unstable()
+        for j in near {
+            if top_of(mut hold, j) == top_of(mut hold, k) { continue }
             let around = 0.0f64
             for i in start[j]..start[j + 1] { around = around + angle(corners[tris[i]], p) }
             // All around is 4 pi. Half of it tells in from out.

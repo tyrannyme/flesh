@@ -89,3 +89,18 @@ test "the nearest triangle of the other pieces is the one that asking every tria
         assert tree.nearest_but(corners, p, far, not) is .None
     }
 }
+
+test "a contact in a pose proves support only while it still reaches the ground" {
+    let m = box(1.0, 0.1, 1.0)
+    beside(mut m, box(0.2, 0.2, 0.2), v3(0.0, 0.12, 0.0))
+    let first = Block.new()
+    judged(m, true, [], mut first)
+    assert first.i[0] == 0 && first.i.len() == 4
+    let again = Block.new()
+    judged(m, true, first.i[2..4], mut again)
+    assert again.i[0] == 0 && again.i.len() == 4
+    for v in 8..m.verts() { m.co[v * 3 + 1] = m.co[v * 3 + 1] + 0.2 }
+    let later = Block.new()
+    judged(m, true, again.i[2..4], mut later)
+    assert later.i[0] == 1 && later.i[0] == found(m).0
+}
