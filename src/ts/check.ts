@@ -23,6 +23,28 @@ export const sockets = (parts: Part[], bones: readonly string[] = [], above = ""
     return p.shape || bones.includes(path) || bones.includes(p.name) ? [] : [{ name: p.name, at: [here[3]!, here[7]!, here[11]!] as const }];
   });
 
+/** Games find sockets by node name, even inside a group. A kit has just one list of names. */
+function socketNotes(parts: Part[]): string[] {
+  const seen = new Map<string, string>();
+  const notes: string[] = [];
+  function visit(list: Part[], above: string) {
+    for (const p of list) {
+      const path = above + p.name;
+      if (/^socket(?:_|$)/i.test(p.name)) {
+        const first = seen.get(p.name);
+        if (p.shape) notes.push(`${path} is a shape, but games read a name that begins with socket as an empty place to put things. Call it something else, such as holder.`);
+        else if (!/^socket_[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:_[FB]?[LR])?$/.test(p.name))
+          notes.push(`${path} needs a socket name in small letters. Begin with socket_ and a letter. Put the side last, as in socket_steam_L or socket_pipe_2_FR.`);
+        else if (first) notes.push(`${path} repeats the name of ${first}. Give each socket its own name in the whole file, as in ${p.name.replace(/_[FB]?[LR]$/, "")}_1 and ${p.name.replace(/_[FB]?[LR]$/, "")}_2.`);
+        if (!first) seen.set(p.name, path);
+      }
+      if (p.parts.length) visit(p.parts, path + ".");
+    }
+  }
+  visit(parts, "");
+  return notes;
+}
+
 /** A length people can read, to the millimetre or finer on something small. */
 export const metres = (x: number, size = 1): string => {
   const digits = size < 0.02 ? 4 : size < 10 ? 3 : 2;
@@ -70,11 +92,6 @@ function faults(all: { name: string; shape: Shape }[], n: (x: number) => string)
   const [loose, wrong] = [r.int(), r.int()];
   const said: string[] = [];
   const more = (list: string[], what: string) => said.push(...list.slice(0, 4), ...(list.length > 4 ? [`${list.length - 4} more ${what}.`] : []));
-
-  for (const { name } of all) {
-    const own = name.slice(name.lastIndexOf(".") + 1);
-    if (/^socket(_|$)/i.test(own)) said.push(`${name} is a shape, but games read a name that begins with socket as an empty place to put things. Call it something else, such as holder.`);
-  }
 
   const air: string[] = [];
   for (let k = 0; k < loose; k++) {
@@ -237,7 +254,7 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     }
   const size = [high[0]! - low[0]!, high[1]! - low[1]!, high[2]! - low[2]!] as const;
   const big = Math.max(...size);
-  const notes: string[] = [];
+  const notes = socketNotes(parts);
   const facts: { triangles: number; pieces: number; closed: boolean }[] = [];
   const n = (x: number) => `${metres(x, big)} m`;
   // The clear rim of a card may go below the ground: nobody sees it.
