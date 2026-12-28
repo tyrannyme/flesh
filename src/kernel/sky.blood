@@ -255,16 +255,16 @@ pub struct Landed { p: V3, x: i32, y: i32 }
     while k < s.n {
         let (dx, dy, dz) = (std.simd.f32x4.load_slice(s.dx, k), std.simd.f32x4.load_slice(s.dy, k), std.simd.f32x4.load_slice(s.dz, k))
         let facing = dx * qx + dy * qy + dz * qz
-        if std.simd.f32x4.reduce_max(facing) > 0.0f32 {
+        if std.simd.boolx4.any(facing > zero) {
             let (ux, uy, uz) = (std.simd.f32x4.load_slice(s.ux, k), std.simd.f32x4.load_slice(s.uy, k), std.simd.f32x4.load_slice(s.uz, k))
             let (vx, vy, vz) = (std.simd.f32x4.load_slice(s.vx, k), std.simd.f32x4.load_slice(s.vy, k), std.simd.f32x4.load_slice(s.vz, k))
-            let u = std.simd.f32x4.min(std.simd.f32x4.max(ux * px + uy * py + uz * pz + (std.simd.f32x4.load_slice(s.u0, k) - half), least), edge)
-            let v = std.simd.f32x4.min(std.simd.f32x4.max(vx * px + vy * py + vz * pz + (std.simd.f32x4.load_slice(s.v0, k) - half), least), edge)
+            let u = least4(most4(ux * px + uy * py + uz * pz + (std.simd.f32x4.load_slice(s.u0, k) - half), least), edge)
+            let v = least4(most4(vx * px + vy * py + vz * pz + (std.simd.f32x4.load_slice(s.v0, k) - half), least), edge)
             let (iu, iv) = (u - half + much, v - half + much)
             // The surface itself comes nearer from square to square where it leans, and that is no shade.
             let lean = steep / facing
-            let along = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max((ux * qx + uy * qy + uz * qz) * lean, zero - most), most))
-            let down = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max((vx * qx + vy * qy + vz * qz) * lean, zero - most), most))
+            let along = std.simd.f32x4.to_array(least4(most4((ux * qx + uy * qy + uz * qz) * lean, zero - most), most))
+            let down = std.simd.f32x4.to_array(least4(most4((vx * qx + vy * qy + vz * qz) * lean, zero - most), most))
             let (fu, fv) = (std.simd.f32x4.to_array(u - (iu - much)), std.simd.f32x4.to_array(v - (iv - much)))
             let far = std.simd.f32x4.to_array(dx * px + dy * py + dz * pz + (std.simd.f32x4.load_slice(s.z0, k) + std.simd.f32x4.splat(slack.to_f32())))
             let (iu, iv, faces) = (std.simd.f32x4.to_array(iu), std.simd.f32x4.to_array(iv), std.simd.f32x4.to_array(facing))
@@ -395,15 +395,15 @@ pub fn Asks.clear(mut a: Asks) {
     while i + 4 <= n {
         let (qx, qy, qz) = (std.simd.f32x4.load_slice(nx, i), std.simd.f32x4.load_slice(ny, i), std.simd.f32x4.load_slice(nz, i))
         let facing = dx * qx + dy * qy + dz * qz
-        if std.simd.f32x4.reduce_max(facing) > 0.0f32 {
+        if std.simd.boolx4.any(facing > zero) {
             let (px, py, pz) = (std.simd.f32x4.load_slice(x, i), std.simd.f32x4.load_slice(y, i), std.simd.f32x4.load_slice(z, i))
-            let u = std.simd.f32x4.min(std.simd.f32x4.max(ux * px + uy * py + uz * pz + u0, least), edge)
-            let v = std.simd.f32x4.min(std.simd.f32x4.max(vx * px + vy * py + vz * pz + v0, least), edge)
+            let u = least4(most4(ux * px + uy * py + uz * pz + u0, least), edge)
+            let v = least4(most4(vx * px + vy * py + vz * pz + v0, least), edge)
             let (iu, iv) = (u - half + much, v - half + much)
             // The surface itself comes nearer from square to square where it leans, and that is no shade.
             let lean = steep / facing
-            let along = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max((ux * qx + uy * qy + uz * qz) * lean, zero - most), most))
-            let down = std.simd.f32x4.to_array(std.simd.f32x4.min(std.simd.f32x4.max((vx * qx + vy * qy + vz * qz) * lean, zero - most), most))
+            let along = std.simd.f32x4.to_array(least4(most4((ux * qx + uy * qy + uz * qz) * lean, zero - most), most))
+            let down = std.simd.f32x4.to_array(least4(most4((vx * qx + vy * qy + vz * qz) * lean, zero - most), most))
             let (fu, fv) = (std.simd.f32x4.to_array(u - (iu - much)), std.simd.f32x4.to_array(v - (iv - much)))
             let far = std.simd.f32x4.to_array(dx * px + dy * py + dz * pz + z0)
             let (iu, iv, faces) = (std.simd.f32x4.to_array(iu), std.simd.f32x4.to_array(iv), std.simd.f32x4.to_array(facing))

@@ -133,3 +133,16 @@ test "the grain of a hook goes around its bend" {
         if q.z > 0.1 && q.z < last - 0.1 { assert std.f64.sqrt(q.x * q.x + q.y * q.y) < 0.13 }
     }
 }
+
+test "sampling across cells leaves the same grain on the next four points" {
+    let a = Cloud.new(0.7, 13, 3)
+    let b = Cloud.new(0.7, 13, 3)
+    let here = v3(0.3, 0.8, 1.1)
+    let far = v3(-5.3, 0.0, 2.1)
+    let first = a.at(fours(here))
+    let mixed = a.at(four_of(here, far, here, far))
+    let last = a.at(fours(far))
+    assert std.simd.boolx4.all(last == b.at(fours(far)))
+    assert std.simd.f32x4.lane(mixed, 0) == std.simd.f32x4.lane(first, 0)
+    assert std.simd.f32x4.lane(mixed, 3) == std.simd.f32x4.lane(last, 3)
+}

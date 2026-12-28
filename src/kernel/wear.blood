@@ -113,7 +113,7 @@ struct Cloud { parts: u64, seed: u32, scale: [f32; 4], x: [f32; 4], y: [f32; 4],
 /// Whole numbers up to four million on either side of 0, where those below it wrap around.
 @overflow(wrap) @inline(always) priv fn whole4(x: simd<f32, 4>) -> simd<u32, 4> { std.simd.f32x4.to_u32(x + std.simd.f32x4.splat(8388608.0f32)) - std.simd.u32x4.splat(8388608u32) }
 
-@overflow(wrap) @inline(never) priv fn Cloud.at(mut c: Cloud, p: Fours) -> simd<f32, 4> {
+@overflow(wrap) @inline(never) pub fn Cloud.at(mut c: Cloud, p: Fours) -> simd<f32, 4> {
     let sum = all4(-0.5)
     for k in 0..c.parts {
         let scale = std.simd.f32x4.splat(c.scale[k])
@@ -123,14 +123,15 @@ struct Cloud { parts: u64, seed: u32, scale: [f32; 4], x: [f32; 4], y: [f32; 4],
         let (i, j, l) = (lower(x), lower(y), lower(z))
         let (fx, fy, fz) = (eased(x - i), eased(y - j), eased(z - l))
         if !c.holds(k, i, j, l) {
-            c.i[k] = std.simd.f32x4.lane(i, 3)
-            c.j[k] = std.simd.f32x4.lane(j, 3)
-            c.l[k] = std.simd.f32x4.lane(l, 3)
-            c.fill(k)
-            if !c.holds(k, i, j, l) {
+            let (a, b, d) = (std.simd.f32x4.lane(i, 3), std.simd.f32x4.lane(j, 3), std.simd.f32x4.lane(l, 3))
+            if !std.simd.boolx4.all((i == std.simd.f32x4.splat(a)) & (j == std.simd.f32x4.splat(b)) & (l == std.simd.f32x4.splat(d))) {
                 sum = sum + scattered(c.seed, i, j, l, fx, fy, fz) * std.simd.f32x4.splat(c.part[k])
                 continue
             }
+            c.i[k] = a
+            c.j[k] = b
+            c.l[k] = d
+            c.fill(k)
         }
         let v = c.v[(k * 8)..(k * 8 + 8)]
         let e = std.simd.f32x4.splat(v[0]) + std.simd.f32x4.splat(v[4]) * fx

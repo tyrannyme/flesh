@@ -797,12 +797,13 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
 }
 
 /// Samples near some places, copied together: they are read for every one of those places.
-struct Near { n: u64, x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, nx: Vec<f32>, ny: Vec<f32>, nz: Vec<f32> }
+@derive(Copy)
+priv struct Samples { p: Fours, way: Fours }
 
 /// From -1 on a sharp edge to 1 in a tight corner, and 0 where it is flat, for each place. Places are measured from the lowest corner.
 @overflow(wrap) priv fn Field.bends(f: Field, a: Asks) -> Vec<f32> {
     let got = Vec.with_capacity<f32>(a.x.len())
-    let near = Near { n: 0, x: [], y: [], z: [], nx: [], ny: [], nz: [] }
+    let near = Vec.new<Samples>()
     let from = 0u64
     while from < a.x.len() {
         // As many in a row as lie close together share their samples.
@@ -830,8 +831,8 @@ struct Near { n: u64, x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, nx: Vec<f32>, ny: V
 }
 
 /// Copies the samples within `reach` of `o`, by fours: one is enough to take the other three along.
-@overflow(wrap) @inline(never) priv fn Field.gather(f: Field, o: V3, reach: f64, mut near: Near) {
-    near.n = 0
+@overflow(wrap) @inline(never) priv fn Field.gather(f: Field, o: V3, reach: f64, mut near: Vec<Samples>) {
+    near.clear()
     let (ox, oy, oz) = (std.simd.f32x4.splat(o.x.to_f32()), std.simd.f32x4.splat(o.y.to_f32()), std.simd.f32x4.splat(o.z.to_f32()))
     let square = reach * reach * 1.001
     let most = std.simd.f32x4.splat(square.to_f32())
@@ -847,45 +848,29 @@ struct Near { n: u64, x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, nx: Vec<f32>, ny: V
             let (x0, x1) = cells_near(o.x, std.f64.sqrt(left), f.cell, f.nx)
             let i = f.start[row + x0].to_u64()
             let to = f.start[row + x1].to_u64()
-            near.room(near.n + to - i + 4)
-            while i + 4 <= to {
-                let dx = std.simd.f32x4.load_slice(f.px, i) - ox
-                let dy = std.simd.f32x4.load_slice(f.py, i) - oy
-                let dz = std.simd.f32x4.load_slice(f.pz, i) - oz
-                if std.simd.boolx4.any(dx * dx + dy * dy + dz * dz < most) { near.take(f, i, i + 4) }
+            while i < to {
+                let x = std.simd.f32x4.load_slice(f.px, i)
+                let y = std.simd.f32x4.load_slice(f.py, i)
+                let z = std.simd.f32x4.load_slice(f.pz, i)
+                let (dx, dy, dz) = (x - ox, y - oy, z - oz)
+                // Keep a short last group in its original lanes. The sums depend on their order.
+                if i + 4 > to {
+                    let row_x = std.simd.f32x4.to_array(x)
+                    for k in (to - i)..4u64 { row_x[k] = 1.0e15f32 }
+                    x = std.simd.f32x4.from_array(row_x)
+                } else if !std.simd.boolx4.any(dx * dx + dy * dy + dz * dz < most) {
+                    i += 4
+                    continue
+                }
+                let way = Fours { x: std.simd.f32x4.load_slice(f.nx_, i), y: std.simd.f32x4.load_slice(f.ny_, i), z: std.simd.f32x4.load_slice(f.nz_, i) }
+                near.push(Samples { p: Fours { x: x, y: y, z: z }, way: way })
                 i += 4
             }
-            if i < to { near.take(f, i, to) }
         }
     }
 }
 
-/// Makes room for this many in all.
-@overflow(wrap) priv fn Near.room(mut near: Near, n: u64) {
-    while near.x.len() < n {
-        near.x.push(0.0f32)
-        near.y.push(0.0f32)
-        near.z.push(0.0f32)
-        near.nx.push(0.0f32)
-        near.ny.push(0.0f32)
-        near.nz.push(0.0f32)
-    }
-}
-
-/// Four samples, the last ones out of anyone's reach if there are fewer.
-@overflow(wrap) @inline(always) priv fn Near.take(mut near: Near, f: Field, from: u64, to: u64) {
-    let n = near.n
-    std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(f.px, from), mut near.x, n)
-    std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(f.py, from), mut near.y, n)
-    std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(f.pz, from), mut near.z, n)
-    std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(f.nx_, from), mut near.nx, n)
-    std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(f.ny_, from), mut near.ny, n)
-    std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(f.nz_, from), mut near.nz, n)
-    for k in to..from + 4 { near.x[n + k - from] = 1.0e15f32 }
-    near.n = n + 4
-}
-
-@overflow(wrap) @inline(never) priv fn Field.bend(f: Field, near: Near, a: Asks, i: u64) -> f32 {
+@overflow(wrap) @inline(never) priv fn Field.bend(f: Field, near: [Samples], a: Asks, i: u64) -> f32 {
     let (ox, oy, oz) = (std.simd.f32x4.splat(a.x[i]), std.simd.f32x4.splat(a.y[i]), std.simd.f32x4.splat(a.z[i]))
     let (nx, ny, nz) = (std.simd.f32x4.splat(a.nx[i]), std.simd.f32x4.splat(a.ny[i]), std.simd.f32x4.splat(a.nz[i]))
     let less = std.simd.f32x4.splat((1.0 / (f.reach * f.reach)).to_f32())
@@ -894,22 +879,14 @@ struct Near { n: u64, x: Vec<f32>, y: Vec<f32>, z: Vec<f32>, nx: Vec<f32>, ny: V
     let behind = std.simd.f32x4.splat(-0.3f32)
     let sum = zero
     let all = zero
-    // Lists of one length, so that one check of it is enough for all six.
-    let n = near.n
-    let (qx, qy, qz) = (near.x[0..n], near.y[0..n], near.z[0..n])
-    let (mx, my, mz) = (near.nx[0..n], near.ny[0..n], near.nz[0..n])
-    let q = 0u64
-    while q < n {
-        let dx = std.simd.f32x4.load_slice(qx, q) - ox
-        let dy = std.simd.f32x4.load_slice(qy, q) - oy
-        let dz = std.simd.f32x4.load_slice(qz, q) - oz
+    for q in near {
+        let (dx, dy, dz) = (q.p.x - ox, q.p.y - oy, q.p.z - oz)
         let w = one - (dx * dx + dy * dy + dz * dz) * less
         // The other side of something thin is not around this place.
-        let same = std.simd.f32x4.load_slice(mx, q) * nx + std.simd.f32x4.load_slice(my, q) * ny + std.simd.f32x4.load_slice(mz, q) * nz
+        let same = q.way.x * nx + q.way.y * ny + q.way.z * nz
         w = std.simd.f32x4.select((zero < w) & (behind <= same), w, zero)
         sum = sum + (dx * nx + dy * ny + dz * nz) * w
         all = all + w
-        q += 4
     }
     // A round wall made of flat pieces bends a little everywhere, which is no edge.
     let bend = std.simd.f32x4.reduce_add(sum).to_f64() / (std.simd.f32x4.reduce_add(all).to_f64() + 1.0e-9) / f.reach * 6.0
