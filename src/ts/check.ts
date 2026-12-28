@@ -1,6 +1,6 @@
 import { cardNotes } from "./cards.ts";
 import { piercing } from "./pierce.ts";
-import { call, COLOR, MATERIAL, op, type Mesh, type Reply } from "./kernel.ts";
+import { call, COLOR, MATERIAL, op, UV, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
 import { pixelsOf } from "./png.ts";
@@ -42,6 +42,32 @@ function socketNotes(parts: Part[]): string[] {
     }
   }
   visit(parts, "");
+  return notes;
+}
+
+/** Judge a cutout by the alpha that reaches the file, including the glass factor. A glass pane can be clear everywhere. */
+function cutoutNotes(m: Material, part: string): string[] {
+  const blend = m.glass || m.pane;
+  if (!blend && !(m.cut && m.name.startsWith("CatKit cards"))) return [];
+  const name = `"${m.name || m.image?.name || "Glass"}" in ${part}`;
+  const pixels = m.image && pixelsOf(m.image.png);
+  const notes: string[] = [];
+  if (!blend && !m.double) notes.push(`The card ${name} vanishes from behind. Set double: true in material().`);
+  let hidden = 0, hard = 0;
+  const total = pixels ? pixels.width * pixels.height : 1;
+  if (pixels?.each === 4) {
+    const factor = Math.fround(1 - m.glass);
+    for (let i = 3; i < pixels.data.length; i += 4) {
+      const alpha = (pixels.data[i]! / 255) * factor;
+      if (alpha < 0.5) hidden++;
+      if (alpha <= 0.1 || alpha >= 0.9) hard++;
+    }
+  }
+  if (blend) {
+    if (hidden >= total * 0.05 && hard >= total * 0.9 && hidden < total)
+      notes.push(`The picture ${name} cuts out shapes but blends like glass, so one card can hide another. Leave off .glass() and set cut: true in material().`);
+  } else if (hidden === total) notes.push(`The card ${name} is invisible. Give its picture some opaque pixels.`);
+  else if (!hidden) notes.push(`The card ${name} has no holes. Give its picture clear pixels around the shape, or leave out cut: true.`);
   return notes;
 }
 
@@ -291,7 +317,17 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
   // Each piece of a kit stands by itself, and what is a gap in it follows its own size, not that of the whole row.
   notes.push(...(kit ? kit.map((p) => forms([p])) : [all]).flatMap((each) => faults(each, n)), ...cardNotes(all, Math.hypot(...size), n));
   const ideas: string[] = kit ? ["The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps."] : [];
-  const used = new Set(all.flatMap(({ shape }) => [...new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])]).map((k) => materials[k]!));
+  const used = new Set<Material>();
+  for (const { name, shape } of all) {
+    const uv = shape.mesh.layers.some((l) => l.id === UV);
+    for (const k of new Set(shape.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])) {
+      const m = materials[k]!;
+      const picture = m.image ?? m.bumps ?? m.finish ?? m.shine;
+      if (!uv && picture) notes.push(`${name} has no UVs for the picture "${picture.name}". Give it places on the picture with .paint((_, here) => here.color, 256) before .of().`);
+      if (!used.has(m)) notes.push(...cutoutNotes(m, name));
+      used.add(m);
+    }
+  }
   const bare = [...used].filter((m) => !m.unlit && !m.image && !m.finish && !m.glass && !m.glow.some((x) => x > 0));
   const metal = bare.filter((m) => m.metal > 0.5);
   const unseen = [...used].filter((m) => m.glass >= 0.9 && !m.pane);
