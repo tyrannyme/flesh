@@ -233,3 +233,24 @@ test("chance takes a range, and is the same with or without one", () => {
   assert.ok(random(1)(3) <= 3);
   assert.throws(() => random(1)(0, NaN), /no range/);
 });
+
+test("paintFaces tells the way each face looks", () => {
+  const seen: Point[] = [];
+  box(2, 1, 3).paintFaces((_, { normal }) => void seen.push(normal));
+  assert.deepEqual(seen.map((n) => n.map((x) => Math.round(x)).join()).sort(), ["-1,0,0", "0,-1,0", "0,0,-1", "0,0,1", "0,1,0", "1,0,0"]);
+  // A face that lies elsewhere, leans and has no even sides.
+  box(2, 1, 3).turn("x", 30).at(4, 5, 6).paintFaces((middle, { normal }) => {
+    const out = [middle[0] - 4, middle[1] - 5, middle[2] - 6];
+    const long = Math.hypot(...out);
+    out.forEach((x, a) => assert.ok(Math.abs(x / long - normal[a]!) < 1e-9));
+  });
+});
+
+test("paint without a size makes a picture as soon as it asks what a corner can't tell", () => {
+  const pictured = (s: Shape) => s.mesh.layers.find((l) => l.id === MATERIAL)!.data.some((k) => kinds[k]!.image !== undefined);
+  assert.ok(!pictured(box(1, 1, 1).paint(([, y], here) => (y > 0 ? here.color : "#aa3322"))));
+  const roof = (size?: number) => box(1, 1, 1).color("#888888").paint((_, { normal }) => (normal[1] > 0.9 ? "#00ff00" : undefined), size);
+  const drawn = (s: Shape) => kinds[s.mesh.layers.find((l) => l.id === MATERIAL)!.data[0]!]!.image;
+  assert.ok(pictured(roof()));
+  assert.deepEqual(drawn(roof()), drawn(roof(1024)));
+});

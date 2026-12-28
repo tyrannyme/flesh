@@ -198,6 +198,7 @@ box(1, 1, 1).color("#c65b3a");                       // one colour
 box(1, 1, 1).color("#3a2a22", "#c65b3a", "#f0b070"); // a fade from the bottom to the top
 ball(1, 32).paint(([x, y, z]) => (y > 0.5 ? "#ffffff" : undefined));      // by place, blending
 rock(1, 6).paintFaces(([x, y, z]) => (x > 0 ? "#ffffff" : "#222222"));    // by face, with clean edges
+box(1, 0.1, 1).paintFaces((p, { normal }) => (normal[1] > 0.9 ? "#7ab648" : undefined));  // only what looks up. Nothing leaves the colour
 drum(1, 2).color("#777777").metal(0.3);              // .rough(0 to 1), .metal(rough), .glow(color, strength), .glass(clear)
 ball(0.1).glow(["#d9571a", "#ffe08a", "#f4701c"]); // a fade of light from the bottom to the top: a flame, a neon tube
 
@@ -270,7 +271,7 @@ brightest at its heart. `bump` raises the surface by that many metres, or presse
 grain, scratches, stitches, hammered steel. A thousandth of the model's size is already a lot. What a part is made of shows through
 paint: say `.wood()` too, and paint only the rest, or leave the word out and paint all of it.
 
-Without a size, `here` knows only `color`, `rough` and `metal`. With one, `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
+Without a size, a colour goes to each corner, and only what asks for more makes a picture, 1024 wide. `here` has `color`, `normal` (`normal[1]` near 1 faces up), `edge` and `hollow`, both 0 to 1, `open`
 (1 out in the open, 0 deep inside), `rough` and `metal`. `mix(a, b, amount)` blends two
 colours, and `noise(point, size, seed?)` is cloudy chance from 0 to 1: mix two near colours with it, for strong clouds look like dirt. `here.material.name` says what is being painted, and
 `paint(model, f, 1024)` paints all the parts of a model in one picture. Keep it quiet: broad, soft changes read better in a game than speckles. A liquid most of all: soup, tea or water is one

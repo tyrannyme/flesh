@@ -855,13 +855,14 @@ export class Shape {
    * wide, laid over the whole shape: then `here` also tells where its edges and hollows are. Return nothing to leave the colour. */
   paint(f: (p: Point, here: Here) => Ink, size?: number | { size: number; reach?: number; hard?: boolean }): Shape {
     if (size !== undefined) return this.#picture(f, typeof size === "number" ? { size } : size);
-    // Corner points hold a colour. More than that needs a picture.
+    // Corner points hold a colour. More than that needs a picture, and so does asking what a corner can't tell.
     let more = false;
+    const far = <T>(x: T): T => ((more = true), x);
     const colored = this.#paint((p, had, face) => {
       if (more) return had;
       const material = this.#made(face);
-      const c = f(p, { color: had, normal: [0, 0, 0], edge: 0, hollow: 0, open: 1, rough: material.rough, metal: material.metal, material });
-      more = typeof c === "object" && !Array.isArray(c);
+      const c = f(p, { color: had, get normal() { return far<Point>([0, 0, 0]); }, get edge() { return far(0); }, get hollow() { return far(0); }, get open() { return far(1); }, rough: material.rough, metal: material.metal, material });
+      more ||= typeof c === "object" && !Array.isArray(c);
       return c && !more ? linear(c as Color) : had;
     });
     return more ? this.#picture(f, { size: 1024 }) : colored;
@@ -1095,15 +1096,22 @@ export class Shape {
     return this.#hung(mesh, r, size, base, Math.max(1, ...[...old.keys()].flatMap((k) => materials[k]!.glow)), { done: true });
   }
 
-  /** A colour chosen for each whole face, from its middle. Return nothing to leave the colour there. */
-  paintFaces(f: (middle: Point) => Color | undefined | void): Shape {
+  /** A colour chosen for each whole face, from its middle and the way it looks. Return nothing to leave the colour there. */
+  paintFaces(f: (middle: Point, face: { normal: Point }) => Color | undefined | void): Shape {
     const { co, starts, corners } = this.mesh;
     const picked: (readonly number[] | undefined)[] = [];
     for (let k = 0; k + 1 < starts.length; k++) {
       const sum: [number, number, number] = [0, 0, 0];
       const n = starts[k + 1]! - starts[k]!;
       for (let c = starts[k]!; c < starts[k + 1]!; c++) for (let a = 0; a < 3; a++) sum[a]! += co[corners[c]! * 3 + a]! / n;
-      const color = f(sum);
+      // Newell's sum over the sides, which a bent face has too.
+      const way: [number, number, number] = [0, 0, 0];
+      for (let c = 0; c < n; c++) {
+        const [p, q] = [corners[starts[k]! + c]! * 3, corners[starts[k]! + ((c + 1) % n)]! * 3];
+        for (let a = 0; a < 3; a++) way[a]! += (co[p + ((a + 1) % 3)]! - co[q + ((a + 1) % 3)]!) * (co[p + ((a + 2) % 3)]! + co[q + ((a + 2) % 3)]!);
+      }
+      const long = Math.sqrt(way[0] ** 2 + way[1] ** 2 + way[2] ** 2) || 1;
+      const color = f(sum, { normal: [way[0] / long, way[1] / long, way[2] / long] });
       const paint = color ? linear(color) : undefined;
       for (let c = 0; c < n; c++) picked.push(paint);
     }
