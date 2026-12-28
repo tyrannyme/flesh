@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ball, blend, hand, handOf, join, moving, person, tube, type Grip, type Hand, type Point, type Shape } from "../src/ts/index.ts";
+import { check } from "../src/ts/check.ts";
 
 const POSES: Grip[] = ["open", "relaxed", "fist", "point", { hold: 0.01 }, { hold: 0.05 }, { hold: 0.2 }, { hold: 0.4 }];
 const near = (a: Point, b: Point, off = 1e-6) => a.forEach((x, k) => assert.ok(Math.abs(x - b[k]!) <= off, `${a} is not ${b}`));
@@ -96,4 +97,14 @@ test("what a hand can't do is said, with what to write", () => {
   assert.throws(() => hand(bones, "LeftPaw"), /no bone "LeftPaw"/);
   assert.throws(() => hand(bones, "LeftHand", { side: "right" }), /on backwards/);
   assert.throws(() => hand(0.1, { finger: 4 } as never), /no "finger"/);
+});
+
+test("two hands made of balls get a word, and those of hand(), a paw and a lone glove don't", () => {
+  const said = (parts: Record<string, Shape>) => check(Object.entries(parts).map(([name, shape]) => ({ name, shape, parts: [] }))).ideas.filter((s) => s.includes("hands of your own"));
+  const mitt = ball(0.05);
+  assert.match(said({ body: ball(0.3), gloveL: mitt.right(0.3), gloveR: mitt.left(0.3) }).join(), /gloveL and gloveR are hands of your own making/);
+  assert.equal(said({ body: ball(0.3), "glove-1": mitt.right(0.3), glove1: mitt.left(0.3) }).length, 1);
+  assert.deepEqual(said({ body: ball(0.3), handL: hand(0.1), handR: hand(0.1).flip() }), []);
+  assert.deepEqual(said({ body: ball(0.3), pawL: mitt.right(0.3), pawR: mitt.left(0.3), handle1: mitt, handle2: mitt }), []);
+  assert.deepEqual(said({ glove: mitt }), []);
 });

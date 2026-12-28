@@ -440,6 +440,16 @@ const beard = tube([[0, 0.9, 0.05], [0, 0.8, 0.1], [0, 0.54, 0.18]], [[0.13, 0.1
   { smooth: 4, up: [0, 0, 1], folds: { count: 9, depth: 0.25, sharp: true } }).follow(["Head", "Chest"]);
 ```
 
+A cape, a cloak or a shawl is a skirt from the neck down without its front: folds that deepen toward the hem, and a wall that is cloth. One made of a few flat
+rows is a board. `.turn("z", 14, [0, neck, 0])` before `.follow` lays it over one shoulder:
+
+```ts
+const bones = person(1.75, { heads: 5.5 });
+const neck = bones.Neck.from[1];
+const cape = tube([[0, neck + 0.03, -0.01], [0, neck - 0.06, -0.02], [0, 1, -0.08], [0, 0.62, -0.15]], [[0.075, 0.075], [0.2, 0.13], [0.24, 0.13], [0.31, 0.16]], 64,
+  { smooth: 4, hollow: 0.012, folds: { count: 9, depth: [0, 0.03, 0.2, 0.3] } }).cut(box(2, 2, 1).at(0, 1, 0.5)).cloth().follow(["Chest", "Spine", "Hips"]);
+```
+
 ### Places for a game
 
 `socket([0, 2, 0])` in the export is a named place where a game puts something: a lamp's light, the end of a barrel, a hat. It has no shape.

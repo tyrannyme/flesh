@@ -81,7 +81,7 @@ try {
   const to = done ? name : path.join(path.dirname(file), name);
   if (!done) fs.writeFileSync(`${to}.glb`, bytes);
   fs.writeFileSync(`${to}.png`, image);
-  const { size, parts: list, notes, ideas } = check(still);
+  const { size, parts: list, notes, ideas } = check(still, motion?.handed);
   const big = Math.max(...size);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
   console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${((done ? fs.statSync(file).size : bytes.length) / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
@@ -166,10 +166,12 @@ try {
   if (motion?.body) {
     // Hands and faces are where a body goes wrong unseen.
     const [clip, second] = values["--at"]?.split(",") ?? [];
-    const seen = motion.looks(clip, Number(second ?? 0));
+    const every = motion.looks(clip, Number(second ?? 0));
     // Cut wider than the picture, so that the ragged edge stays outside.
     const wider = (low: Point, high: Point) => [low.map((x, a) => x - (high[a]! - x) / 4), high.map((x, a) => x + (x - low[a]!) / 4)] as unknown as [Point, Point];
-    const rows = seen.map((l) => picture(within(l.clip === undefined ? still : motion.at(l.clip, l.at), ...wider(l.low, l.high)), { size: 320, from: l.from, frame: l, bare: true }));
+    // A person who has no hands or no head yet is drawn without.
+    const seen = every.map((l) => ({ ...l, parts: within(l.clip === undefined ? still : motion.at(l.clip, l.at), ...wider(l.low, l.high)) })).filter((l) => l.parts.length);
+    const rows = seen.map((l) => picture(l.parts, { size: 320, from: l.from, frame: l, bare: true }));
     if (rows.length) {
       const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
       rows.reduce((at, r) => (rgb.set(r.rgb, at), at + r.rgb.length), 0);

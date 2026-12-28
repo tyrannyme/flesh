@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { box, join, moving, person, reach, tube } from "../src/ts/index.ts";
+import { box, hand, join, moving, person, reach, tube, type Shape } from "../src/ts/index.ts";
 import type { Point } from "../src/ts/shape.ts";
 import type { Pose } from "../src/ts/motion.ts";
 
@@ -80,4 +80,21 @@ test("what is unnatural on purpose passes where it is declared, is listed, and h
   assert.throws(() => make({ Head: true }), /needs a reason in words/);
   assert.throws(() => make({ Neck: "broken" }), /names "Neck", which is not measured\. What is: Head, LeftLowerArm/);
   assert.throws(() => make(undefined, {}, { Head: { from: 1, why: "the neck snaps" } }), /seconds of a clip/);
+});
+
+test("the bone at a hand's wrist is a hand, whatever it is called, and one held by its middle is left alone", () => {
+  const bones = (grip: Point) => ({
+    trunk: { from: [0, 1, 0], to: [0, 1.4, 0] },
+    top: { from: [0, 1.5, 0], to: [0, 1.7, 0], on: "trunk" },
+    bend: { from: [-0.2, 1.4, 0], to: [-0.45, 1.4, 0], on: "trunk" },
+    reach: { from: [-0.45, 1.4, 0], to: [-0.7, 1.4, 0], on: "bend" },
+    grip: { from: grip, to: [grip[0], grip[1] + 0.2, 0], on: "reach" },
+  }) as const;
+  const wrist: Point = [-0.7, 1.4, 0];
+  const with_ = (glove: Shape, from: Point = wrist) => moving({ body: box(0.3, 0.5, 0.2).up(1.2).follow("trunk"), arm: tube([[-0.15, 1.4, 0], [-0.7, 1.4, 0]], 0.05, 12, { hollow: 0.01 }).follow(["bend", "reach"]), glove: glove.at(...wrist).follow("grip") }, { bones: bones(from) });
+  const right = hand(0.15).flip();
+  assert.ok(with_(right).body, "seen though nothing is called a hand");
+  assert.throws(() => with_(hand(0.15).spin(180)), /glove is a left hand, and grip is on the right/);
+  assert.throws(() => with_(right.turn("y", 70)), /grip as it was made is bent 70° sideways at the wrist.*Turn the forearm instead/s);
+  assert.equal(with_(right.turn("y", 70), [-0.7, 1.7, 0]).body, undefined);
 });

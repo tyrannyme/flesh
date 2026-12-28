@@ -4,6 +4,7 @@ import { call, COLOR, MATERIAL, op, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
 import { pixelsOf } from "./png.ts";
+import { handsIn } from "./hand.ts";
 import { hanging, sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
 import { cutOut, join, materials, type Point, type Shape } from "./shape.ts";
@@ -184,7 +185,7 @@ function apart(all: { name: string; shape: Shape }[]): { part: string; from: str
 }
 
 /** Measures a finished model, and names what looks like a mistake. */
-export function check(parts: Part[]): Report {
+export function check(parts: Part[], handed = flat(parts).some(({ shape }) => handsIn(shape).length > 0)): Report {
   const all = flat(parts);
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
@@ -228,6 +229,10 @@ export function check(parts: Part[]): Report {
   if (unseen.length) ideas.push(`Glass that lets ${Math.round(Math.max(...unseen.map((m) => m.glass)) * 100)} of 100 parts of the light through can't be seen in a game, and what stands in it seems to float. Take .glass(0.7), with a rim and a foot that are less clear.`);
   if (bare.length && bare.length === [...used].filter((m) => !m.glass && !m.glow.some((x) => x > 0)).length)
     ideas.push(`${metal.length ? `The metal${metal[0]!.name ? ` "${metal[0]!.name}"` : ""} has one colour and one shine all over` : "Every surface has one shine all over"}, which looks flat. Say what each part is made of, as in \`.color("#8a5a34").wood()\`, and end with \`finish({ … }, 0.35)\`.`);
+  // A left and a right one: a lone glove on a shelf is no hand.
+  const own = all.map(({ name }) => name.split(".").at(-1)!).filter((name) => /^(hand|glove|fist|mitt|mitten)s?[-_ ]?(l|r|left|right|-?1|0|2)$/i.test(name));
+  if (own.length > 1 && !handed)
+    ideas.push(`${own[0]} and ${own[1]} are hands of your own making, and people look at hands first. hand(bones, "RightHand", { pose: { hold: 0.016 } }), or hand(0.12, { pose }) without such bones, has a palm, a thumb and fingers that close around what it holds. The guide has more under Figures. Leave claws and paws as they are.`);
   return {
     size,
     ideas,

@@ -23,10 +23,14 @@ const unspin = (m: Matrix, p: Point): Point => [m[0]! * p[0] + m[4]! * p[1] + m[
 interface Chain { body: number; upper: number; lower: number; end: number; left: boolean; name: string }
 export interface Anatomy { arms: Chain[]; legs: Chain[]; bones: Limb[]; head: number; chest: number }
 
-/** The arms and legs among these bones: each ends in one called a hand, a wrist or a foot, and has two bones above it. */
-export function anatomy(bones: readonly Limb[]): Anatomy | undefined {
+/** The arms and legs among these bones: each ends in one called a hand, a wrist or a foot, or that is known to carry a hand, and has two
+ * bones above it. */
+export function anatomy(bones: readonly Limb[], carries: ReadonlySet<number> = new Set()): Anatomy | undefined {
   const above = (k: number): number[] => (k < 0 ? [] : [k, ...above(bones[k]!.on)]);
-  const ends = (word: RegExp) => bones.flatMap((b, k) => (word.test(b.name) && !/thumb|finger|tip|toe/i.test(b.name) && !above(b.on).some((a) => word.test(bones[a]!.name)) ? [k] : []));
+  const ends = (word: RegExp, known: ReadonlySet<number>) => {
+    const one = (k: number) => known.has(k) || (word.test(bones[k]!.name) && !/thumb|finger|tip|toe/i.test(bones[k]!.name));
+    return bones.flatMap((b, k) => (one(k) && !above(b.on).some(one) ? [k] : []));
+  };
   const headed = bones.some((b) => /head/i.test(b.name));
   const chains = (found: number[]): Chain[] =>
     found.flatMap((end) => {
@@ -38,8 +42,8 @@ export function anatomy(bones: readonly Limb[]): Anatomy | undefined {
       if (found.length === 1 && Math.abs(bones[top]!.from[0]) < length(plus(bones[top]!.to, bones[top]!.from, -1)) * 0.1) return [];
       return [{ body: shared(upper) ? upper : body, upper: shared(upper) ? -1 : upper, lower, end, left: bones[top]!.from[0] > 0, name: bones[end]!.name }];
     });
-  const arms = chains(ends(headed ? /hand|wrist/i : /hand/i));
-  const legs = arms.length ? chains(ends(/foot|ankle/i)) : [];
+  const arms = chains(ends(headed ? /hand|wrist/i : /hand/i, carries));
+  const legs = arms.length ? chains(ends(/foot|ankle|boot|shoe/i, new Set())) : [];
   const head = bones.findIndex((b) => /^head$/i.test(b.name));
   // The bone that both arms and the neck hang on.
   const chest = above(head).slice(1).find((k) => arms.every((a) => above(a.lower).includes(k))) ?? -1;
@@ -93,7 +97,7 @@ export function broken({ arms, legs, bones, head, chest }: Anatomy, turns: reado
     const thumbs = seen(body, end, thumb);
     const lean = Math.abs(90 - between(thumbs, fore));
     if (lean > 55) {
-      say(end, lean - 55, `is bent ${n(lean)}° sideways at the wrist, toward its thumb or away from it. A wrist does that only by about 30°`);
+      say(end, lean - 55, `is bent ${n(lean)}° sideways at the wrist, toward its thumb or away from it. A wrist does that only by about 30°. Turn the forearm instead, so that what the hand holds points where it should`);
       continue;
     }
     const [now, was] = [aside(thumbs, fore), aside(seen(body, lower, thumb), fore)];

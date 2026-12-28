@@ -72,6 +72,8 @@ export class Moving {
   readonly notes: string[];
   /** What no body can do and is meant, as the script says. */
   readonly meant: string[] = [];
+  /** Whether hands made with `hand()` are in it. */
+  handed = false;
   constructor(still: Part[], parts: Part[], skeletons: Skeleton[], clips: Clip[], notes: string[]) {
     this.still = still;
     this.parts = parts;
@@ -489,12 +491,22 @@ function misfit(h: Worn, { name, from, to, palm }: Joint, left: boolean): string
 /** Refuses a body that is bent as no body can be, as it was made or at a moment of a clip, unless the script declares it, and asks for
  * what it can't see. */
 function sound(out: Moving, joints: Joint[], hands: Worn[], says: { clip?: string; says?: Unnatural }[]): void {
+  out.handed = hands.length > 0;
+  joints = joints.map((j) => ({ ...j }));
+  // The bone at a hand's wrist is a hand, whatever it is called. How such a bone lies says nothing, the hand itself does.
+  const carries = new Set<number>();
+  for (const h of hands) {
+    const j = joints[h.bone]!;
+    if (/hand|wrist/i.test(j.name) || length(plus(j.from, h.wrist, -1)) > h.size / 2) continue;
+    carries.add(h.bone);
+    [j.to, j.palm] = [plus(j.from, h.fingers, h.size), h.palm];
+  }
   // A hand knows its palm, so a bone that doesn't takes it from there.
   for (const h of hands) {
     const j = joints[h.bone]!;
     if (!j.palm && Math.abs(dot(h.palm, unit(plus(j.to, j.from, -1)))) < 0.7) j.palm = h.palm;
   }
-  const body = (out.body = anatomy(joints));
+  const body = (out.body = anatomy(joints, carries));
   const declared = meant(out, says);
   if (!body) return;
   for (const h of hands) {
