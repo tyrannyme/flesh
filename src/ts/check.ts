@@ -340,6 +340,8 @@ export function standing(parts: Part[]): number | undefined {
 export function strays(motion: Moving): string[] {
   const bound = (all: { name: string; shape: Shape }[]) => all.filter(({ name }) => !motion.loose.some((l) => name === l || name.startsWith(`${l}.`)));
   const rest = bound(forms(motion.still));
+  // Sparks alone: nothing is left that could sink or come off.
+  if (!rest.length) return [];
   const size = Math.hypot(...[0, 1, 2].map((a) => Math.max(...rest.map((p) => p.shape.bounds.high[a]!)) - Math.min(...rest.map((p) => p.shape.bounds.low[a]!))));
   const n = (x: number) => `${metres(x, size)} m`;
   const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(" and "));

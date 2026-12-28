@@ -153,6 +153,7 @@ test("a clip that sinks a part or pulls one off says so, and a hop does not", ()
   const free = (loose: string) => strays(moving({ body, arm: { left: arm }, foot }, { loose, clips: { clip: { left: there(0.3, 0), foot: there(0, -0.08) } } }));
   assert.deepEqual(free("arm"), ["In the clip clip, foot goes 0.08 m into the ground, at 0.5 s."]);
   assert.throws(() => free("sparks"), /loose names "sparks".*arm\.left/);
+  assert.deepEqual(strays(moving({ body }, { loose: "body", clips: { clip: { body: there(0, -0.3) } } })), []);
 });
 
 test("a finished file is read at a second of a clip, or with one morph on, as the script has it", () => {
