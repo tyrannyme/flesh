@@ -6,7 +6,7 @@ import test from "node:test";
 import { strays } from "../src/ts/check.ts";
 import { glb } from "../src/ts/glb.ts";
 import { load } from "../src/ts/kernel.ts";
-import { moving, type Moves, type Pose } from "../src/ts/motion.ts";
+import { moving, type Bone, type Moves, type Pose } from "../src/ts/motion.ts";
 import { carry, person, reach, whereIs } from "../src/ts/person.ts";
 import { open } from "../src/ts/read.ts";
 import { box, join, tube, type Point } from "../src/ts/shape.ts";
@@ -91,6 +91,21 @@ test("whereIs follows a bone and all that carries it", () => {
   const [, y] = bones.Hips.from;
   close(whereIs(bones, "Head", top, { Hips: { move: [0, 0, 0.1], turn: [90, 0, 0] } }), [0, y, 0.1 + 1 - y]);
   // Where a hand was sent, it is.
+  // A limb that was made bent stays as it is where it was made, also on a body that turned, and goes on bending the way it did.
+  const own = (elbow: Point, hand: Point, end = "Hand"): Record<string, Bone> => ({ Chest: { from: [0, 1, 0], to: [0, 1.4, 0] }, Arm: { on: "Chest", from: [0.18, 1.285, 0], to: elbow }, Fore: { on: "Arm", from: elbow, to: hand }, [end]: { on: "Fore", from: hand, to: [hand[0], hand[1] - 0.03, hand[2] + 0.15] } });
+  const still = (pose: { [bone: string]: Pose }) => { for (const [name, { turn }] of Object.entries(pose)) assert.ok(Math.abs(Math.abs((turn as unknown as number[][])[0]![3]!) - 1) < 1e-9, `${name} turns: ${JSON.stringify(turn)}`); };
+  for (const [elbow, hand] of [[[0.29, 1, -0.06], [0.235, 0.915, 0.235]], [[0.5, 1.2, 0], [0.5, 1.2, 0.3]], [[0.2, 1, 0.2], [0.2, 0.7, -0.05]]] as [Point, Point][]) {
+    still(reach(own(elbow, hand), "Hand", hand));
+    still(reach(own(elbow, hand), "Hand", hand, { bend: elbow.map((x, a) => x - ([0.18, 1.285, 0][a]! + hand[a]!) / 2) as unknown as Point }));
+    const Chest = { turn: [0, 90, 0] as const };
+    still(reach(own(elbow, hand), "Hand", whereIs(own(elbow, hand), "Chest", hand, { Chest }), { poses: { Chest } }));
+    const near = hand.map((x, a) => x + [0, 0.05, 0.02][a]!) as unknown as Point;
+    close(whereIs(own(elbow, hand), "Hand", hand, reach(own(elbow, hand), "Hand", near)), near);
+  }
+  // A bird's knee points back.
+  const bird = own([0.2, 1, -0.2], [0.2, 0.7, 0.05], "Foot");
+  const lifted = reach(bird, "Foot", [0.2, 0.8, 0.05]);
+  assert.ok(whereIs(bird, "Fore", [0.2, 1, -0.2], lifted)[2] < -0.2);
   close(whereIs(bones, "LeftHand", bones.LeftHand.from, reach(bones, "LeftHand", [0.2, 0.5, 0.15])), [0.2, 0.5, 0.15]);
   assert.throws(() => whereIs(bones, "Tail", top), /there is no bone "Tail"/);
 });

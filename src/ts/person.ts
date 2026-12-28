@@ -70,7 +70,8 @@ export function person(tall = 1.7, { heads, ...places }: { [joint in Joint]?: Po
  * them for the three bones that end there. `poses` are those of the bones above, such as the hips, at that moment. A foot stays turned as
  * it was made, and a hand goes on in line with its forearm. `palm` is the way the palm faces instead, and `fingers` the way they point:
  * `reach(bones, "RightHand", cup, { palm: [1, 0, 0] })`. `turn` turns foot or hand by degrees from how it was made. `bend` is the way
- * the knee or elbow points: forward for a leg if left out, and down, back and out for an arm.
+ * the knee or elbow points. Left out, a limb that was made bent goes on bending that way, a straight leg bends forward, and a straight arm
+ * down, back and out. A bent limb whose end is where it was made doesn't turn at all.
  */
 export function reach(bones: { [name: string]: Bone }, tip: string, place: Point, { poses = {}, turn, palm, fingers, bend }: { poses?: { [bone: string]: Pose }; turn?: Point; palm?: Point; fingers?: Point; bend?: Point } = {}): { [bone: string]: Pose } {
   const say = (name: string | undefined, what: string): [string, Bone & { from: Point }] => {
@@ -96,14 +97,19 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
   const long = Math.min(Math.max(far, least), most);
   const to = unit(way);
   const rest = unit(plus(end.from, top.from, -1));
-  const leg = rest[1] < -0.7;
+  // An arm may hang down as it was made, too. Its end is a hand by name, or has a palm.
+  const leg = rest[1] < -0.7 && !end.palm && !/hand|palm|wrist/i.test(tip);
+  // What is bent as it was made says itself around which hinge, from 6 degrees on.
+  const fold = cross(unit(b), unit(a));
+  const bent = length(fold) > 0.1;
   // A relaxed elbow is lower than the hand, a little behind and a little out.
   const pole = bend ?? (leg ? [0, 0, 1] : [top.from[0] < 0 ? -0.4 : 0.4, -0.7, -0.6]);
   // The hinge it bends around, as made and now.
-  const made = unit(cross(rest, leg ? [0, 0, 1] : [0, 0, -1]));
-  const flat = plus(made, to, -dot(made, to));
+  const made = bent ? unit(fold) : unit(cross(rest, leg ? [0, 0, 1] : [0, 0, -1]));
+  const kept = bent ? spun(looks, made) : made;
+  const flat = plus(kept, to, -dot(kept, to));
   const swung = cross(to, unit(pole));
-  const hinge = unit(length(swung) > 0.2 && (!leg || bend) ? swung : length(flat) > 0.05 ? flat : swung);
+  const hinge = unit(length(swung) > 0.2 && (bend || !(leg || bent)) ? swung : length(flat) > 0.05 ? flat : swung);
   const along = (la * la - lb * lb + long * long) / (2 * long);
   const aside = Math.sqrt(Math.max(0, la * la - along * along));
   const knee = plus(plus([0, 0, 0], to, along), unit(cross(hinge, to)), aside);

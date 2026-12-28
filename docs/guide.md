@@ -427,8 +427,8 @@ whole figure. The rest is still checked, and the build lists what was declared. 
 `carry(bones, "Lantern", { poses })` keeps it upright whatever the arm does. `poses` are all of the figure's, `swing: [6 * Math.sin(2 * Math.PI * t), 0, 0]` lets it swing.
 `{ at: hip, turn: [0, 20, 0] }` takes it to a place instead and says how it stands there: a helmet that is worn in one clip and held under the arm in the next.
 
-`reach(bones, "LeftFoot", place, { poses })` bends the limb so that the foot or hand is at `place`, whatever its length. `poses` says what the
-bones above do then. So clips written once fit every figure. Put them in a file that all of them import:
+`reach(bones, "LeftFoot", place, { poses })` bends the limb so that the foot or hand is at `place`, whatever its length. A limb that was made bent goes on bending that way, a bird's knee too;
+`bend: [0, 0, -1]` says another. `poses` says what the bones above do then. So clips written once fit every figure. Put them in a file that all of them import:
 
 ```ts
 import { reach, type Body } from "flesh";
