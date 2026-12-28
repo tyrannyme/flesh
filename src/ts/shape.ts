@@ -1611,7 +1611,9 @@ export function reopened(shapes: Shape[], poses: () => Shape[][]): Map<number, n
   const finishes = new Map<Texture, number[]>();
   for (const k of used) {
     const { finish, shaded } = materials[k]!;
-    if (finish && shaded && again.has(finish)) finishes.set(finish, [...(finishes.get(finish) ?? []), k]);
+    if (!finish || !shaded || !again.has(finish)) continue;
+    if (!finishes.has(finish)) finishes.set(finish, []);
+    finishes.get(finish)!.push(k);
   }
   if (!finishes.size) return out;
   const { mesh } = join(...shapes);
@@ -1625,8 +1627,10 @@ export function reopened(shapes: Shape[], poses: () => Shape[][]): Map<number, n
     if (!r.int()) continue;
     const { shape, use, had } = again.get(finish)!;
     const now = made(aged(shape, { ...use, opened: r.bytes }));
+    const first = new Map<number, number>();
+    for (let i = 0; i < had.length; i++) if (!first.has(had[i]!)) first.set(had[i]!, i);
     for (const k of ours) {
-      const f = had.indexOf(k);
+      const f = first.get(k) ?? -1;
       const { image, bumps, shine, finish: lighter } = materials[now[Math.max(f, 0)]!]!;
       // One that the script changed since keeps the change.
       out.set(k, f < 0 ? store({ ...materials[k]!, image, bumps, shine, finish: lighter }) : now[f]!);

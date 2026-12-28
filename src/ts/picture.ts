@@ -61,24 +61,34 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   if (options.show && !options.whole) return lampLit(parts, options, from, size);
   const whole = join(...everything(parts));
   // Only the textures this model shows, however many others were made.
-  const shown = new Set(whole.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0]);
-  const textures: Texture[] = [];
+  const layer = whole.mesh.layers.find((l) => l.id === MATERIAL);
+  const shown = [...new Set(layer?.data ?? [0])].sort((a, b) => a - b);
+  const slots = new Map(shown.map((k, i) => [k, i]));
+  const mesh = layer && shown.some((k, i) => k !== i)
+    ? { ...whole.mesh, layers: whole.mesh.layers.map((l) => l === layer ? { ...l, data: l.data.map((k) => slots.get(k)!) } : l) }
+    : whole.mesh;
+  const textures = new Map<Texture, number>();
   const cuts = new Set<Texture>();
-  const looks = materials.map((m, k) => {
-    const at = (t: Texture | undefined) => (!t || !shown.has(k) ? 0 : (textures.includes(t) || textures.push(t), textures.indexOf(t) + 1));
+  const at = (t: Texture | undefined) => {
+    if (!t) return 0;
+    if (!textures.has(t)) textures.set(t, textures.size + 1);
+    return textures.get(t)!;
+  };
+  const looks = shown.map((k) => {
+    const m = materials[k]!;
     // Only a picture with clear pixels cuts anything out.
-    const cut = m.cut && m.image && shown.has(k) && clear(m.image);
+    const cut = m.cut && m.image && clear(m.image);
     if (cut) cuts.add(m.image!);
     // A pane whose clear places are in its picture is drawn evenly clear.
-    const glass = m.pane && m.image && shown.has(k) ? 1 - (1 - m.glass) * (1 - clearness(m.image)) : m.glass;
+    const glass = m.pane && m.image ? 1 - (1 - m.glass) * (1 - clearness(m.image)) : m.glass;
     return { m, cut, glass, image: at(m.image), shine: at(m.shine), finish: at(m.finish), bumps: at(m.bumps) };
   });
   const { low, high } = options.frame ?? {};
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
   const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0), looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line && !cut) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.length, most];
-  const drawn = textures.flatMap((t) => pixels(t, cuts.has(t), most));
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0), looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line && !cut) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.size, most];
+  const drawn = [...textures.keys()].flatMap((t) => pixels(t, cuts.has(t), most));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);
@@ -86,7 +96,7 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
     op.draw,
     [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.unlit ? 1 : m.rough, m.unlit ? 0 : m.metal, ...(m.unlit ? [1, 1, 1] : m.glow), ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide]), ...(options.bare || options.floor === undefined ? [] : [options.floor]), ...(options.show ? showing(options.show, from[0]!) : [])],
     ints,
-    [whole.mesh],
+    [mesh],
   );
   const width = size * from.length;
   const rgb = new Uint8Array(width * size * 3);

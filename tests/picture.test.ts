@@ -162,3 +162,13 @@ test("in the light of a drawing a ball has one hard shade, a bright edge on each
   }
   assert.ok(Math.max(...at(look("#050305", [0, 0, 1]), 200, 200)) < 12);
 });
+
+test("unused materials between two faces do not change their picture", () => {
+  const pair = (a: string, b: string, gap: number) => {
+    const left = box(1, 1, 1).at(-0.6, 0, 0).of(material(a, "#df6123"));
+    for (let i = 0; i < gap; i++) store(material(`unused${i}`, "#48afe6", { glow: "#00ffff" }));
+    return join(left, box(1, 1, 1).at(0.6, 0, 0).of(material(b, "#4fa047")));
+  };
+  const first = four(pair("a", "b", 0), { size: 64 });
+  assert.deepEqual(four(pair("c", "d", 20), { size: 64 }).rgb, first.rgb);
+});

@@ -229,12 +229,13 @@ function apartBy(p: Flush): string {
 function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
   const used = new Set(mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0]);
   const pictures = [...new Set([...used].flatMap((k) => materials[k]!.image ?? []))];
+  const image = new Map(pictures.map((t, i) => [t, i]));
   const tints: number[] = [];
   const head = [all.length];
   for (const { shape } of all) head.push(shape.mesh.co.length / 3, shape.mesh.starts.length - 1, shape.mesh.layers.some((l) => l.id === COLOR) ? 1 : 0);
   head.push(materials.length);
   materials.forEach((m, k) => {
-    head.push(m.glass > 0 ? 1 : 0, m.image && used.has(k) ? pictures.indexOf(m.image) : -1);
+    head.push(m.glass > 0 ? 1 : 0, m.image && used.has(k) ? image.get(m.image)! : -1);
     tints.push(...m.base);
   });
   head.push(pictures.length);

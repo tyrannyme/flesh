@@ -185,6 +185,9 @@ priv fn level_of(wide: u64, high: u64, levels: u64, across: f64) -> u64 {
     level
 }
 
+@derive(Copy, Eq, Hash)
+priv struct ClothKey { image: u64, finish: u64, bumps: u64, shine: u64 }
+
 /// The four pictures a material can have, woven into one: 16 bytes for each pixel, four each for its colour, its finish, its bumps and its glow, and
 /// for one that it hasn't what changes nothing. A place is then looked up once for all of them. Those of different sizes are left apart.
 struct Cloth { of: [u64; 4], wide: u64, high: u64, hard: bool, levels: Vec<Vec<u8>> }
@@ -1543,12 +1546,15 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     let pictures = Vec.new<Picture>()
     for _i in 0..textures { pictures.push(Picture.read(mut r, most)) }
     let cloths = Vec.new<Cloth>()
+    let known = Map.new<ClothKey, u64>()
     for k in 0..looks.len() {
         let of: [u64; 4] = [looks[k].picture, looks[k].finish, looks[k].bumps, looks[k].shine]
-        let at = cloths.len()
-        for q in 0..cloths.len() { if cloths[q].of == of { at = q } }
-        if at == cloths.len() { cloths.push(Cloth.of(of, pictures)) }
-        looks[k].cloth = at
+        let key = ClothKey { image: of[0], finish: of[1], bumps: of[2], shine: of[3] }
+        if known.lookup(key) is .Some(at) { looks[k].cloth = at } else {
+            looks[k].cloth = cloths.len()
+            known.insert(key, cloths.len())
+            cloths.push(Cloth.of(of, pictures))
+        }
     }
     let back = r.point()
     let eyes = Vec.new<V3>()
