@@ -1,3 +1,4 @@
+import { triangulated } from "./triangles.ts";
 import type { Parts } from "./finish.ts";
 import { opaque, pixelsOf, png, thin, unpng, type Pixels } from "./png.ts";
 import { Socket } from "./socket.ts";
@@ -724,6 +725,11 @@ export class Shape {
     }
     return new Shape(call(op.subdivide, held, [times, held.length], [this.mesh]).mesh(), this.origin).smooth();
   }
+  /** Split faces as the GLB writer does. Points stay where they are. */
+  triangulate(): Shape {
+    return new Shape(triangulated(this.mesh), this.origin);
+  }
+
   /** At most this many triangles, taken away where it shows least. Edges between colours and materials hold longest. */
   simplify(triangles: number): Shape {
     if (!Number.isInteger(triangles) || triangles < 1) throw new Error(`simplify: triangles is ${triangles}. It must be a whole number of 1 or more.`);

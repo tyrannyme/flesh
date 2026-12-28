@@ -130,6 +130,7 @@ To place one thing by another, a shape has `shape.size` and `shape.middle`, and 
 | `blend(radius, a, b, …, options?)` | one skin in which the shapes flow into each other, as clay does: all that is alive. See below. Options: `{ triangles, fade }` |
 | `.remesh(size)` | one new skin of even squares, with a crease where parts meet. Do it before pictures |
 | `.relax(times?)` | bumps evened out. Needs many points, as `.remesh` gives |
+| `panel.triangulate()` | split every face into triangles as the GLB writer does, for a later bend or a colour per triangle |
 | `.simplify(triangles)` | the same form with at most so many triangles |
 | `twig.card({ size, faces, name })` | a twig of leaves as one light sheet with its picture on it, clear between the leaves: see Leaves |
 | `.along([[x, y, z], …])` | an upright shape laid along a line, bottom first, in proportion: a frond that arches, a branch that hangs |
