@@ -244,7 +244,7 @@ try {
   const engine = fileURLToPath(new URL("./", import.meta.url));
   const home = path.dirname(path.resolve(file));
   const places = (e.stack ?? "").split("\n").flatMap((l) => {
-    const [, at, line] = /((?:file:\/\/|[A-Za-z]:[\\/]|\/)[^()]*?\.[cm]?[jt]s)(?:\?[^:]*)?:(\d+)(?::\d+)?\)?$/.exec(l) ?? [];
+    const [, at, line] = /((?:file:\/\/|[A-Za-z]:[\\/]|\/).*?\.[cm]?[jt]s)(?:\?[^:]*)?:(\d+)(?::\d+)?\)?$/.exec(l) ?? [];
     if (!at) return [];
     const full = at.startsWith("file:") ? fileURLToPath(at) : path.normalize(at);
     return full.startsWith(engine) || full.includes("node_modules") ? [] : [{ name: path.relative(home, full).replaceAll("\\", "/"), line }];

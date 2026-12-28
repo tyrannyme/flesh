@@ -70,3 +70,15 @@ test("an error names the file and the line where it is, also in a file that the 
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test("a script with brackets in its name gets the line of the error", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flesh-"));
+  try {
+    const name = "lamp (copy).ts";
+    fs.writeFileSync(path.join(dir, name), 'import { ball } from "flesh";\nexport default ball(-1);\n');
+    const { stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), name], { cwd: dir, encoding: "utf8" });
+    assert.match(stderr, /^lamp \(copy\)\.ts:2 {2}ball:/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
