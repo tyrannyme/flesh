@@ -13,6 +13,10 @@ import { handsIn, type Hand } from "./hand.ts";
 
 const acos = maths("acos");
 
+/** A run of read-only checks may keep the last transform of each rigid part. */
+export let sampling: (model: Moving) => Moving["at"];
+type Rigid = Map<Part, { matrix: Matrix; shape: Shape }>;
+
 /** A bone goes from one place to another and turns around the first. `on` is the bone it hangs on. */
 export interface Bone {
   /** Left out, it starts where the bone it hangs on ends. */
@@ -172,6 +176,15 @@ export class Moving {
   }
   /** The model as it stands at a moment of a clip. */
   at(clip: string, seconds: number): Part[] {
+    return this.#pose(clip, seconds);
+  }
+  static {
+    sampling = (model) => {
+      const rigid: Rigid = new Map();
+      return (clip, seconds) => model.#pose(clip, seconds, rigid);
+    };
+  }
+  #pose(clip: string, seconds: number, rigid?: Rigid): Part[] {
     const now = this.#now(clip, seconds);
     const stands = this.#stands(now);
     const seen = new Map<string, Shape>();
@@ -179,13 +192,25 @@ export class Moving {
     const walk = (part: Part, path: string): void => {
       const here = stands.get(path)!;
       if (part.skeleton) bent.push({ part, path });
-      else if (part.shape) seen.set(path, grown(part, now.get(path)?.morphs).matrix(here));
+      else if (part.shape) {
+        const weights = now.get(path)?.morphs;
+        const last = weights ? undefined : rigid?.get(part);
+        if (last && here.every((x, k) => Object.is(x, last.matrix[k]))) seen.set(path, last.shape);
+        else {
+          const shape = grown(part, weights).matrix(here);
+          if (!weights) rigid?.set(part, { matrix: here, shape });
+          seen.set(path, shape);
+        }
+      }
       for (const p of part.parts) walk(p, `${path}.${p.name}`);
     };
     for (const p of this.parts) walk(p, p.name);
-    const rest = this.#stands(new Map());
+    const rest = bent.length ? this.#stands(new Map()) : undefined;
+    const rigs = new Map<string, Matrix[]>();
     for (const { part, path } of bent) {
-      const moves = this.skeletons.find((s) => s.name === part.skeleton)!.bones.map((b) => times(stands.get(b)!, back(rest.get(b)!)!));
+      const name = part.skeleton!;
+      if (!rigs.has(name)) rigs.set(name, this.skeletons.find((s) => s.name === name)!.bones.map((b) => times(stands.get(b)!, back(rest!.get(b)!)!)));
+      const moves = rigs.get(name)!;
       const shape = grown(part, now.get(path)?.morphs);
       const pull = shape.mesh.layers.find((l) => l.id === WEIGHT)!;
       let v = 0;
@@ -604,8 +629,9 @@ function uncover(model: Moving): void {
   if (!model.clips.length) return;
   const inside = (parts: Part[]): Part[] => parts.flatMap((p) => [...(p.shape ? [p] : []), ...inside(p.parts)]);
   const each = Math.min(4, Math.max(1, Math.floor(OPENINGS / model.clips.length)));
+  const pose = sampling(model);
   const now = reopened(inside(model.still).map((p) => p.shape!), () =>
-    model.clips.flatMap(({ name }) => Array.from({ length: each }, (_, k) => inside(model.at(name, (model.long(name) * (k + 1)) / (each + (model.clips.find((c) => c.name === name)!.loop ? 1 : 0)))).map((p) => p.shape!))));
+    model.clips.flatMap(({ name, loop }) => Array.from({ length: each }, (_, k) => inside(pose(name, (model.long(name) * (k + 1)) / (each + (loop ? 1 : 0)))).map((p) => p.shape!))));
   if (!now.size) return;
   for (const p of [...inside(model.still), ...inside(model.parts)])
     p.shape = new Shape({ ...p.shape!.mesh, layers: p.shape!.mesh.layers.map((l) => (l.id === MATERIAL ? { ...l, data: l.data.map((k) => now.get(k) ?? k) } : l)) }, p.shape!.origin);

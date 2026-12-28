@@ -7,7 +7,7 @@ import test from "node:test";
 import { glb, type Part } from "../src/ts/glb.ts";
 import { picture } from "../src/ts/picture.ts";
 import { load, MATERIAL, NORMAL, UV, WEIGHT } from "../src/ts/kernel.ts";
-import { moving, type Moving } from "../src/ts/motion.ts";
+import { moving, sampling, type Moving } from "../src/ts/motion.ts";
 import { ball, box, join, materials, rod, tube, type Point, type Shape } from "../src/ts/shape.ts";
 import { morphs, read } from "../src/ts/read.ts";
 import { strays } from "../src/ts/check.ts";
@@ -365,4 +365,14 @@ test("names repeated under one carrier keep their paths and script order", () =>
   const m = moving({ lid: peg, left: { latch }, right: { latch }, pin: peg.follow("lid") }, { clips: { lift: { lid: { 0: {}, 1: { move: [0, 1, 0] } } } } });
   assert.deepEqual(find(m.parts, "lid").parts.map((p) => p.name), ["left latch", "right latch", "pin"]);
   near(find(find(m.at("lift", 1), "left").parts, "latch").shape!.middle, [0, 1, 0]);
+});
+
+test("checking a clip reuses only rigid parts whose world transform stays put", () => {
+  const cube = box(1, 1, 1);
+  const m = moving({ fixed: cube, lid: cube, knob: cube.follow("lid") }, { clips: { lift: { lid: { 0: {}, 1: { move: [0, 1, 0] } } } } });
+  const at = sampling(m);
+  const first = at("lift", 0), next = at("lift", 1);
+  assert.equal(find(first, "fixed").shape, find(next, "fixed").shape);
+  assert.notEqual(find(first, "knob").shape, find(next, "knob").shape);
+  assert.deepEqual(all(next).map((p) => p.shape?.mesh), all(m.at("lift", 1)).map((p) => p.shape?.mesh));
 });
