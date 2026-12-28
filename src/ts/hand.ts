@@ -12,7 +12,7 @@ export interface HandOptions {
   /** `left`, unless a bone says otherwise. */
   side?: "left" | "right";
   pose?: Grip;
-  /** 3, or 4 for a person who isn't a cartoon. The thumb is one more. */
+  /** 4, or 3 for a creature. The thumb is one more. */
   fingers?: 3 | 4;
   /** How thick the fingers and the palm are: 1 as they come, 0.8 for thin old hands, 1.2 for a dwarf. */
   thick?: number;
@@ -195,7 +195,7 @@ export function hand(what: number | { [name: string]: Bone }, second?: string | 
   const options = (on ? third : (second as HandOptions)) ?? {};
   const odd = Object.keys(options).find((k) => !["side", "pose", "fingers", "thick", "size"].includes(k));
   if (odd) throw new Error(`hand: there is no "${odd}". It has pose, side, fingers, thick and, on a bone, size.`);
-  const { pose = "relaxed", fingers = 3, thick = 1 } = options;
+  const { pose = "relaxed", fingers = 4, thick = 1 } = options;
   if (fingers !== 3 && fingers !== 4) throw new Error(`hand: fingers is ${JSON.stringify(fingers)}. It must be 3 or 4. The thumb is one more.`);
   if (!(typeof thick === "number" && thick >= 0.5 && thick <= 1.5)) throw new Error(`hand: thick is ${JSON.stringify(thick)}. It must be from 0.5 to 1.5.`);
   if (options.side !== undefined && options.side !== "left" && options.side !== "right") throw new Error(`hand: side is ${JSON.stringify(options.side)}. It is "left" or "right".`);

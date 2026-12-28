@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { ball, box, finish, join, paint, plate, rod, type Shape } from "../src/ts/index.ts";
+import { ball, box, finish, join, material, mesh, paint, plate, rod, type Point, type Shape } from "../src/ts/index.ts";
 import { check } from "../src/ts/check.ts";
 import { glb } from "../src/ts/glb.ts";
 import { COLOR, load, MATERIAL, NORMAL } from "../src/ts/kernel.ts";
@@ -58,6 +58,18 @@ test("a card's leaves neither dissolve nor change colour in the smaller pictures
     assert.ok(Math.abs(l.shown - first.shown) < 0.08, `level ${level + 1} shows ${l.shown}, not ${first.shown}`);
     l.ink.forEach((x, q) => assert.ok(Math.abs(x - first.ink[q]!) < 8, `level ${level + 1}: ${l.ink} is not ${first.ink}`));
   }
+});
+
+test("what shows from one side only keeps its side when it takes the light of a form", () => {
+  const points: Point[] = [[-0.2, 0, 0], [0.2, 0, 0], [0, 1, 0]];
+  const blade = join(mesh(points, [[0, 1, 2]]), mesh(points, [[1, 0, 2]]));
+  const lit = blade.lit(ball(2).down(1.4));
+  assert.deepEqual([...lit.mesh.corners], [...blade.mesh.corners]);
+  const ways = layer(lit, NORMAL);
+  for (let c = 0; c < 6; c++) assert.ok(ways[c * 3 + 1]! > 0.9);
+  // Of a material with two sides, both turn to the light.
+  const both = blade.of(material("leaf", "#4a7a3a", { double: true })).lit(ball(2).down(1.4));
+  assert.notDeepEqual([...both.mesh.corners], [...blade.mesh.corners]);
 });
 
 test("a card goes along a line, and takes the light and the shade of its crown", () => {

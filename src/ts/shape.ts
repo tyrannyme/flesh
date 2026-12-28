@@ -826,10 +826,12 @@ export class Shape {
     return new Shape(call(op.led, points.flat(), [points.length], [this.mesh]).mesh(), line[0]!);
   }
   /** Gives sheets the light of a whole form, so that a crown of cards has one light side and one dark one: that of `form`, a ball
-   * around the crown for instance, or without one that of a soft egg around them all. Join the cards first. */
+   * around the crown for instance, or without one that of a soft egg around them all. Join the cards first. Only what shows on both sides
+   * turns its front that way: a blade of grass with a triangle for each side keeps both. */
   lit(form?: Shape): Shape {
     if (form !== undefined && !(form instanceof Shape)) throw new Error("lit: it takes a shape whose light these cards get, as in crown.lit(ball(1.5).up(3)), or nothing.");
-    return new Shape(call(op.lit, [], [form ? 1 : 0], form ? [this.mesh, form.mesh] : [this.mesh]).mesh(), this.origin);
+    const double = used(this).filter((k) => materials[k]!.double);
+    return new Shape(call(op.lit, [], [form ? 1 : 0, double.length, ...double], form ? [this.mesh, form.mesh] : [this.mesh]).mesh(), this.origin);
   }
   /** One colour, or a fade from the bottom to the top through several. */
   color(...colors: [Color, ...Color[]]): Shape {

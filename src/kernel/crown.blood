@@ -119,8 +119,9 @@ pub fn Cards.sky(c: Cards, m: Mesh, tri: [u64], through: [bool]) -> Sky {
 }
 
 /// Sheets that take the light as another shape does: at every corner the way that shape faces nearest to it, or without one, that of a
-/// soft egg around them all. Each sheet turns its front to the same side, since a game turns the light around on a back.
-@overflow(wrap) pub fn lit(m: Mesh, by: Mesh) -> Mesh {
+/// soft egg around them all. A sheet of a material in `double` turns its front to the same side, since a game turns the light around on a
+/// back. One that shows from its front only stays as it is, or it would be gone from there.
+@overflow(wrap) pub fn lit(m: Mesh, by: Mesh, double: [u64]) -> Mesh {
     let ways = Vec.with_capacity<V3>(m.verts())
     if by.faces() == 0 {
         let (low, high) = (m.at(0), m.at(0))
@@ -159,11 +160,16 @@ pub fn Cards.sky(c: Cards, m: Mesh, tri: [u64], through: [bool]) -> Sky {
         toward[piece[f]] = toward[piece[f]] + m.area2(f).dot(sum)
     }
     let out = Mesh { co: m.co.clone(), starts: m.starts.clone(), corners: Vec.with_capacity<u64>(m.corners.len()), layers: [] }
+    let kinds = m.find(MATERIAL)
     // Which corner of `m` each corner was.
     let was = Vec.with_capacity<u64>(m.corners.len())
     for f in 0..m.faces() {
         let (from, to) = (m.starts[f], m.starts[f + 1])
-        for c in from..to { was.push(if toward[piece[f]] < 0.0 { to - 1 - (c - from) } else { c }) }
+        let kind = if kinds is .Some(l) { m.layers[l].data[f].to_u64() } else { 0u64 }
+        let both = false
+        for k in double { both = both || k == kind }
+        let turns = both && toward[piece[f]] < 0.0
+        for c in from..to { was.push(if turns { to - 1 - (c - from) } else { c }) }
     }
     let data = Vec.with_capacity<f64>(was.len() * 3)
     for c in was {

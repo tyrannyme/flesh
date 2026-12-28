@@ -178,7 +178,7 @@ const crown = join(hang(1, 2.1, 0.6).around(12), hang(0.8, 2.3, 1.2).around(9).s
 
 The card shows what the twig shows from the front, on both sides. A few big leaves with air between them read best. The fold keeps it from being
 a line from the side, and `faces`, across and along, are what it bends at. `.lit()` comes last, on all cards at once: it lights the crown as one soft form, or as the one
-you give, `.lit(ball(1.4).up(2))`. Put a plain dark ball inside where the sky shows through. All copies share one picture, after `finish` too.
+you give, `.lit(ball(1.4).up(2))`. Only what shows on both sides, as a card does, turns its front to the light: a blade of grass with a triangle for each side keeps both. Put a plain dark ball inside where the sky shows through. All copies share one picture, after `finish` too.
 **Ivy lies on its wall.** Model a sprig that hangs down: five to nine broad leaves in two or three greens, turned to both sides of a thin stem. Lay its card
 on a plain shape as large as the wall, not on the stones themselves, or it sinks into every gap:
 
@@ -564,7 +564,7 @@ const staff = rod(1.3, radius).turn("x", 90).at(...at).wood().follow("RightHand"
 const hands = join(left, right).color("#e8b48c").skin();
 ```
 
-- Poses are `"open"`, `"relaxed"`, `"fist"`, `"point"` and `{ hold: radius }`, up to four tenths of the hand's size. `fingers: 4` for a person who is no cartoon, `thick: 1.2` for a
+- Poses are `"open"`, `"relaxed"`, `"fist"`, `"point"` and `{ hold: radius }`, up to four tenths of the hand's size. A hand has four fingers and a thumb. `fingers: 3` is for a creature: on a person, a cartoon too, a finger is missed. `thick: 1.2` for a
   dwarf, `size` for another length than the bone's.
 - Without bones, `hand(0.12)` is a left hand that long: the wrist at the origin, fingers to +X, palm down, thumb to +Z. `.flip()` makes the right one.
 - `handOf(shape)` says for each hand in it, wherever it went: `side`, `palm`, `fingers`, `thumb`, `wrist`, `size` and `hold`. The build refuses a left hand on a right arm, and one turned

@@ -306,8 +306,10 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         }
         LIT => {
             let given = r.int() != 0
+            let count = r.count()
+            let double = [r.count() for _k in 0..count]
             let m = r.mesh()
-            out.mesh(if given { lit(m, r.mesh()) } else { lit(m, Mesh.empty()) })
+            out.mesh(if given { lit(m, r.mesh(), double) } else { lit(m, Mesh.empty(), double) })
         }
         REMESH => {
             let step = r.num()
