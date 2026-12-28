@@ -1,6 +1,6 @@
 # Making models with flesh
 
-Write a TypeScript file, run it, look at the picture, change it.
+Each block below is a TypeScript file. Run it, look at the picture, change it.
 
 ```ts
 import { box, finish, rod } from "flesh";
@@ -16,30 +16,21 @@ export default finish({ seat, legs, back }, 0.4);
 the back and from above. It prints the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.**
 
-Parts that all stand apart are a kit: see Kits.
+Mend each `!` unless it is meant. Even a sound model needs a look.
 
-A `!` is a fault that shows in a game: a piece that hangs in the air, two surfaces in one place, a shell that is inside out.
-Each says where. Mend it, unless it is meant. Without faults it is sound, not finished: look at it, as the last point of this guide says.
-
-For a closer look, `flesh chair.ts --close seat` also draws `chair-close.png`, filled by that part. `--close 0.2,0.5,0,0.3`
-does the same for a place: x, y, z and how many metres across. Say `--close` once for each place you want to see, and one run
-shows them all. `--only legs,seat` draws those parts alone, to see what the
-others hide. `--from front,left,30` draws it from these sides instead: a face wants one straight from the front.
+`flesh chair.ts --close seat` fills `chair-close.png` with the seat. Or give x, y, z and metres across, as in `--close 0.2,0.5,0,0.3`.
+Repeat `--close` for more views. `--only legs,seat` isolates those parts. `--from front,left,30` picks the views.
 
 ## How it thinks
 
 - Metres. Y is up, the front faces +Z, and +X is on the right in the front view. The model stands on y = 0.
-- A new shape is centred on the origin, but one made from your own points (`lathe`, `tube`, `plate`, `loft`, `mesh`) stands where the
-  points are.
-- Nothing changes a shape. Every method gives a new one: `const leg = rod(0.4, 0.02); leg.left(0.1); leg.right(0.1)` is
-  one leg and two moved copies.
-- Export the parts by name. Names become the parts of the file, and `{ arm: { hand, sleeve } }` puts parts inside a part.
-  Give a part of its own to whatever a game moves, hides or swaps. Everything else can be joined.
-- `.pivot(x, y, z)` says where a game or a clip turns a part: a lid at its hinge. It moves nothing in the script. Without it, a
-  part turns around the origin it was made on, which moved along with it: for a box, its middle. So a lid or a handle needs a `.pivot`,
-  and a wheel doesn't. The printed line of each part says where it `turns at`. To pose a part in the script, use `.turn(axis, degrees, about)`: `join(sleeve, hand).turn("z", 25, shoulder)`.
-- The same script always gives the same file. `Math.random` is refused: `const chance = random(7)`, then `chance()` gives
-  numbers from 0 to 1, and `chance(-20, 20)` from -20 to 20.
+- Shapes start at the origin. Shapes made from your own points stand where those points are.
+- Each method returns a new shape. Keep its result, as in `const left = leg.left(0.1)`.
+- Give each part a name, nesting groups as in `{ arm: { hand, sleeve } }`. Separate what a game moves, hides or swaps.
+- A part turns around its origin, which travels with it. For a box this is its middle. The build prints where each part turns.
+  Set a lid's hinge with `.pivot(x, y, z)`. To turn a part in the script, write `join(sleeve, hand).turn("z", 25, shoulder)`.
+- The same script gives the same file. Use `const chance = random(7)` in place of `Math.random`.
+  `chance()` gives numbers from 0 to 1, `chance(-20, 20)` from -20 to 20.
 
 ## Shapes
 
@@ -53,8 +44,8 @@ others hide. `--from front,left,30` draws it from these sides instead: a face wa
 | `rod(from, to, radius, sides?)` | a bar between two points |
 | `ring(radius, thick, sides?)` | a ring lying flat. `radius` goes to the middle of the bar, and `thick` is all the way across it, twice what a `rod` or `tube` takes. `.tilt(90)` stands it up |
 | `tube(points, radius, sides?, { smooth, closed, up, outline, folds, hollow })` | a tube along points. `{ smooth: true }` curves it through them, so a few points are enough. `radius` may be a list, to swell and thin, spread evenly from one end to the other if it has three or more: horns, tails, handles, hair. `[[0.04, 0.01]]`, a list with one pair of `[across, up]` in it, makes it flat all along: straps, leaves. `up: [x, y, z]` says which way its flat side looks. An `outline` of `[x, y]` points makes a rail or a moulding. `[across, above, below]` lets it hang, as a wide sleeve does. The ends are closed and flat: let the last radius run small for a soft tip, or open the last one with `hollow: 0.012`, a wall that thick |
-| `eye(radius, { iris, lid, size, pupil, open, lean, look, apart })` | an eye that looks to +Z, to sink into a face by half: ball, iris, pupil, glints, and lids in the colour of the skin that close with its morph `blink`. `apart: 0.12` makes the pair. `open` is 1 startled, 0.7 awake, 0.4 sleepy; `lean` above 0 stern, below 0 worried |
-| `human({ tall: 1.72, sex, age, face, build })` | a grown person true to life, to dress: skin, eyes, bones, cloth. See Figures |
+| `eye(radius, { iris, lid, size, pupil, open, lean, look, apart })` | an eye facing +Z. Sink it halfway into the face. Give `lid` the skin colour for lids and a `blink` morph. `apart: 0.12` makes the pair. `open` is 1 startled, 0.7 awake, 0.4 sleepy; `lean` above 0 stern, below 0 worried |
+| `human({ tall: 1.72, sex, age, face, build })` | a grown person to dress. See A grown person |
 | `hair(head, { style, over, length, bangs, parting, color, … })` | a head of hair in solid locks on any closed shape that looks to +Z: `"long"`, `"bob"`, `"short"` or `"ponytail"`. `over: body` lets it fall over the shoulders. See Figures |
 | `lock([[x, y, z], …], { wide, thick, up, ridges, taper, color })` | one lock of hair along points, from the root to a pointed tip. `up` is the way its flat side looks, or the shape it lies on |
 | `hand(bones, "LeftHand", { pose })`, `hand(size, { pose })` | a hand in one skin, right side and right way round: `"open"`, `"relaxed"`, `"fist"`, `"point"`, or `{ hold: radius }` around a staff. See Figures |
@@ -82,6 +73,7 @@ const hull = loft([ // a boat, solid
   rib(-1, 0.28, 0.06, 0.5), rib(-0.5, 0.38, 0, 0.45), rib(0, 0.4, 0, 0.44),
   rib(0.5, 0.31, 0.02, 0.48), rib(0.85, 0.15, 0.1, 0.56), rib(1.05, 0.02, 0.24, 0.64),
 ]);
+export default { hull };
 ```
 
 `mirrored([[x, y], …])` turns the right half of an outline, from the bottom up, into the whole one. `curve(points, steps?)` gives a
@@ -105,10 +97,9 @@ To place one thing by another, a shape has `shape.size` and `shape.middle`, and 
 
 ## Many
 
-`.mirror("x")` keeps it and adds its mirror image: build the right side once. `.flip("x")` is the mirror image alone, for a left arm
-that is a part of its own. `.corners(width, depth)` puts four at the
-corners of a rectangle. `.around(count)` makes a ring around the Y axis: move it out first. `.row(count, [x, y, z])` is a
-row with that step, centred on where the shape was: `.row(3, [2, 0, 0])` puts them at -2, 0 and 2. `join(a, b, …)` puts shapes together as one. `each(parts, (shape, name) => …)` changes every part, in groups within groups too.
+`.mirror("x")` adds a reflected copy. `.flip("x")` gives the copy alone. `.corners(width, depth)` puts four on a rectangle.
+`.around(count)` makes a ring around Y. Move the shape out first. `.row(3, [2, 0, 0])` adds copies 2 m to either side.
+`join(a, b, …)` makes one shape. `each(parts, (shape, name) => …)` changes every part, including those in groups.
 
 ## Form
 
@@ -143,6 +134,7 @@ radius had smoothed the clay between them. Away from the seams each keeps its fo
 and `[shape, radius]` has a radius of its own.
 
 ```ts
+import { ball, blend, join, tube, type Shape } from "flesh";
 const both = (s: Shape) => join(s, s.flip());   // joined first, so the left leg doesn't flow into the right one
 const belly = tube([[0, 0.2, 0], [0, 0.36, 0.02], [0, 0.64, 0]], [0.15, 0.21, 0.1], 32, { smooth: 5 });
 const arm = tube([[0.08, 0.57, 0], [0.24, 0.5, 0.01], [0.32, 0.37, 0.06], [0.335, 0.31, 0.085]], [0.07, 0.062, 0.062, 0.02], 20, { smooth: 4 });
@@ -156,6 +148,7 @@ const palm = tube([[0, 0, 0], [0, 0.05, 0], [0, 0.115, 0.004], [0, 0.155, 0.014]
   [[0.03, 0.024], [0.046, 0.026], [0.048, 0.024], [0.032, 0.018], [0.008, 0.005]], 24, { smooth: 4 });
 const thumb = tube([[0, 0.045, 0.004], [-0.052, 0.068, 0.018], [-0.07, 0.1, 0.026], [-0.071, 0.114, 0.029]], [0.018, 0.02, 0.015, 0.005], 16, { smooth: 4 });
 const mitten = blend(0.02, palm, thumb).color("#b8433a").cloth();   // the thumb starts inside the palm and comes out low, at the side
+export default { bear, mitten: mitten.right(0.65).stand() };
 ```
 
 - The radius is about half the thickness of the thinner part: 0.06 for a shoulder, 0.02 for a thumb, 0.01 for a nose. Too large, and a neck is gone.
@@ -169,11 +162,13 @@ const mitten = blend(0.02, palm, thumb).color("#b8433a").cloth();   // the thumb
 Many small leaves, as on a tree, a bush, a fern or ivy, are cards: model one twig, growing up, and hang copies of its card.
 
 ```ts
+import { curve, join, plate, rod } from "flesh";
 const leaf = plate(curve([[0, 0], [0.045, 0.14], [0, 0.34], [-0.045, 0.14]], 4, { closed: true }), 0.004).color("#7fa646").leaf();
 const twig = join(rod([0, 0, 0], [0, 1, 0], 0.01).color("#7d8c42"), ...Array.from({ length: 12 }, (_, k) => leaf.lean(k % 2 ? 40 : -40).up(k * 0.085)));
 const card = twig.move(([x, y, z]) => [x, y, z - Math.abs(x) * 0.4]).card({ faces: [2, 5] }); // folded along its stem
 const hang = (out: number, top: number, end: number) => card.along([[0, top, 0], [0, top, out * 0.6], [0, end, out]]);
 const crown = join(hang(1, 2.1, 0.6).around(12), hang(0.8, 2.3, 1.2).around(9).spin(15), hang(0.5, 2.4, 1.8).around(6)).lit();
+export default { crown };
 ```
 
 The card shows what the twig shows from the front, on both sides. A few big leaves with air between them read best. The fold keeps it from being
@@ -183,8 +178,13 @@ you give, `.lit(ball(1.4).up(2))`. Only what shows on both sides, as a card does
 on a plain shape as large as the wall, not on the stones themselves, or it sinks into every gap:
 
 ```ts
-const wall = box(0.94, 2.44, 0.74).round(0.05).up(1.2);
+import { box, join, plate, random, rod } from "flesh";
+const chance = random(7), leaf = plate([[0, 0], [0.03, -0.025], [0, -0.095], [-0.03, -0.025]], 0.002);
+const sprig = join(rod(0.36, 0.003).down(0.18).color("#477332"), ...Array.from({ length: 7 }, (_, k) =>
+  leaf.color(k % 3 ? "#568433" : "#729641").lean(k % 2 ? 50 : -50).down(k * 0.055))).card({ faces: [2, 5] });
+const wall = box(0.94, 2.44, 0.74).round(0.05).stand();
 const ivy = Array.from({ length: 40 }, (_, k) => sprig.scale(chance(0.7, 1.1)).lean(chance(-30, 30)).onto(wall, [chance(-0.4, 0.4), chance(0.4, 2.2), 1], 0.004 + (k % 6) * 0.003));
+export default { wall, ivy: join(...ivy) };
 ```
 
 **A fern is a crown of fronds.** One frond has 20 to 30 pairs of narrow leaflets close together, longest a third of the way up and short at the tip. Hang it with
@@ -196,27 +196,27 @@ rounded clumps, needs no leaves at all: a few balls grown together.
 ## Colour and material
 
 ```ts
-box(1, 1, 1).color("#c65b3a");                       // one colour
-box(1, 1, 1).color("#3a2a22", "#c65b3a", "#f0b070"); // a fade from the bottom to the top
-ball(1, 32).paint(([x, y, z]) => (y > 0.5 ? "#ffffff" : undefined));      // by place, blending
-rock(1, 6).paintFaces(([x, y, z]) => (x > 0 ? "#ffffff" : "#222222"));    // by face, with clean edges
-box(1, 0.1, 1).paintFaces((p, { normal }) => (normal[1] > 0.9 ? "#7ab648" : undefined));  // only what looks up. Nothing leaves the colour
-drum(1, 2).color("#777777").metal(0.3);              // .rough(0 to 1), .metal(rough), .glow(color, strength), .glass(clear)
-ball(0.1).glow(["#d9571a", "#ffe08a", "#f4701c"]); // a fade of light from the bottom to the top: a flame, a neon tube
-
+import { ball, box, drum, material, ring, rock } from "flesh";
 const gold = material("gold", "#e0a83c", { metal: 1, rough: 0.35 });
-ring(0.3, 0.05).of(gold);
+export default {
+  brick: box(1, 1, 1).color("#c65b3a").stand(),
+  sunset: box(1, 1, 1).color("#3a2a22", "#c65b3a", "#f0b070").stand().right(2),
+  snow: ball(0.7, 32).paint(([, y]) => y > 0.5 ? "#ffffff" : "#527798").stand().right(4),
+  halves: rock(0.7, 6).paintFaces(([x]) => x > 0 ? "#ffffff" : "#222222").stand().right(6),
+  grass: box(1, 0.1, 1).paintFaces((p, { normal }) => normal[1] > 0.9 ? "#7ab648" : undefined).stand().right(8),
+  tin: drum(0.5, 1).color("#777777").metal(0.3).stand().right(10),
+  flame: ball(0.5).color("#000").glow(["#d9571a", "#ffe08a", "#f4701c"]).stand().right(12),
+  band: ring(0.3, 0.05).of(gold).stand().right(14),
+};
 ```
 
-A `glow` of strength 1 shows its colour as it is, and one past 2 burns out to white. Give a flame `.color("#000")` under its glow,
-so that daylight doesn't wash it out.
+A `glow` of strength 1 shows its colour. Past 2 it burns out to white. Black under a flame keeps daylight from washing it out.
 
-A `material` has a name, and a game finds it by that name: use one for whatever may be recoloured or animated. Paint and wear
-on it are a share of its own colour, so they stay when a game changes that. For everything else, `.color()` is enough, and one material for the whole model draws fastest.
+Name a `material` for a game to recolour or animate it. Paint and wear stay when the colour changes. Otherwise use `.color()`.
 
 ### What it is made of
 
-Say it for every part, right after its colour. One word sets how it shines, and gives it grain when you `finish`:
+After the colour, say how it shines and what grain `finish` gives it.
 
 | Write | Get |
 | --- | --- |
@@ -231,15 +231,14 @@ Say it for every part, right after its colour. One word sets how it shines, and 
 | `.leaf()` | leaves, grass, petals: soft, each piece a little warmer or cooler than the next, with a rib and faint veins |
 | none of them | plain: painted, plastic, bone, paper |
 
-A number says how rough it is: 0 is a mirror, 1 is chalk. `.metal(0.2)` is polished and `.metal(0.6)` cast iron; `.wood(0.35)` is
-varnished, `.wood("plain", 0.35)` too. `.of(material)` replaces everything, so say it before the colour and the word: `.of(oak).wood()`. Each word has all the grain its surface
-needs. `noise` or a `bump` of your own on top of it, for beaten copper or old bark, shouts louder than the shape. Grain goes along the longest side of
-every piece, so build a plank wall from planks, and a stone wall from stones.
+Roughness runs from 0 (mirror) to 1 (chalk). Try `.metal(0.2)` for polish, `.metal(0.6)` for cast iron and `.wood("plain", 0.35)` for varnish.
+`.of(material)` replaces everything, so put it first. Grain follows each piece's longest side. Build a plank wall from planks.
 
 **What is soft swells.** A cushion, a mattress, a velvet lining: the folds go down to nothing, and what lies between them bulges out. Lines drawn on a board stay a board. Buttoned
 velvet is rows of cushions on their corners, with a stud where four of them meet:
 
 ```ts
+import { ball, box, join } from "flesh";
 const step = 0.18, side = step / Math.SQRT2;
 const swell = (t: number) => Math.sqrt(1 - (2 * t / side) ** 2 * 0.96);
 const cushion = box(side, side, 0.11).subdivide(3, 1).move(([x, y, z]) => [x, y, z * swell(x) * swell(y)]).smooth().turn("z", 45);
@@ -249,15 +248,17 @@ const opening = box(0.9, 0.54, 0.2).at(0, 0.27, 0.1);
 const lining = join(...rows(7, (x, y) => cushion.at(x, y, 0))).keep(opening).color("#a3182b").cloth();
 const studs = join(...rows(5, (x, y) => ball(0.014, 14).scale(1, 1, 0.6).at(x, y + step / 2, 0.012))).keep(opening).color("#e0b04a").metal(0.3);
 const frame = box(0.98, 0.62, 0.1).at(0, 0.27, 0.03).cut(opening).color("#6b3d22").wood();
+export default { frame, lining, studs };
 ```
 
 ### Finish it
 
 ```ts
+import { box, finish, join, ring } from "flesh";
+const planks = box(0.19, 1, 0.04).row(4, [0.195, 0, 0]).stand(), beam = box(0.77, 0.1, 0.05).at(0, 0.7, -0.04);
 const door = join(planks, beam).color("#8a5a34").wood();
-const handle = ring(0.05, 0.008).color("#3b3e44").metal(0.5);
-
-export default finish({ body, door, glass, handle }, 0.4);
+const handle = ring(0.05, 0.008).tilt(90).at(0.26, 0.5, 0.022).color("#3b3e44").metal(0.5);
+export default finish({ door, handle }, 0.4);
 ```
 
 `finish` paints the whole model in one picture: the grain of every part, soft shade where little light comes, and wear. The number is
@@ -271,7 +272,8 @@ such as a sign.
 line around it all, thicker below and away from the light. It looks so in any game, whatever its lamps do:
 
 ```ts
-export default comic({ body, door, glass, handle });
+import { ball, comic } from "flesh";
+export default comic({ sun: ball(0.5).stand().color("#ffd23f") }, { size: 512 });
 ```
 
 `{ light: [-1, 2, 1] }` is the way toward the sun, `shade: "#a3a7ba"` what the dark tone leaves of a colour, `line: 0.004` how wide the line is in metres, 0 for none, `ink` its
@@ -290,11 +292,15 @@ picture is 1024 pixels wide, or 2048 where such drawing would go soft. Small, sh
 shape and calls `f` for each of them. `here` says what the surface is like there, for moss, rust, patterns and stripes:
 
 ```ts
+import { box, join, mix, noise } from "flesh";
+const planks = box(0.8, 0.145, 0.6).row(4, [0, 0.15, 0]).stand();
+const frame = box(0.08, 0.6, 0.08).corners(0.76, 0.56).stand();
 const crate = join(planks, frame).color("#8a5a34").paint(([x, y, z], here) => {
   let c = mix(here.color, "#5d3a20", noise([x * 0.15, y, z], 0.03)); // grain along x: blotches of 3 cm, stretched
   c = mix(c, "#d9b184", here.edge);                                 // rubbed pale on the edges
   return mix(c, "#2c2018", here.hollow);                            // dirt in corners and where parts meet
 }, 512);
+export default { crate };
 ```
 
 Give back a colour, or `{ color, rough, metal, glow, bump }` with any of them, so rust is dull where brass shines and a flame is
@@ -313,11 +319,12 @@ it. What stands out or cuts in is a shape, laid on with `.onto()`: the cuts in a
 **An old console's look,** that of a PlayStation game of 1998, takes `psx` in the place of `finish`:
 
 ```ts
-export default psx({ robe, hood, lantern }, { size: 128, wear: 0.5 });
+import { box, psx } from "flesh";
+export default psx({ post: box(0.2, 1, 0.2).stand().color("#875334").wood() }, { size: 128, wear: 0.5 });
 ```
 
 It paints one small picture with hard pixels: folds along cloth, grain along wood, blotches on stone and skin, soft shade, light from above and grime below, in the few colours such a
-console had. There is no other map, and nothing shines. Say what each part is made of, for the brush follows it, and draw on it before with `.paint(f, 256)`: a face, a patch, a rune. `size` is 32 to 256,
+console had. There is no other map, and nothing shines. Say what each part is made of, for the brush follows it, and draw on it before with `.paint(f, 256)`: a face, a patch, a rune. `size` is 16 to 512, usually 32 to 256,
 `contrast: 1.4` a stronger brush, `seed` another one. What glows, such as eyes and lit windows, keeps its plain colour. All parts share the picture, so small things that belong
 together are parts of one model: `psx({ bottle, feather, boot }, { size: 128 })`.
 Spend the triangles on the outline: 5 to 8 sides on a limb, 10 on a robe, 300 to 700 for a figure. A limb that bends has a ring of points at the joint: `tube([shoulder, elbow, hand], …)`.
@@ -345,15 +352,16 @@ Walls, floors, corners, pipes, fences: pieces that a game puts together. Export 
   says how deep in metres: `export const sunk = { fence: 0.3, tree: 0.5 }`, or `export const sunk = 0.3` for the whole model, a kit or not. The run then tells only of what goes deeper.
 - Wear goes by the size of each piece. Look at two of them together before you trust the joint: a second script can import the shapes and set them side by side.
 
-`flesh guide wall` is one. The picture of a kit shows each piece from the front, and below that from the back.
+`flesh guide wall` is one. A kit shows each piece from the front, then from the back.
 
 ## Moving
 
 `moving` gives a model clips that a game plays by name. A clip plays once and stops at its last pose, unless it says `loop: true`. A `.morph` comes before `finish`, and colour, paint and `finish` before `moving`. A clip moves parts:
 
 ```ts
+import { box, finish, moving } from "flesh";
+const chest = box(1, 0.5, 0.7).stand().wood();
 const lid = box(1, 0.1, 0.7).on(chest, 0.01).pivot(0, 0.5, -0.33); // its hinge, a little in from the back
-
 export default moving(finish({ chest, lid }, 0.3), {
   clips: { open: { lid: { 0: {}, 0.8: { turn: [-100, 0, 0] } } } }, // at each second, how far it is from how it was made
 });
@@ -363,7 +371,11 @@ export default moving(finish({ chest, lid }, 0.3), {
 above, and around z the top goes to the left. What bends needs bones:
 
 ```ts
-export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wand: wand.follow("handR") }, 0.3), {
+import { ball, eye, moving, rod } from "flesh";
+const body = rod(1.1, 0.25).stand().follow("spine"), head = ball(0.25).up(1.28).follow("spine");
+const eyes = eye(0.055, { apart: 0.16, lid: "#bc8256" }).at(0, 1.3, 0.22).follow("spine");
+const arm = rod([0.2, 1.1, 0], [0.46, 0.58, 0], 0.07), wand = rod(0.5, 0.015).at(0.46, 0.58, 0);
+export default moving({ body, head, eyes, armR: arm.subdivide(3, 1), armL: arm.flip().follow("spine"), wand: wand.follow("handR") }, {
   bones: {
     spine: { from: [0, 0.6, 0], to: [0, 1.15, 0] },
     upperR: { from: [0.24, 1.1, 0], to: [0.4, 0.84, 0], on: "spine" }, // hangs on the spine
@@ -401,7 +413,7 @@ export default moving(finish({ body, head, eyes, armR: arm, armL: arm.flip(), wa
   It needs the clip's `seconds`. A `turn` can be a list, one after the other: `[[0, 0, -75], [-20, 0, 0]]` lowers an arm, then swings it forward.
 - Movement eases in and out of its peaks. `ease: false` in a clip makes it even, as a wheel needs.
 - `flesh robot.ts --at wave` draws six moments of a clip in `robot-at.png`, and `--at wave,0.7` that second from four sides, over the ground the model stands on: a foot that hangs in the air has its shadow apart from it.
-  `--at wave --close handR` follows a hand or a face through the six, and `--from right` looks at them from there.
+  `--at wave --close wand` follows a part through the six, and `--from right` looks at them from there.
   Every run looks at moments of each clip, too, and says what sinks into the ground, what comes off the rest, which limb goes through another part, and which comes out through its own sleeve.
 - What it says and you meant, say in the clip. `fly: { air: true, … }` leaves the ground out of a clip that flies, swims or falls. `sit: { tucks: ["LegL", "LegR"], … }` names the bones or
   parts that go into the rest of the figure on purpose, with all that hangs on them. Everything else is still checked.
@@ -433,7 +445,7 @@ whole figure. The rest is still checked, and the build lists what was declared. 
 `bend: [0, 0, -1]` says another. `poses` says what the bones above do then. So clips written once fit every figure. Put them in a file that all of them import:
 
 ```ts
-import { reach, type Body } from "flesh";
+import { ball, moving, person, rod, reach, tube, type Body } from "flesh";
 
 const arm = (s: 1 | -1, swing: number) => ({ turn: [[0, 0, -75 * s], [-swing, 0, 0]] as const }); // down from the shoulder, then forward
 
@@ -453,22 +465,28 @@ export const moves = (bones: Body) => {
     } },
   };
 };
+const bones = person(1.2);
+const legs = tube([bones.LeftUpperLeg.from, bones.LeftLowerLeg.from, bones.LeftFoot.from, bones.LeftToes.to], 0.045, 12, { smooth: 3 }).mirror();
+const arms = tube([bones.LeftShoulder.from, bones.LeftLowerArm.from, bones.LeftHand.to], 0.035, 12, { smooth: 3 }).mirror();
+const body = rod(0.4, 0.105).up(0.805), head = ball(0.105).up(1.09).follow("Head");
+export default moving({ legs, arms, body, head }, { bones, clips: moves(bones) });
 ```
 
-Then in each figure: `const bones = person(1.2);` and `export default moving({ body, … }, { bones, clips: moves(bones) })`. A flipped shape
-still follows the bone it did, so write `shoe.flip().follow("RightFoot")`. Creatures share their clips the same way, with bones of your own.
+Import `moves` in each figure. Flipping keeps the bone, so write `shoe.flip().follow("RightFoot")`.
 
 ### Legs and arms that move by themselves
 
-A game where he runs and shoots at the same time plays two clips at once: one for the legs, one for all above them. `layers` shares the bones out. Each
-layer begins at a bone and has all that hangs on it, down to where another begins:
+To run and shoot together, share the bones between two `layers`. Each takes all that hangs on its first bone, down to where another layer begins.
 
 ```ts
+import { box, moving, person, rod } from "flesh";
+const bones = person(1.7);
+const parts = { base: rod(1, 0.2).stand().follow("Hips"), barrel: box(0.12, 0.12, 0.6).at(0, 1, 0.2).follow("Spine") };
 export default moving(parts, { bones, layers: { legs: "Root", arms: "Spine" }, clips: {
-  run: { layer: "legs", loop: true, seconds: 0.46, speed: 3, extras: { stance: 0.3 }, pose: run },
-  aim: { layer: "arms", loop: true, seconds: 3, pose: aim },
-  shoot: { layer: "arms", seconds: 0.3, pose: shoot },
-  roll: { seconds: 0.75, pose: roll },                        // no layer: it moves everything
+  run: { layer: "legs", loop: true, seconds: 0.46, speed: 3, extras: { stance: 0.3 }, Hips: [{}, { move: [0, 0.02, 0] }] },
+  aim: { layer: "arms", loop: true, seconds: 3, Spine: [{}, { turn: [0, 20, 0] }] },
+  shoot: { layer: "arms", seconds: 0.3, Spine: [{}, { move: [0, 0, -0.1] }, {}] },
+  roll: { seconds: 0.75, Root: { 0: {}, 0.75: { turn: [0, 0, 360] } } },
 } });
 ```
 
@@ -505,10 +523,10 @@ What gave earlier figures away, and what to do instead:
 - **Gloss all over.** `.cloth()` and `.skin()` on nearly everything. Only the eyes shine.
 
 Animals. Trunk, neck, head, legs and tail in one `blend`, and one `.follow` with all their bones: the shoulder rolls under the skin, and nobody sees the shapes it began as.
-Legs that are skins of their own, pushed into a body, look like a puppet's. Fur far away is a wavy outline of that skin, at the cheeks, the chest and the tail, or
-facets all over. Near by it is `fur`, below, and never scales or loose plates.
+Legs that are skins of their own, pushed into a body, look like a puppet's. From far away, give the skin a wavy outline. Up close, use `fur`.
 
 ```ts
+import { ball, blend, fur, join, moving, tube, type Bone, type Point, type Shape } from "flesh";
 const both = (s: Shape) => join(s, s.flip());
 const leg = (z: number, back: number) => tube([[0.06, 0.5, z], [0.1, 0.3, z + back], [0.1, 0.13, z - back], [0.1, 0.03, z]], [0.1, 0.062, 0.04, 0.045], 20, { smooth: 4 });
 const trunk = tube([[0, 0.5, -0.36], [0, 0.52, -0.2], [0, 0.5, 0.05], [0, 0.53, 0.28]], [0.1, 0.135, 0.14, 0.13], 32, { smooth: 5 });
@@ -524,13 +542,10 @@ for (const [end, z] of [["Fore", 0.24], ["Hind", -0.26]] as const)
   }
 const fox = blend(0.05, trunk, neck, head, tail, both(leg(0.24, -0.02)), both(leg(-0.26, 0.035)), { triangles: 6000 })
   .paint(([, y, z]) => (y < 0.2 ? "#4a2c22" : z < -0.74 ? "#fff1dc" : "#d9692b")).skin().follow(Object.keys(bones));   // then muzzle, ears and paws, blended in too
-```
-
-Fur seen from near by grows on that skin with `fur`: some thousand soft tufts that lie over each other and take the light of the form under them.
-
-```ts
+// Fur grows on the skin and takes its light.
 const back = ([, y, z]: Point) => (y > 0.3 && z < 0.4 && y < 0.8 ? (z < -0.4 ? 0.13 : 0.075) : 0);   // long on the tail, none on the face, the ears and the feet
 const coat = fur(fox, { long: back, color: ([, , z]) => (z < -0.74 ? ["#f4dfc2", "#fff6e6"] : ["#c85a22", "#ec8a45"]), flow: [0, -0.5, -1], triangles: 5000 }).follow(Object.keys(bones));
+export default moving({ fox, coat }, { bones });
 ```
 
 - `color` is the root's and the tip's, close together: a pale coat with dark roots looks dirty. Give the skin the root's colour. `long`, `color` and `flow` take a place too: a belly, stripes, a tail
@@ -545,6 +560,7 @@ Feathers lie like tiles, in rows from the bottom up, each row half a feather on.
 and few on the back and the wings, small toward the neck, in two or three tones close together, and none on the face:
 
 ```ts
+import { curve, join, plate, tube } from "flesh";
 const breast = tube([[0, 0, 0], [0, 0.25, 0.02], [0, 0.6, 0.04], [0, 0.9, 0]], [0.2, 0.3, 0.27, 0.13], 40, { smooth: 5 }).color("#9c6226");
 const feather = plate(curve([[0, 0.02], [0.085, 0], [0.074, -0.12], [0, -0.2], [-0.074, -0.12], [-0.085, 0]], 2, { closed: true }), 0.007)
   .move(([x, y, z]) => [x, y, z - 0.004 - y * 0.2]);   // the root sinks in, the tip stands off
@@ -553,17 +569,20 @@ const rows = Array.from({ length: 6 }, (_, r) => Array.from({ length: 12 }, (_, 
   return feather.scale(1.1 - r * 0.07).color(tone).onto(breast, [Math.sin(turn) * 0.3, 0.24 + r * 0.1, Math.cos(turn) * 0.3], (k % 2) * 0.004);   // neighbours never in one plane
 })).flat();
 const bird = join(breast, ...rows).skin();
+export default { bird };
 ```
 
 Hands. They end inside the sleeve, 8 hundredths of their size behind the wrist, and take `.skin()`, `.leather()` for gloves, and any colour:
 
 ```ts
+import { hand, handOf, join, moving, person, rod } from "flesh";
 const bones = person(1.2, { heads: 3 });
 const left = hand(bones, "LeftHand");                                   // relaxed: the fingers a little bent
 const right = hand(bones, "RightHand", { pose: { hold: 0.016 } });      // closed around a staff of that radius
 const { at, radius } = handOf(right)[0]!.hold!;                         // the middle of the staff. It runs along the thumb's side, here Z
 const staff = rod(1.3, radius).turn("x", 90).at(...at).wood().follow("RightHand");
 const hands = join(left, right).color("#e8b48c").skin();
+export default moving({ hands, staff }, { bones });
 ```
 
 - Poses are `"open"`, `"relaxed"`, `"fist"`, `"point"` and `{ hold: radius }`, up to four tenths of the hand's size. A hand has four fingers and a thumb. `fingers: 3` is for a creature: on a person, a cartoon too, a finger is missed. `thick: 1.2` for a
@@ -575,8 +594,11 @@ const hands = join(left, right).color("#e8b48c").skin();
 Hair. `hair` finds the skull under a head by itself, ears or not, and lays solid locks on it, with a few loose ones. Give it the head and what the hair falls over, both where they stand:
 
 ```ts
+import { ball, hair, lock } from "flesh";
+const head = ball(0.11).up(1.59), body = ball(0.2).scale(1, 2, 0.6).up(1.15);
 const hairs = hair(head, { bangs: true, over: body, color: ["#4a2c1d", "#6f4429"] }).skin();   // long and straight, with a fringe
 const strand = lock([[0.04, 1.69, 0.05], [0.09, 1.64, 0.08], [0.085, 1.52, 0.1]], { wide: 0.014, up: head }).skin();   // one of your own: its root goes into the rest
+export default { head, body, hairs, strand };
 ```
 
 - `bangs` is `true`, `"side"` or `"curtain"`, and `parting` `"none"`, `"left"`, `"middle"` or `"right"`. `length` goes from the root to the tip, in metres.
@@ -587,17 +609,21 @@ const strand = lock([[0.04, 1.69, 0.05], [0.09, 1.64, 0.08], [0.085, 1.52, 0.1]]
   head, and it sways late:
 
 ```ts
+import { ball, hair, moving, person } from "flesh";
+const head = ball(0.11).up(1.59).follow("Head"), hairs = hair(head);
 const own = { Hair1: { on: "Head", from: [0, 1.5, -0.11], to: [0, 1.36, -0.13] }, Hair2: { on: "Hair1", to: [0, 1.2, -0.13] } } as const;   // beside person(1.7)'s
 const swaying = hairs.follow(([, y, z]) => {
   const [low, end] = [z < 0 ? Math.min(Math.max((1.5 - y) / 0.12, 0), 1) : 0, Math.min(Math.max((1.38 - y) / 0.12, 0), 1)];   // what lies on the chest stays with the head
   return { Head: 1 - low, Hair1: low * (1 - end), Hair2: low * end };
 });
 const sway = { loop: true, Hair1: { 0: {}, 0.6: { turn: [0, 0, 5] }, 1.8: { turn: [0, 0, -5] }, 2.4: {} }, Hair2: { 0.2: {}, 0.8: { turn: [0, 0, 7] }, 2: { turn: [0, 0, -7] }, 2.4: {} } } as const;
+export default moving({ head, swaying }, { bones: { ...person(1.7), ...own }, clips: { sway } });
 ```
 
 A robed one, short. `reach` then takes the hands somewhere, and `look: "LeftHand"` the eyes:
 
 ```ts
+import { moving, person, tube } from "flesh";
 const bones = person(1.2, { heads: 3 });
 const [arm, elbow, wrist] = [bones.LeftUpperArm.from, bones.LeftLowerArm.from, bones.LeftHand.from];
 const robe = tube([[0, 0.8, 0], [0, 0.72, 0], [0, 0.46, 0], [0, 0.02, 0]], [[0.07, 0.07], [0.13, 0.1], [0.14, 0.14], [0.29, 0.26]], 44,
@@ -606,16 +632,19 @@ const sleeve = tube([[0.05, arm[1], 0], arm, elbow, wrist], [[0.07, 0.06, 0.07],
   { smooth: 4, hollow: 0.012 }).follow(["Chest", "LeftUpperArm", "LeftLowerArm"]);
 const beard = tube([[0, 0.9, 0.05], [0, 0.8, 0.1], [0, 0.54, 0.18]], [[0.13, 0.11], [0.15, 0.1], [0.008, 0.008]], 36,
   { smooth: 4, up: [0, 0, 1], folds: { count: 9, depth: 0.25, sharp: true } }).follow(["Head", "Chest"]);
+export default moving({ robe, sleeve, beard }, { bones });
 ```
 
 A cape, a cloak or a shawl is a skirt from the neck down without its front: folds that deepen toward the hem, and a wall that is cloth. One made of a few flat
 rows is a board. `.turn("z", 14, [0, neck, 0])` before `.follow` lays it over one shoulder:
 
 ```ts
+import { box, moving, person, tube } from "flesh";
 const bones = person(1.75, { heads: 5.5 });
 const neck = bones.Neck.from[1];
 const cape = tube([[0, neck + 0.03, -0.01], [0, neck - 0.06, -0.02], [0, 1, -0.08], [0, 0.62, -0.15]], [[0.075, 0.075], [0.2, 0.13], [0.24, 0.13], [0.31, 0.16]], 64,
   { smooth: 4, hollow: 0.012, folds: { count: 9, depth: [0, 0.03, 0.2, 0.3] } }).cut(box(2, 2, 1).at(0, 1, 0.5)).cloth().follow(["Chest", "Spine", "Hips"]);
+export default moving({ cape }, { bones });
 ```
 
 ### A grown person, true to life
@@ -624,6 +653,7 @@ Don't model a real face or body: `human` has them. It is one skin with a face, e
 it. You choose who it is, and make the clothes and the hair:
 
 ```ts
+import { finish, human, join, moving, tube } from "flesh";
 const who = human({ tall: 1.74, sex: "woman", age: 26, from: { europe: 1 }, face: { cheekbones: 0.4, jawOut: -0.2 }, mood: { browsDown: 0.3 }, morphs: ["blink"], hands: { left: { hold: 0.016 } } });
 const skin = who.bare("Head", "Neck", "LeftHand", "RightHand").color("#d9a588").paint((p) => (who.lips(p) ? "#b5605a" : undefined), 1024).skin();
 const brows = join(...[who.lines.brow.left, who.lines.brow.right].map((l) => tube(l, [[0.001, 0.0024], [0.0012, 0.0032], [0.0006, 0.0008]], 8, { smooth: 3 }))).color("#3b2417").follow("Head");
@@ -647,7 +677,7 @@ export default moving(finish({ skin, brows, jumper, jacket, trousers, boots, eye
   corner. Draw brows, a lid line or a comic's ink there. `lips(p)` says whether a place is on the red of the lips.
 - `sex` is `"woman"`, `"man"` or between 0 and 1, `age` 18 to 90, `muscle` and `weight` 0 to 1 with 0.5 as most have, `ideal: 1` longer legs and a smaller head. `from:
   { africa, asia, europe }` are shares.
-- `face`, each from -1 to 1. Half is much, and three or four words make someone: `headWidth`, `headHeight`, `headDepth`, `headBack`, `headFat`, `headOval`, `headRound`,
+- `face`, from -1 to 1. Head shapes from `headOval` through `headTriangle`, `chinPointed` and `earsPointed` start at 0. `headWidth`, `headHeight`, `headDepth`, `headBack`, `headFat`, `headOval`, `headRound`,
   `headSquare`, `headLong`, `headHeart`, `headDiamond`, `headTriangle`, `foreheadHeight`, `foreheadOut`, `foreheadRound`, `temples`, `browUp`, `browOut`, `browAngle`,
   `eyeSize`, `eyeUp`, `eyesApart`, `eyeOpen`, `eyeOpenInner`, `eyeOpenOuter`, `eyeInnerUp`, `eyeOuterUp`, `eyeInnerWide`, `eyeOuterWide`, `eyeFoldUp`, `eyeFoldRound`,
   `eyeFoldAngle`, `epicanthus`, `eyeBags`, `cheekbones`, `cheeks`, `cheeksUp`, `cheeksInner`, `noseWidth`, `noseHeight`, `noseDepth`, `noseUp`, `noseOut`, `noseBridge`,
@@ -661,8 +691,8 @@ export default moving(finish({ skin, brows, jumper, jacket, trousers, boots, eye
   `footWidth`.
 - `mood`, 0 to 1, is what the face does all the time, and `morphs` what a clip or a game can make it do. Expressions, by the names that game formats use: `happy`, `angry`,
   `sad`, `relaxed`, `surprised`, and `laugh`, `smirk`, `worried`, `annoyed`, `thinking`. Sounds: `aa` as in father, `ih` as in see, `ou` as in you, `ee` as in bed, `oh`, and `mbp` and `fv` for
-  those letters. A sound goes on top of a feeling. `lookUp`, `lookDown`, `lookLeft`, `lookRight`, `blink`, `blinkLeft`, `blinkRight`. `morphs: "all"` takes them all; a talking head with every one is about 1 MB with
-  `--web --packed`, so name those you use. Single movements, to make your own from: `squint`, `wide`, `browsUp`, `browsDown`, `browsInnerUp`, `browsOuterUp`, `smile`, `grin`, `bare`, `frown`, `pout`,
+  those letters. A sound goes on top of a feeling. `lookUp`, `lookDown`, `lookLeft`, `lookRight`, `blink`, `blinkLeft`, `blinkRight`. `morphs: "all"` takes these and your expressions. A talking head is about 1 MB with
+  `--web --packed`, so name those you use. Ask for single movements by name. `squint`, `wide`, `browsUp`, `browsDown`, `browsInnerUp`, `browsOuterUp`, `smile`, `grin`, `bare`, `frown`, `pout`,
   `open`, `part`, `kiss`, `lipsForward`, `press`, `stretch`, `sneer`, `flare`, `upperLipUp`, `lowerLipDown`. `expressions: { welcome: { smile: 0.9, "browsUp.left": 0.5 } }` is one of your own, and `.left` or `.right` one half of the face.
 - In a clip, `mood` moves the whole face at once, skin, eyes, lashes and teeth: `talk: { mood: { 0: {}, 0.2: { happy: 0.6, aa: 0.8 }, 0.4: { happy: 1 } } }`. Give the model `who.teeth` and `who.tongue` when
   the mouth opens, and paint what `inMouth(p)` says dark. Where a feeling half shuts the eyes, as `sad` and `lookDown` do, 0.7 of a blink shuts them.
@@ -679,64 +709,36 @@ Without clips, too, `door.follow("hut")` and `socket([0, 1, 0]).follow("hut")` h
 
 ## What makes it good
 
-- **Silhouette first.** It should be known by its outline. Get the big forms and their proportions right, look, and only
-  then add detail.
-- **Draw it, don't measure it.** Most games want a cartoon that is one on purpose, not a real thing made smaller. Ask what makes this thing
-  itself and make that far too big: the sails of a mill, the mouth of a cannon, the brows of an old owl. Then make fewer of the
-  rest, and thicker: six fat stones and not forty, four boards and not twelve. Let straight things lean, taper and bow.
-- **One idea of its own.** What does nobody else's have? A sign whose top edge rises like a loaf, a lamp that leans, a hat worn too low.
-- **No bare boxes.** Real things have soft edges: `.round()` nearly everything, by a tenth to a third of its thickness. A sharp edge
-  is a choice.
-- **Parts go into each other.** Sink them a little. Nothing floats, nothing only touches, and nothing lies flush: two
-  surfaces in one plane flicker in a game. Let one stand out or sit back by about a 400th of the model's size, 3 mm on a chair.
-- **Three sizes of detail:** one or two big forms, some middle ones, a few small ones where the eye should land. Leave
-  calm places between them.
-- **Show how it is made, once.** The few fittings that explain it: a hinge pin, a latch and its catch, a lip where a lid sits. Leave the
-  rest out.
-- **Hollow where something goes in.** A helmet has room for a head and is open below, a cup, a hat and a chest are open too. Cut the inside out, and
-  look into it from below or above.
-- **Nobody should count the balls and boxes it began as.** Where pieces describe one form, make them one: a foot is a single soft
-  shape with two lines for its toes, not a ball with three balls on it. Push forms out with `.move`, or let them flow together with `blend`.
-- **One way of shading for the whole model.** Smooth, with crisp edges only where something was cut, folded or put together, or all of it in facets.
-  So leave `.flat()` out, but for a gem, a blade, or a model that says it everywhere. And give what is smooth sides enough: 12 for a finger or a lock of hair, 16 for an arm, 24 for a head.
-- **One amount of detail everywhere.** If the horn has petals and a rolled rim, the record has its grooves and the box its mouldings. Go around
-  the model once and bring the poorest part up to the rest.
-- **Quiet surfaces, chosen shine.** Say what each part is made of and `finish` it, then paint only what is special. Broad areas stay
-  calm, and one or two small things shine: eyes, a buckle, a wet stone.
-- **Fire is round and it lights things.** A few soft tongues that lean, each a `lathe` bent with `.move`, pale at the heart and orange at
-  the tips. A glow lights nothing around it, so paint that light: mix `#ffa050` into the
-  sides of the stones, logs or iron that face the fire.
-- **Dark things keep their form.** Metal below about `#4a4e57` turns into a black hole, as does cloth below `#2a2a30`. Say "black" with a dark
-  grey and its shine.
-- **Few colours, chosen for this model:** three to five that belong together, one of them for the accent. Darker toward the ground.
-  Dark blue, teal, orange and gold are on everybody's model: start from what the thing is, and where it lives.
-- **Spend triangles where they show.** 24 sides for what is round and near, 10 to 12 for what is small. Most props need
-  500 to 5,000 triangles.
-- **Look twice.** First at all four pictures: what would a stranger say this is, and what looks wrong? Then, with `--close`, at the
-  two or three things a player sees first, and at each place where parts meet:
-  - Does the main thing stand clear, with air around it, or does it melt into what is behind it? Turn it, move it or make it larger.
-  - Would you know each material without its colour? Wood, rope, cloth and iron differ in their edges and their surface.
-  - Can the writing be read from across a room? Thin strokes, air between the letters, and a colour far from the ground.
-  - Is everything the brief names there, and seen from the front?
-
-  Change what fails and look again. Most models get better in the third or fourth look.
+- Start with the outline. Enlarge what gives the thing its character, such as a mill's sails or an owl's brows.
+  Let straight things lean, taper and bow. Give one detail a story, such as a hat worn too low.
+- Choose a few broad shapes, some middle ones and a few small details where the eye should land. Leave quiet space around them.
+- Round edges by a tenth to a third of their thickness. Sink parts into each other. Flush surfaces flicker in a game.
+  Set one back by about a 400th of the model's size, 3 mm on a chair.
+- Show how it works. Add a hinge pin, a latch and its catch. Hollow a cup, a chest or a helmet and look inside.
+- Shape a foot as one form. Use `.move` or `blend` where the pieces it began as still show.
+- Keep the shading and the detail consistent. Spend sides where curves show, about 12 for a finger, 16 for an arm and 24 for a head.
+  Most props take 500 to 5,000 triangles.
+- Choose three to five colours, one for accents. Save shine for eyes, a buckle or a wet stone.
+  Keep dark metal above about `#4a4e57` and dark cloth above `#2a2a30` so their form shows.
+- Bend a few round tongues of fire, pale at the heart. Paint warm light on the things that face them. A glow lights nothing nearby.
+- Look from all four sides. Check the outline, the materials, the writing and everything the brief names.
+  Use `--close` at the joins and where the eye goes first. Change what fails and look again.
 
 ## What a game gets
 
-- **One GLB**, in metres, Y up, front to +Z. Each part is a node with its name, and parts in groups are nodes in nodes.
-- **One material** for all that `finish` painted, called Paint, with three pictures: colour; roughness, metal and shade in one; and bumps. Glass, what glows and leaf cards keep materials
-  of their own, and so does every `material("name", …)`. Fewer materials draw faster.
-- **Sizes.** The pictures are 1024 pixels wide, or 2048 where fine drawing asks for it. As PNG in the file that is 0.6 to 4 MB. On the graphics card it is about 16 MB for
-  1024 and 64 MB for 2048, unless your engine compresses them. `finish(model, 0.3, { size: 512 })` takes a quarter of that of 1024: use it for whatever is small on the screen.
-- **For a game that is downloaded,** such as one in a browser, build with `flesh chair.ts --web`. Pictures from 1024 pixels on get half their width, which takes a quarter of the memory, a morph writes only the points it moves, and
-  bumps that hardly show are left out. The run says which. A model less than about 700 pixels high on the screen looks the same. One seen up close, such as a weapon in the player's hands,
-  says in its script what stays:
+- One GLB in metres, Y up, front to +Z. Parts and groups are named nodes.
+- `finish` makes one material called Paint. It has colour, a picture holding roughness, metal and shade, and one for bumps.
+  Glass, glow, leaf cards and named materials keep their own. Pictures at 1024 take about 16 MB on the graphics card, at 2048 about 64 MB.
+  Use `finish(model, 0.3, { size: 512 })` for small things.
+- `flesh chair.ts --web` halves pictures from 1024 pixels up, writes sparse morphs and drops bumps that hardly show.
+  For a close view, keep what matters in the script.
 
   ```ts
+  import { box, finish } from "flesh";
   export const web = { half: false, bumps: true }; // or only one of them
+  export default finish(box(1, 1, 1).stand().stone());
   ```
-- **Fewer bytes for the shapes:** `--packed`, alone or with `--web`, writes them as whole numbers, in a little over half the bytes. It needs a loader that knows glTF's extension `KHR_mesh_quantization`:
-  three.js does, and one that doesn't must refuse the file. The mesh of a part then lies in a node without a name inside the part's own, so look for parts by node and not by mesh.
+- `--packed` writes whole numbers and needs a loader with `KHR_mesh_quantization`. Find a part by its node. Its mesh can be in an unnamed child.
 - **The tool's name** is in the file as `asset.generator`. `--unsigned` leaves it out.
 - **No tangents.** Engines work them out when they load the file.
 - **Clips** by name. `loop: true` is in the clip's `extras` as `loop`, for glTF has no word of its own for it: read it there, or turn looping on in the engine.
