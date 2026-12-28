@@ -16,8 +16,7 @@ export default finish({ seat, legs, back }, 0.4);
 the back and from above. It prints the size of the model and of every part, a line starting with `!` for what looks like a mistake, and one with `?` for what would make it better. **Open the picture
 every time.**
 
-Parts that all stand apart are a kit: its picture shows each piece from the front and the back. Every piece stands on the ground, at y = 0, a floor
-tile too: `.pivot` keeps the height it is walked on.
+Parts that all stand apart are a kit: see Kits.
 
 A `!` is a fault that shows in a game: a piece that hangs in the air, two surfaces in one place, a shell that is inside out.
 Each says where. Mend it, unless it is meant. Without faults it is sound, not finished: look at it, as the last point of this guide says.
@@ -99,7 +98,7 @@ smooth line through a few points, for the outline of a `plate`, a `lathe` or a `
 | `.scale(x, y?, z?)` | bigger or smaller |
 
 Turning and scaling happen around the origin, not around the shape. So **turn first, move after**: `.lean(20).up(1)`.
-`shape.bounds.low`, `.bounds.high`, `.size` and `.middle` are `[x, y, z]`, for placing one thing by another.
+To place one thing by another, a shape has `shape.size` and `shape.middle`, and its two corners are `shape.bounds.low` and `shape.bounds.high`, each `[x, y, z]`.
 
 ## Many
 
@@ -288,9 +287,23 @@ bands. A list in place of a colour repeats around it:
 
 Edges look soft where faces meet at less than 40 degrees, and all around what is round, from 7 sides up. `.smooth()` softens all of them, `.flat()` none.
 
+## Kits
+
+Walls, floors, corners, pipes, fences: pieces that a game puts together. Export them all from one script, side by side with air between them, as
+`{ straight, corner, gate }`. That is one GLB, and `finish` gives them one picture, so a whole level of them draws fast.
+
+- Make each piece around the origin and move it to its place in the row last, with `.at`: the origin moves along, and a game that puts the piece down puts
+  that point there. Its place in the row stays in the file, so set it to 0, 0, 0 when you use the piece.
+- Choose a grid, such as 1 m, and let pieces end exactly on it. Where two of them meet, both have the same flat cross-section, and what is
+  repeated, such as tiles, is laid so that a joint falls there too.
+- Every piece stands on the ground, at y = 0, a floor tile too: `.pivot` keeps the height it is walked on.
+- Wear goes by the size of each piece. Look at two of them together before you trust the joint: a second script can import the shapes and set them side by side.
+
+`flesh guide wall` is one. The picture of a kit shows each piece from the front, and below that from the back.
+
 ## Moving
 
-`moving` gives a model clips that a game plays by name. A `.morph` comes before `finish`, and colour, paint and `finish` before `moving`. A clip moves parts:
+`moving` gives a model clips that a game plays by name. A clip plays once and stops at its last pose, unless it says `loop: true`. A `.morph` comes before `finish`, and colour, paint and `finish` before `moving`. A clip moves parts:
 
 ```ts
 const lid = box(1, 0.1, 0.7).on(chest, 0.01).pivot(0, 0.5, -0.33); // its hinge, a little in from the back
@@ -522,3 +535,15 @@ const cape = tube([[0, neck + 0.03, -0.01], [0, neck - 0.06, -0.02], [0, 1, -0.0
   - Is everything the brief names there, and seen from the front?
 
   Change what fails and look again. Most models get better in the third or fourth look.
+
+## What a game gets
+
+- **One GLB**, in metres, Y up, front to +Z. Each part is a node with its name, and parts in groups are nodes in nodes.
+- **One material** for all that `finish` painted, called Paint, with three pictures: colour; roughness, metal and shade in one; and bumps. Glass, what glows and leaf cards keep materials
+  of their own, and so does every `material("name", …)`. Fewer materials draw faster.
+- **Sizes.** The pictures are 1024 pixels wide, or 2048 where fine drawing asks for it. As PNG in the file that is 0.6 to 4 MB. On the graphics card it is about 16 MB for
+  1024 and 64 MB for 2048, unless your engine compresses them. `finish(model, 0.3, { size: 512 })` takes a quarter of that of 1024: use it for whatever is small on the screen.
+- **No tangents.** Engines work them out when they load the file.
+- **Clips** by name. `loop: true` is in the clip's `extras` as `loop`, for glTF has no word of its own for it: read it there, or turn looping on in the engine.
+- **Places** made with `socket([x, y, z], [facing])` are empty nodes: export them under a name such as `socket_muzzle`, and `.follow("barrel")` hangs one on a part or a bone.
+- **No collision shapes and no simpler versions for far away.** Export a second, plain model from the same script if you need one: `{ hull: box(1, 2, 1) }`, or `shape.simplify(300)`.
