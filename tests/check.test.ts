@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { check } from "../src/ts/check.ts";
+import { check, strays } from "../src/ts/check.ts";
 import { facts } from "../src/ts/facts.ts";
 import { glb } from "../src/ts/glb.ts";
-import { box, join, material, mesh, socket } from "../src/ts/index.ts";
+import { box, join, material, mesh, moving, socket } from "../src/ts/index.ts";
 import { partsOf } from "../src/ts/script.ts";
 import { png } from "../src/ts/png.ts";
 
@@ -72,4 +72,17 @@ test("a prop can stand alone in a scene, but loose pieces still need support", (
   const loose = check(parts).notes;
   assert.equal(loose.length, 4);
   assert.match(loose.join(), /field around 2, 1.5, 0 hangs in the air.*\.down\(1\)/);
+});
+
+test("a socket has unit scale and a rigid carrier, and bone names also reach the file", () => {
+  const scaled = (x: number) => check([...partsOf({ base }, "m"), { name: "socket_tip", place: { scale: [x, 1, 1] }, parts: [] }]).notes;
+  assert.match(scaled(-1).join(), /socket_tip is mirrored.*socket\(/);
+  assert.match(scaled(2).join(), /socket_tip needs scale 1/);
+  assert.deepEqual(scaled(1), []);
+  const bone = { from: [0, 0, 0], to: [0, 1, 0], rest: [0, 1, 0, 0] } as const;
+  const spot = socket([0, 1, 0]).follow("axle");
+  const model = (bends: boolean) => moving({ base: bends ? base.follow(() => ({ axle: 0.5, tip: 0.5 })) : base.follow("axle"), socket_tip: spot }, { bones: { axle: bone, tip: { on: "axle", to: [0, 2, 0] } } });
+  assert.match(strays(model(false)).join(), /axle.socket_tip.*transformed.*follow/);
+  assert.deepEqual(strays(model(true)), []);
+  assert.match(strays(moving({ base }, { bones: { socket_L_tip: bone } })).join(), /socket_L_tip.*side last/);
 });

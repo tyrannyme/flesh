@@ -24,21 +24,38 @@ export const sockets = (parts: Part[], bones: readonly string[] = [], above = ""
   });
 
 /** Games find sockets by node name, even inside a group. A kit has just one list of names. */
-function socketNotes(parts: Part[]): string[] {
+function socketNotes(parts: Part[], motion?: Moving): string[] {
   const seen = new Map<string, string>();
   const notes: string[] = [];
-  function visit(list: Part[], above: string) {
+  const joints = new Set(motion?.skeletons.flatMap((s) => s.bones));
+  const bones = new Set(motion && [...motion.went.keys()].filter((s) => s.startsWith("\0")).map((s) => s.slice(1)));
+  function visit(list: Part[], above: string, parent?: Part, turned?: string) {
     for (const p of list) {
       const path = above + p.name;
+      const scale = p.place?.scale;
       if (/^socket(?:_|$)/i.test(p.name)) {
         const first = seen.get(p.name);
-        if (p.shape) notes.push(`${path} is a shape, but games read a name that begins with socket as an empty place to put things. Call it something else, such as holder.`);
-        else if (!/^socket_[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:_[FB]?[LR])?$/.test(p.name))
-          notes.push(`${path} needs a socket name in small letters. Begin with socket_ and a letter. Put the side last, as in socket_steam_L or socket_pipe_2_FR.`);
-        else if (first) notes.push(`${path} repeats the name of ${first}. Give each socket its own name in the whole file, as in ${p.name.replace(/_[FB]?[LR]$/, "")}_1 and ${p.name.replace(/_[FB]?[LR]$/, "")}_2.`);
-        if (!first) seen.set(p.name, path);
+        // The second look, in the rig, adds bones and the actual parent chosen by .follow().
+        if (!motion || bones.has(p.name.replace(/ mesh$/, ""))) {
+          if (p.shape) notes.push(`${path} is a shape, but games read a name that begins with socket as an empty place to put things. Call it something else, such as holder.`);
+          else if (!/^socket_[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:_[FB]?[LR])?$/.test(p.name))
+            notes.push(`${path} needs a socket name in small letters. Begin with socket_ and a letter. Put the side last, as in socket_steam_L or socket_pipe_2_FR.`);
+          else if (first) {
+            const stem = p.name.replace(/_[FB]?[LR]$/, "");
+            notes.push(`${path} repeats the name of ${first}. Give each socket its own name in the whole file, as in ${stem}_1 and ${stem}_2.`);
+          }
+          if (!first) seen.set(p.name, path);
+        }
+        if (scale?.some((x) => x < 0)) notes.push(`${path} is mirrored. Use socket([x, y, z], [0, 0, -1]) to face backwards instead.`);
+        else if (scale?.some((x) => Math.abs(x - 1) >= 1e-5)) notes.push(`${path} needs scale 1. Set its scale to [1, 1, 1].`);
+        if (turned) notes.push(`${path} hangs on the transformed part ${turned}. Leave off .follow() or hang it on a bone that bends a shape.`);
       }
-      if (p.parts.length) visit(p.parts, path + ".");
+      if (!p.parts.length) continue;
+      // A joint or a plain translation is a hinge. A rotated or scaled node below it still matters.
+      const hinge = joints.has(path) || p.name.endsWith("_joint") || parent?.name === p.name + "_joint";
+      const transformed = (p.place?.turn && p.place.turn[3] !== 1) || scale?.some((x) => x !== 1);
+      const moved = transformed && placed(p.place!).some((x, k) => Math.abs(x - NOWHERE[k]!) > 1e-5);
+      visit(p.parts, path + ".", p, hinge || !transformed ? undefined : moved ? path : turned);
     }
   }
   visit(parts, "");
@@ -421,13 +438,13 @@ export function standing(parts: Part[]): number | undefined {
 export function strays(motion: Moving): string[] {
   const bound = (all: { name: string; shape: Shape }[]) => all.filter(({ name }) => !motion.loose.some((l) => name === l || name.startsWith(`${l}.`)));
   const rest = bound(forms(motion.still));
+  const said = socketNotes(motion.parts, motion);
   // Sparks alone: nothing is left that could sink or come off.
-  if (!rest.length) return [];
+  if (!rest.length) return said;
   const size = Math.hypot(...[0, 1, 2].map((a) => Math.max(...rest.map((p) => p.shape.bounds.high[a]!)) - Math.min(...rest.map((p) => p.shape.bounds.low[a]!))));
   const n = (x: number) => `${metres(x, size)} m`;
   const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(" and "));
   const before = new Set(apart(rest).map((l) => l.part));
-  const said: string[] = [];
   const through = piercing(motion, rest, size);
   const stands = standing(motion.still);
   const lain = (all: { name: string; shape: Shape }[]) => flush(all, join(...all.map((p) => p.shape)).mesh);
