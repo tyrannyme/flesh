@@ -76,7 +76,7 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
   const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0), looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.length, most];
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0), looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line && !cut) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.length, most];
   const drawn = textures.flatMap((t) => pixels(t, cuts.has(t), most));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);

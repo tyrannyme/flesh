@@ -487,8 +487,8 @@ What gave earlier figures away, and what to do instead:
 - **Gloss all over.** `.cloth()` and `.skin()` on nearly everything. Only the eyes shine.
 
 Animals. Trunk, neck, head, legs and tail in one `blend`, and one `.follow` with all their bones: the shoulder rolls under the skin, and nobody sees the shapes it began as.
-Legs that are skins of their own, pushed into a body, look like a puppet's. Fur is a wavy outline of that skin, at the cheeks, the chest and the tail, or facets
-all over, and not scales laid on smooth legs.
+Legs that are skins of their own, pushed into a body, look like a puppet's. Fur far away is a wavy outline of that skin, at the cheeks, the chest and the tail, or
+facets all over. Near by it is `fur`, below, and never scales or loose plates.
 
 ```ts
 const both = (s: Shape) => join(s, s.flip());
@@ -507,6 +507,18 @@ for (const [end, z] of [["Fore", 0.24], ["Hind", -0.26]] as const)
 const fox = blend(0.05, trunk, neck, head, tail, both(leg(0.24, -0.02)), both(leg(-0.26, 0.035)), { triangles: 6000 })
   .paint(([, y, z]) => (y < 0.2 ? "#4a2c22" : z < -0.74 ? "#fff1dc" : "#d9692b")).skin().follow(Object.keys(bones));   // then muzzle, ears and paws, blended in too
 ```
+
+Fur seen from near by grows on that skin with `fur`: some thousand soft tufts that lie over each other and take the light of the form under them.
+
+```ts
+const back = ([, y, z]: Point) => (y > 0.3 && z < 0.4 && y < 0.8 ? (z < -0.4 ? 0.13 : 0.075) : 0);   // long on the tail, none on the face, the ears and the feet
+const coat = fur(fox, { long: back, color: ([, , z]) => (z < -0.74 ? ["#f4dfc2", "#fff6e6"] : ["#c85a22", "#ec8a45"]), flow: [0, -0.5, -1], triangles: 5000 }).follow(Object.keys(bones));
+```
+
+- `color` is the root's and the tip's, close together: a pale coat with dark roots looks dirty. Give the skin the root's colour. `long`, `color` and `flow` take a place too: a belly, stripes, a tail
+  that curls. `flow` is the way the hair grows, from the nose to the tail and down.
+- `where: (p) => …` says where it grows at all. Let `long` fall to 0 towards the face, so that the coat thins out and has no edge.
+- `lift` is 0.3: 0.15 for a sleek horse, 0.6 for a kitten. A tuft takes 8 triangles, a cat 4000 and a bear 8000. Longer hair needs fewer.
 
 An animal's eye is nearly all iris. White all around it is a frightened person's: `eye(0.05, { iris: "#e8901a", size: 0.9, white: "#2b1a12", open: 0.8, lean: 14 })` has a
 dark rim instead, and a heavy brow over it makes an eagle.

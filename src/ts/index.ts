@@ -1,4 +1,5 @@
 export { eye } from "./eye.ts";
+export { fur } from "./fur.ts";
 export { hair, lock } from "./hair.ts";
 export { hand, handOf } from "./hand.ts";
 export { human } from "./human.ts";

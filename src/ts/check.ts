@@ -7,7 +7,7 @@ import { pixelsOf } from "./png.ts";
 import { handsIn } from "./hand.ts";
 import { hanging, pace, sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
-import { carried, cutOut, distance, form, join, materials, type Point, type Shape } from "./shape.ts";
+import { carried, cutOut, distance, form, join, materials, type Material, type Point, type Shape } from "./shape.ts";
 
 export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
@@ -126,6 +126,13 @@ function onEye({ mesh: { co, layers } }: Shape, at: readonly number[]): boolean 
 /** Two parts, or two pieces of one, that share a plane where it shows, in two colours. */
 interface Flush { a: string; b: string; points: number; area: number; most: number; at: readonly number[]; lean: number; half: number }
 
+/** What the triangle with this number is made of, where each face is cut into triangles in turn. */
+function materialAt({ starts, layers }: Mesh, triangle: number): Material {
+  let face = 0;
+  for (let left = triangle; (left -= starts[face + 1]! - starts[face]! - 2) >= 0; ) face++;
+  return materials[layers.find((l) => l.id === MATERIAL)?.data[face] ?? 0]!;
+}
+
 /** Every two parts that flicker against each other, the worst first. The kernel's rule is that of CatKit's checks. */
 function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
   const used = new Set(mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0]);
@@ -150,14 +157,15 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
     const pairs = new Map<string, Flush>();
     for (let k = r.int(); k > 0; k--) {
       const [a, b] = [r.int(), r.int()];
-      r.int(), r.int();
+      const of = [a, b].map((o) => materialAt(all[o]!.shape.mesh, r.int()));
       const [points, same] = [r.int(), r.int()];
       const at = [r.num(), r.num(), r.num()];
       r.num();
       const lean = r.num();
       r.num();
       const area = r.num();
-      if (same) continue;
+      // Sheets of one picture of tufts or leaves cross all the time, and nobody sees which of two is in front.
+      if (same || (of[0] === of[1] && of[0]!.cut)) continue;
       const names = [all[a]!.name, all[b]!.name].sort() as [string, string];
       const known = pairs.get(names.join("\n")) ?? { a: names[0], b: names[1], points: 0, area: 0, most: -1, at, lean, half };
       pairs.set(names.join("\n"), known);
