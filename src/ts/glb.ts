@@ -56,6 +56,12 @@ export interface Meant {
   packed?: boolean;
 }
 
+/** What a game reads about a clip that has no place of its own in the format. */
+const said = ({ loop, speed, layer, extras: own }: Clip) => {
+  const extras = { ...(loop !== undefined && { loop }), ...(speed !== undefined && { speed }), ...(layer !== undefined && { layer }), ...own };
+  return Object.keys(extras).length ? { extras } : {};
+};
+
 /** The finished model as a binary glTF file. `smaller` says which widths were halved, and `flat` which materials lost their bumps. */
 export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}, { web, packed = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
   const views: object[] = [];
@@ -224,7 +230,7 @@ export function glb(name: string, parts: Part[], { skeletons = [], clips = [] }:
       return { sampler: samplers.push({ input: inputs.get(key)!, output, interpolation: track.hold ? "STEP" : "LINEAR" }) - 1, target: { node: track.what === "morphs" ? holds.get(at) ?? at : at, path } };
     });
     if (!channels.length) throw new Error(`${who} moves nothing. Give it a track, or leave it out.`);
-    return { name: clip.name, samplers, channels, ...(clip.loop === undefined ? {} : { extras: { loop: clip.loop } }) };
+    return { name: clip.name, samplers, channels, ...said(clip) };
   });
   const images: { image: object; sampler: number }[] = [];
   const kept = new Map<Texture, number>();

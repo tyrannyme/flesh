@@ -18,6 +18,9 @@ export interface Stance { clip?: number; at?: number; morph?: string }
 /** A binary glTF file as parts that stand still. Their shapes hold where they are in the model. */
 export const read = (file: Uint8Array, stance: Stance = {}): Part[] => unpack(file, true, stance).parts;
 
+/** The words of a clip that only a game knows. */
+const others = ({ loop: _l, speed: _s, layer: _y, ...extras }: Record<string, never> = {}) => (Object.keys(extras).length ? { extras } : {});
+
 /** A binary glTF file as parts with places of their own, its skeletons and its clips. */
 export const open = (file: Uint8Array, stance: Stance = {}): Model => unpack(file, false, stance);
 
@@ -389,7 +392,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
       if (interpolation === "CUBICSPLINE") throw new Error(`Clip "${name}" moves "${names[target.node]}" along curves, which can't be read. Export it with straight keys.`);
       return { part: names[holders.get(target.node) ?? target.node]!, what: WHAT[target.path as keyof typeof WHAT], times: numbers(input), values: numbers(output), ...(interpolation === "STEP" ? { hold: true } : {}) };
     });
-    return { name, ...(a.extras?.loop === undefined ? {} : { loop: Boolean(a.extras.loop) }), tracks };
+    return { name, ...(a.extras?.loop === undefined ? {} : { loop: Boolean(a.extras.loop) }), ...(typeof a.extras?.speed === "number" && { speed: a.extras.speed }), ...(typeof a.extras?.layer === "string" && { layer: a.extras.layer }), ...others(a.extras), tracks };
   });
   return { name: json.scenes[json.scene ?? 0].name ?? "", parts: roots.map(node), skeletons, clips };
 }

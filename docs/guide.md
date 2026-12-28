@@ -403,6 +403,29 @@ export const moves = (bones: Body) => {
 Then in each figure: `const bones = person(1.2);` and `export default moving({ body, … }, { bones, clips: moves(bones) })`. A flipped shape
 still follows the bone it did, so write `shoe.flip().follow("RightFoot")`. Creatures share their clips the same way, with bones of your own.
 
+### Legs and arms that move by themselves
+
+A game where he runs and shoots at the same time plays two clips at once: one for the legs, one for all above them. `layers` shares the bones out. Each
+layer begins at a bone and has all that hangs on it, down to where another begins:
+
+```ts
+export default moving(parts, { bones, layers: { legs: "Root", arms: "Spine" }, clips: {
+  run: { layer: "legs", loop: true, seconds: 0.46, speed: 3, extras: { stance: 0.3 }, pose: run },
+  aim: { layer: "arms", loop: true, seconds: 3, pose: aim },
+  shoot: { layer: "arms", seconds: 0.3, pose: shoot },
+  roll: { seconds: 0.75, pose: roll },                        // no layer: it moves everything
+} });
+```
+
+- The build refuses a clip that moves a bone of another layer. `flesh robot.ts --at run+aim` draws both at once, and `--at run+shoot,0.05` that moment from four sides.
+- The arms go along with the hips. So in clips for the legs, let the hips move and not turn, or the aim swings with every step. Pose the arms as if he stood.
+- Clips of one layer that follow each other begin and end in one pose: that of `aim`, or of standing.
+- `speed` is how fast a walk or run in place goes over the ground, in metres a second. The build measures the feet while they stand, and says if they go at another speed:
+  in a game they would slide. While a foot is down it goes back evenly: `speed * seconds * stance` metres, if it is down for that share of the clip.
+- The file has `loop`, `layer` and `speed` in the clip's `extras`, and there also what you put into `extras` yourself: when a foot lifts, when the hand lets go.
+- `whereIs(bones, "Head", [0, 1.3, 0], poses)` is where that place on him went in a pose. Who falls or rolls lies on the ground when the lowest of a few such places does:
+  move the hips up by as much as it is below 0.
+
 ### Figures worth looking at
 
 What gave earlier figures away, and what to do instead:

@@ -34,6 +34,23 @@ export function hanging(motion: Moving, clip: string, moments: Now[], ground: nu
   return undefined;
 }
 
+/** How fast the feet of a walk or a run in place go over the ground while they stand on it, in metres a second: the speed at which a game has
+ * to move the figure, or they slide. Half of what stands between two looks goes faster, and half slower. `moments` are evenly spread over the clip. */
+export function pace(motion: Moving, clip: string, moments: Now[], ground: number, size: number): number | undefined {
+  if (!figure(motion)) return undefined;
+  const step = motion.long(clip) / moments.length;
+  const speeds: number[] = [];
+  for (let k = 0; k < moments.length; k++) {
+    const next = moments[(k + 1) % moments.length]!;
+    moments[k]!.forEach(({ shape }, i) => {
+      const [a, b] = [shape.mesh.co, next[i]!.shape.mesh.co];
+      for (let v = 0; v < a.length; v += 3)
+        if (Math.max(a[v + 1]!, b[v + 1]!) < ground + size * 0.006) speeds.push(Math.hypot(b[v]! - a[v]!, b[v + 2]! - a[v + 2]!) / step);
+    });
+  }
+  return speeds.length ? speeds.sort((p, q) => p - q)[speeds.length >> 1] : undefined;
+}
+
 /** The part of a figure that slides over the ground while it stands on it, how far, and from when to when. A foot that carries weight stays
  * where it is, or it steps. In a loop a walk goes nowhere, so its feet have to slide, and nothing is said. `moments` are evenly spread
  * over the clip. */

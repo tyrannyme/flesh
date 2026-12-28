@@ -168,7 +168,7 @@ function asked(file: Uint8Array): Record<string, unknown> {
   return {
     default: Object.fromEntries(flat(parts).map((p) => [p.name, p.shape])),
     parts: check(parts).parts,
-    clips: clips.map((c) => ({ name: c.name, loop: c.loop, seconds: +long(c).toFixed(4), moves: [...new Set(c.tracks.map((t) => t.part))] })),
+    clips: clips.map((c) => ({ name: c.name, loop: c.loop, ...(c.speed !== undefined && { speed: c.speed }), ...(c.layer !== undefined && { layer: c.layer }), seconds: +long(c).toFixed(4), moves: [...new Set(c.tracks.map((t) => t.part))] })),
     bones,
     sockets: sockets(tree, bones),
   };

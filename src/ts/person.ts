@@ -83,19 +83,7 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
   const [, end] = say(tip, `there is no bone "${tip}"`);
   const [lowName, low] = say(end.on, `${tip} hangs on nothing`);
   const [topName, top] = say(low.on, `${tip} hangs on ${lowName}, which hangs on nothing`);
-  // Where what carries the limb is at that moment.
-  let [stands, looks]: [Point, Turn] = [[0, 0, 0], STILL];
-  let above: Point = [0, 0, 0];
-  const chain: string[] = [];
-  for (let b = top.on; b !== undefined; b = bones[b]?.on) chain.unshift(b);
-  for (const name of chain) {
-    const { from } = say(name, `there is no bone "${name}"`)[1];
-    const { move = [0, 0, 0], turn: how, scale } = poses[name] ?? {};
-    if (scale !== undefined && scale !== 1) throw new Error(`reach: ${name} is scaled at that moment, which a limb on it can't make up for. Scale the bone Root instead, or nothing.`);
-    stands = plus(stands, spun(looks, plus(plus(from, above, -1), move)));
-    looks = after(looks, composed(how));
-    above = from;
-  }
+  const { stands, looks, above } = carrying("reach", bones, top.on, poses);
   const start = plus(stands, spun(looks, plus(top.from, above, -1)));
   const [a, b] = [plus(low.from, top.from, -1), plus(end.from, low.from, -1)];
   const [la, lb] = [length(a), length(b)];
@@ -147,6 +135,37 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
   const hand = held();
   const forearm = leg ? lower : after(shared(after(hand, undo(lower)), unit(plus(plus([0, 0, 0], to, long), knee, -1))), lower);
   return { [topName]: pose(after(undo(looks), upper)), [lowName]: pose(after(undo(upper), forearm)), [tip]: pose(after(undo(forearm), hand)) };
+}
+
+/** Where a bone starts and how it is turned, when it and those above it do this. `above` is where it starts as it was made. */
+function carrying(who: string, bones: { [name: string]: Bone }, last: string | undefined, poses: { [bone: string]: Pose }): { stands: Point; looks: Turn; above: Point } {
+  let [stands, looks, above]: [Point, Turn, Point] = [[0, 0, 0], STILL, [0, 0, 0]];
+  const chain: string[] = [];
+  for (let b = last; b !== undefined; b = bones[b]?.on) {
+    if (!bones[b]) throw new Error(`${who}: there is no bone "${b}". The bones are ${Object.keys(bones).join(", ")}.`);
+    chain.unshift(b);
+  }
+  for (const name of chain) {
+    const bone = bones[name]!;
+    const from = bone.from ?? (bone.on === undefined ? undefined : bones[bone.on]?.to);
+    if (!from) throw new Error(`${who}: the bone ${name} needs a from: [x, y, z].`);
+    const { move = [0, 0, 0], turn: how, scale } = poses[name] ?? {};
+    if (scale !== undefined && scale !== 1) throw new Error(`${who}: ${name} is scaled at that moment, which what hangs on it can't make up for. Scale the bone Root instead, or nothing.`);
+    stands = plus(stands, spun(looks, plus(plus(from, above, -1), move)));
+    looks = after(looks, composed(how));
+    above = from;
+  }
+  return { stands, looks, above };
+}
+
+/**
+ * Where a place on the figure, as it was made, is in a pose, when it goes along with this bone: `whereIs(bones, "Head", [0, 1.3, 0], poses)` is
+ * where the top of the head went. So a hand can reach for the other one, and who lies on his back can lie on the ground.
+ */
+export function whereIs(bones: { [name: string]: Bone }, bone: string, place: Point, poses: { [bone: string]: Pose } = {}): Point {
+  if (!Array.isArray(place) || place.length !== 3 || !place.every(Number.isFinite)) throw new Error(`whereIs: ${JSON.stringify(place)} is no place. Write [x, y, z], as the figure was made.`);
+  const { stands, looks, above } = carrying("whereIs", bones, bone, poses);
+  return plus(stands, spun(looks, plus(place, above, -1)));
 }
 
 /** Half of what a turn turns around this axis. A forearm twists along with its hand, and so spreads the twist over its length. */

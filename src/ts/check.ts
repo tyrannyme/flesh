@@ -5,7 +5,7 @@ import type { Part } from "./glb.ts";
 import type { Moving } from "./motion.ts";
 import { pixelsOf } from "./png.ts";
 import { handsIn } from "./hand.ts";
-import { hanging, sliding } from "./slide.ts";
+import { hanging, pace, sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
 import { cutOut, join, materials, type Point, type Shape } from "./shape.ts";
 
@@ -297,7 +297,7 @@ export function strays(motion: Moving): string[] {
   const stands = standing(motion.still);
   const lain = (all: { name: string; shape: Shape }[]) => flush(all, join(...all.map((p) => p.shape)).mesh);
   let still: Set<string> | undefined;
-  for (const { name } of motion.clips) {
+  for (const { name, speed } of motion.clips) {
     const long = motion.long(name);
     const low = new Map<string, { by: number; at: number }>();
     const off = new Map<string, { by: number; at: number; from: string }>();
@@ -333,6 +333,9 @@ export function strays(motion: Moving): string[] {
     const slid = stands === undefined ? undefined : sliding(motion, name, moments, stands, size, posed);
     if (slid)
       said.push(`In the clip ${name}, ${slid.part} slides ${n(slid.by)} over the ground from ${+slid.from.toFixed(2)} to ${+slid.to.toFixed(2)} s while it stands on it. A foot that carries weight stays where it is, or lifts and steps. If it should slide, leave it.`);
+    const goes = stands === undefined || speed === undefined ? undefined : pace(motion, name, moments, stands, size);
+    if (goes !== undefined && Math.abs(goes - speed!) > 0.1 * Math.max(goes, speed!))
+      said.push(`In the clip ${name}, the feet go over the ground at ${+goes.toPrecision(2)} m/s while they stand on it, and its speed is ${speed}. In a game that moves it at ${speed} m/s they slide. Write speed: ${+goes.toPrecision(2)}, or make the steps ${goes < speed! ? "longer" : "shorter"}.`);
     // Feathers and folds that lie apart at rest can press together in a pose. What lasts flickers, what brushes past in one moment doesn't.
     const pair = (p: Flush) => `${p.a}\n${p.b}`;
     const first = lain(moments[0]!);

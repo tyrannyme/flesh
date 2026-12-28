@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Part } from "./glb.ts";
+import type { Clip } from "./rig.ts";
 import type { Point } from "./shape.ts";
 
 const began = performance.now();
@@ -49,6 +50,7 @@ if (!file || args.includes("--help")) {
                        A model seen up close says in its script what stays: export const web = { half: false, bumps: true }
   --packed             write shapes and turns in fewer bytes, for programs that know KHR_mesh_quantization
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
+                       --at run+aim draws clips of two layers at once
 `);
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
 }
@@ -121,12 +123,13 @@ try {
     const places = sockets(from?.parts ?? motion?.parts ?? still, (from?.skeletons ?? motion?.skeletons ?? []).flatMap((s) => s.bones));
     if (places.length) console.log(`  sockets ${places.slice(0, 12).map((p) => `${p.name} at ${p.at.map((x) => metres(x, big)).join(", ")}`).join("; ")}${places.length > 12 ? ` and ${places.length - 12} more` : ""}`);
   }
+  const told = (c: Clip) => `${c.loop ? ", looping" : ""}${c.speed === undefined ? "" : `, at ${metres(c.speed)} m/s`}${c.layer === undefined ? "" : `, layer ${c.layer}`}`;
   for (const c of motion?.clips ?? []) {
     const moved = [...new Set(c.tracks.map((t) => t.part.split(".").pop()!))];
-    console.log(`  clip ${c.name}  ${metres(motion!.long(c.name))} s${c.loop ? ", looping" : ""}  moves ${moved.slice(0, 12).join(", ")}${moved.length > 12 ? ` and ${moved.length - 12} more` : ""}`);
+    console.log(`  clip ${c.name}  ${metres(motion!.long(c.name))} s${told(c)}  moves ${moved.slice(0, 12).join(", ")}${moved.length > 12 ? ` and ${moved.length - 12} more` : ""}`);
   }
   const ready = done ? open(fs.readFileSync(file)).clips.map((c) => ({ ...c, long: Math.max(0, ...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0)) })) : [];
-  for (const c of ready) console.log(`  clip ${c.name}  ${metres(c.long)} s${c.loop ? ", looping" : ""}`);
+  for (const c of ready) console.log(`  clip ${c.name}  ${metres(c.long)} s${told(c)}`);
   const drawn = [`${to}.png${kit ? `  each piece from the front, then from the back: ${kit.map((p) => p.name).join(", ")}` : ""}`];
   let parts = seen;
   let strip: Part[][] | undefined;
@@ -138,10 +141,10 @@ try {
     const nth = ready.findIndex((c) => c.name === clip);
     if (!motion && nth < 0) throw new Error(`There is no clip named ${clip}. The clips are ${ready.map((c) => c.name).join(", ")}.`);
     const long = motion ? motion.long(clip) : ready[nth]!.long;
-    const loop = motion ? motion.clips.find((c) => c.name === clip)!.loop : ready[nth]!.loop;
+    const loop = motion ? motion.loops(clip) : ready[nth]!.loop;
     if (seconds < 0 || seconds > long + 1e-6) throw new Error(`--at ${clip},${rest[0]}: the clip is ${metres(long)} s long.`);
     const stand = (at: number) =>
-      other ? read(bytes, { clip: motion!.clips.findIndex((c) => c.name === clip), at }) : motion ? motion.at(clip, at) : read(fs.readFileSync(file), { clip: nth, at });
+      other && !clip.includes("+") ? read(bytes, { clip: motion!.clips.findIndex((c) => c.name === clip), at }) : motion ? motion.at(clip, at) : read(fs.readFileSync(file), { clip: nth, at });
     // The end of a loop is its start again.
     if (!rest.length) strip = Array.from({ length: 6 }, (_, i) => stand((long * i) / (loop ? 6 : 5)));
     else parts = stand(seconds);

@@ -4,7 +4,7 @@ import { aimed, aims, eyesOf, type Aim } from "./look.ts";
 import type { Part, Place } from "./glb.ts";
 import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
-import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton, type Track } from "./rig.ts";
+import { back, NOWHERE, placed, times, type Clip, type Extras, type Matrix, type Skeleton, type Track } from "./rig.ts";
 import { carried, join, reopened, Shape, type Point } from "./shape.ts";
 import type { Parts } from "./finish.ts";
 import { Socket } from "./socket.ts";
@@ -45,9 +45,15 @@ export type Unnatural = string | { [bone: string]: string | { from?: number; to?
 /** Seconds, and the pose at each. */
 export type Keys = { [seconds: number]: Pose };
 /** A list is spread evenly over the `seconds` of the clip. In one that loops, the first pose follows the last. */
-export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatural | Aim | { [seconds: number]: Aim } | boolean | number | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames; unnatural?: Unnatural;
+export type Moves = { [thing: string]: Keys | readonly Pose[] | Frames | Unnatural | Aim | { [seconds: number]: Aim } | Extras | boolean | number | string | undefined; loop?: boolean; ease?: boolean; seconds?: number; pose?: Frames; unnatural?: Unnatural;
   /** What every `eye` of the model looks at: a place, a bone or part by name, or "ahead". Or that for each second. */
-  look?: Aim | { [seconds: number]: Aim } };
+  look?: Aim | { [seconds: number]: Aim };
+  /** How fast it goes over the ground, in metres a second, for a walk or a run in place. The file says it, and the feet are checked against it. */
+  speed?: number | Keys;
+  /** The one of `layers` whose bones it moves. A game can then play it together with a clip of another layer. */
+  layer?: string | Keys;
+  /** What else a game wants to know of the clip, written into the file as it is: `extras: { throws: 0.36 }`. */
+  extras?: Extras | Keys };
 /** All poses of a moment, from 0 at the start of the clip to 1 at its end. */
 export type Frames = (t: number) => { [thing: string]: Pose };
 
@@ -82,9 +88,25 @@ export class Moving {
     this.notes = notes;
   }
 
-  /** How long a clip takes, in seconds. */
+  /** How long a clip takes, in seconds. Of clips that play together, as "run+shoot", the longest counts, and of those only the ones that end. */
   long(clip: string): number {
-    return Math.max(...this.#clip(clip).tracks.map((t) => t.times[t.times.length - 1]!));
+    const all = this.played(clip);
+    const once = all.filter((c) => !c.loop);
+    return Math.max(...(once.length ? once : all).map(ends));
+  }
+  /** Whether it goes on from its end to its start. */
+  loops = (clip: string): boolean => this.played(clip).every((c) => c.loop);
+  /** The clips of a name: one, or for "run+aim" those that play together. */
+  played(name: string): Clip[] {
+    if (!name.includes("+") || this.clips.some((c) => c.name === name)) return [this.#clip(name)];
+    const all = name.split("+").map((n) => this.#clip(n));
+    all.forEach((c, k) => {
+      for (const b of all.slice(0, k)) {
+        const both = c.tracks.find((t) => b.tracks.some((o) => o.part === t.part && o.what === t.what));
+        if (both) throw new Error(`${b.name} and ${c.name} can't play together: both move ${both.part.split(".").pop()}. Give each clip a layer of its own, as in moving(parts, { bones, layers: { legs: "Hips", arms: "Spine" }, clips }).`);
+      }
+    });
+    return all;
   }
   #clip(name: string): Clip {
     const found = this.clips.find((c) => c.name === name);
@@ -94,7 +116,12 @@ export class Moving {
 
   #now(clip: string, seconds: number): Now {
     const now: Now = new Map();
-    for (const t of this.#clip(clip).tracks) now.set(t.part, { ...now.get(t.part), [t.what]: moment(t, seconds) });
+    const all = this.played(clip);
+    for (const c of all) {
+      const long = ends(c);
+      const at = all.length > 1 && c.loop && long ? seconds % long : seconds;
+      for (const t of c.tracks) now.set(t.part, { ...now.get(t.part), [t.what]: moment(t, at) });
+    }
     return now;
   }
   /** Where each part of the file stands, by its path. */
@@ -190,6 +217,8 @@ function grown(part: Part, amounts: readonly number[] | undefined): Shape {
   });
 }
 
+const ends = (c: Clip): number => Math.max(...c.tracks.map((t) => t.times[t.times.length - 1]!));
+
 /** What a track says at a moment. */
 export function moment(t: Track, seconds: number): number[] {
   const wide = t.values.length / t.times.length;
@@ -280,8 +309,10 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
  * Makes a model move: `moving({ body, arm }, { clips: { wave: { loop: true, arm: { 0: {}, 0.4: { turn: [0, 0, 60] }, 0.8: {} } } } })`.
  * A clip says for a part or a bone what it does at each second. With `bones`, parts bend: every point follows the bones near it,
  * unless its shape says otherwise with `follow`. `loose` names the parts that fly free on purpose, such as drops, sparks and what is thrown.
+ * `layers` shares the bones out between clips that play at the same time: `{ legs: "Hips", arms: "Spine" }` gives each layer a bone and all that
+ * hangs on it, down to where another layer begins.
  */
-export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural, loose = [] }: { bones?: { [name: string]: Bone }; clips?: { [name: string]: Moves }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
+export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = {}, unnatural, loose = [] }: { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
   const parts: Parts = model instanceof Shape ? { model } : model;
   const joints = skeleton(bones);
@@ -326,7 +357,8 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural
     carrier.set(path, bone < 0 ? part[0]! : bone);
   }
 
-  const script = Object.entries(clips).map(([name, moves]) => ({ name, moves, does: resolve(name, moves, things, joints, shapes) }));
+  const layered = shared(layers, joints);
+  const script = Object.entries(clips).map(([name, moves]) => ({ name, moves, does: within(name, moves, layered, resolve(name, moves, things, joints, shapes)) }));
   const moved = new Set(script.flatMap((c) => c.does.map((d) => d.thing.path)));
 
   const shape = (path: string, away: Point): Pick<Part, "shape" | "morphs"> => {
@@ -658,9 +690,10 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
   const { seconds, loop = false } = moves;
   if (seconds !== undefined && !(typeof seconds === "number" && seconds > 0 && Number.isFinite(seconds))) throw new Error(`moving: seconds in the clip ${clip} is ${JSON.stringify(seconds)}. Say how long the clip takes, as in seconds: 0.8.`);
   for (const k of ["loop", "ease"]) if (moves[k] !== undefined && typeof moves[k] !== "boolean") throw new Error(`moving: ${k} in the clip ${clip} is ${JSON.stringify(moves[k])}. It must be true or false.`);
+  if (typeof moves.speed !== "object" && moves.speed !== undefined && !(typeof moves.speed === "number" && moves.speed >= 0 && Number.isFinite(moves.speed))) throw new Error(`moving: speed in the clip ${clip} is ${JSON.stringify(moves.speed)}. Say how fast it goes over the ground, in metres a second: speed: 3.5.`);
   const joint = new Map(joints.map((j): [string, Thing] => [j.name, { path: j.name, morphs: [], still: undefined, rest: j.on < 0 ? j.from : (j.from.map((x, a) => x - joints[j.on]!.from[a]!) as unknown as Point), in: joints[j.on]?.rest ?? STILL, own: j.rest, bone: true }]));
   const found = new Set<Thing>();
-  return [...Object.entries(moves).filter(([k]) => !TAKEN.includes(k)), ...Object.entries(framed(clip, moves))].map(([name, keys]) => {
+  return [...Object.entries(moves).filter(([k, x]) => !TAKEN.includes(k) && !(k === "speed" && typeof x !== "object") && !(k === "layer" && typeof x !== "object") && !(k === "extras" && extrasOf(clip, x))), ...Object.entries(framed(clip, moves))].map(([name, keys]) => {
     const same = [...things.values()].filter((t) => t.path.endsWith(`.${name}`));
     if (!joint.has(name) && !things.has(name) && same.length > 1) throw new Error(`moving: the clip ${clip} moves "${name}", but ${same.length} parts have that name. Say which: ${list(same.map((t) => `"${t.path}"`))}.`);
     // A part may be named as the bone that moves it. A morph is the part's then, and all else the bone's.
@@ -676,7 +709,7 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
     const wrong = Object.keys(keys).find((k) => !(Number(k) >= 0) || !Number.isFinite(Number(k)));
     if (wrong !== undefined) throw new Error(`moving: ${name} in the clip ${clip} has "${wrong}" where a time in seconds belongs. Write ${name}: { 0: {}, 0.5: { turn: [0, 0, 60] } }.`);
     const pairs = Array.isArray(keys)
-      ? [...keys, ...(loop ? [keys[0]] : [])].map((p, k, all) => [(seconds! * k) / (all.length - 1), p as Pose] as const)
+      ? [...keys, ...(loop ? [keys[0]] : [])].map((p, k, all) => [k === all.length - 1 ? seconds! : (seconds! * k) / (all.length - 1), p as Pose] as const) // the last one exactly at the end
       : Object.entries(keys as Keys).map(([t, p]) => [Number(t), p] as const);
     if (!pairs.length) throw new Error(`moving: ${name} in the clip ${clip} has no keys. Give it some, or leave it out.`);
     pairs.sort((a, b) => a[0] - b[0]);
@@ -779,5 +812,41 @@ function written(name: string, moves: Moves, does: Does[], went: (t: Thing) => s
     if (thing.morphs.length) track("morphs", thing.morphs.map((m) => row((p) => (p[m] as number | undefined) ?? 0)), ease, (x) => x.every((v) => v === 0), (x) => x);
   }
   if (!tracks.length && moves.look === undefined) throw new Error(`moving: the clip ${name} moves nothing: every pose in it is how the model was made.`);
-  return { name, loop, tracks };
+  return { name, loop, ...(typeof moves.speed === "number" && { speed: moves.speed }), ...(typeof moves.layer === "string" && { layer: moves.layer }), ...((extras) => extras && { extras })(extrasOf(name, moves.extras)), tracks };
+}
+
+/** The `extras` of a clip, checked. Nothing if that is the name of a part, whose keys are poses. */
+function extrasOf(clip: string, x: unknown): Extras | undefined {
+  if (x === undefined) return undefined;
+  const all = x && typeof x === "object" && !Array.isArray(x) ? Object.entries(x) : undefined;
+  if (all?.length && all.every(([k, v]) => Number(k) >= 0 && v && typeof v === "object")) return undefined;
+  const wrong = all?.find(([k, v]) => ["loop", "speed", "layer"].includes(k) || !(typeof v === "string" || typeof v === "boolean" || (Array.isArray(v) ? v : [v]).every(Number.isFinite)));
+  if (!all || wrong) throw new Error(`moving: extras in the clip ${clip} ${wrong ? `has ${wrong[0]}: ${JSON.stringify(wrong[1])}` : `is ${JSON.stringify(x)}`}. It holds words of your own with numbers, lists of numbers, texts, true or false: extras: { throws: 0.36 }. What loop, speed and layer say stands beside it.`);
+  return x as Extras;
+}
+
+/** Which layer each bone is in: that of the nearest one above it where a layer begins, or its own. */
+function shared(layers: { [name: string]: string }, joints: Joint[]): Map<string, string | undefined> {
+  const begins = new Map<string, string>();
+  for (const [layer, bone] of Object.entries(layers)) {
+    if (!joints.some((j) => j.name === bone)) throw new Error(`moving: the layer ${layer} begins at ${JSON.stringify(bone)}, which is no bone.${joints.length ? ` The bones are ${list(joints.map((j) => j.name))}.` : " This model has none."}`);
+    if (begins.has(bone)) throw new Error(`moving: the layers ${begins.get(bone)} and ${layer} both begin at ${bone}. Each needs a bone of its own.`);
+    begins.set(bone, layer);
+  }
+  const out = new Map<string, string | undefined>();
+  if (begins.size) for (const j of joints) out.set(j.name, begins.get(j.name) ?? (j.on < 0 ? undefined : out.get(joints[j.on]!.name)));
+  return out;
+}
+
+/** What a clip does, checked against its layer: it moves no bone of another one. */
+function within(clip: string, { layer }: Moves, layered: Map<string, string | undefined>, does: Does[]): Does[] {
+  if (typeof layer !== "string") return does;
+  const all = new Set([...layered.values()].filter((l) => l !== undefined));
+  if (!all.has(layer)) throw new Error(`moving: the clip ${clip} is for the layer "${layer}", ${all.size ? `which is none. The layers are ${list(all as Set<string>)}.` : "and there are no layers. Say which bone each begins at: moving(parts, { bones, layers: { legs: \"Hips\", arms: \"Spine\" }, clips })."}`);
+  const other = does.find((d) => d.thing.bone && layered.get(d.thing.path) !== layer);
+  if (other) {
+    const its = layered.get(other.thing.path);
+    throw new Error(`moving: the clip ${clip} is for the layer ${layer}, and ${other.thing.path} is in ${its === undefined ? "none" : its}. Leave ${other.thing.path} out of it, or leave out the layer for a clip that moves the whole body.`);
+  }
+  return does;
 }

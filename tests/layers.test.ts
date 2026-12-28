@@ -1,0 +1,95 @@
+// Clips that play at the same time, and the speed of a walk in place. Run with `node --test tests/layers.test.ts`.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import { strays } from "../src/ts/check.ts";
+import { glb } from "../src/ts/glb.ts";
+import { load } from "../src/ts/kernel.ts";
+import { moving, type Moves } from "../src/ts/motion.ts";
+import { person, reach, whereIs } from "../src/ts/person.ts";
+import { open } from "../src/ts/read.ts";
+import { box, join, tube, type Point } from "../src/ts/shape.ts";
+
+if (process.env["FLESH_WASM"]) load(new Uint8Array(fs.readFileSync(process.env["FLESH_WASM"])));
+
+const bones = person(1, { heads: 3 });
+const layers = { legs: "Root", arms: "Spine" };
+const parts = () => {
+  const [hip, knee, foot] = [bones.LeftUpperLeg.from, bones.LeftLowerLeg.from, bones.LeftFoot.from];
+  const leg = tube([hip, knee, [foot[0], foot[1], 0]], 0.04, 8).follow(["LeftUpperLeg", "LeftLowerLeg"]);
+  const shoe = box(0.06, 0.04, 0.14).at(foot[0], 0.02, 0.02).follow("LeftFoot");
+  return {
+    trunk: tube([[0, 0.38, 0], [0, 0.5, 0], [0, 0.64, 0]], 0.1, 12).follow(["Hips", "Spine", "Chest"]),
+    head: box(0.2, 0.3, 0.2).at(0, 0.67, 0).follow("Head"),
+    legs: join(leg, leg.flip().follow(["RightUpperLeg", "RightLowerLeg"])),
+    shoes: join(shoe, shoe.flip().follow("RightFoot")),
+  };
+};
+/** A walk whose feet go back by `far` metres in the half of `seconds` that they stand. */
+const walk = (seconds: number, far: number, speed?: number): Moves => ({
+  loop: true, seconds, ...(speed !== undefined && { speed }), pose: (t) => {
+    const Hips = { move: [0, -0.03, 0] as Point };
+    const step = (side: "Left" | "Right", t: number) => {
+      const [x, y] = bones[`${side}Foot`].from;
+      const z = t < 0.5 ? far * (0.5 - 2 * t) : -far * Math.cos((2 * t - 1) * Math.PI) * 0.5;
+      return reach(bones, `${side}Foot`, [x, y + (t < 0.5 ? 0 : 0.05 * Math.sin((2 * t - 1) * Math.PI)), z], { poses: { Hips } });
+    };
+    return { Hips, ...step("Left", t), ...step("Right", (t + 0.5) % 1) };
+  },
+});
+const nod: Moves = { seconds: 0.5, Head: { 0: {}, 0.25: { turn: [20, 0, 0] }, 0.5: {} } };
+
+test("the file says a clip's layer and speed, and reads back the same", () => {
+  const m = moving(parts(), { bones, layers, clips: { walk: { layer: "legs", ...walk(0.8, 0.16, 0.4) }, nod: { layer: "arms", extras: { bows: 0.25, by: [20, 0] }, ...nod }, both: { ...nod } } });
+  const { clips } = open(glb("model", m.parts, m).bytes);
+  assert.deepEqual(clips.map(({ name, loop, speed, layer }) => ({ name, loop, speed, layer })), [
+    { name: "walk", loop: true, speed: 0.4, layer: "legs" }, { name: "nod", loop: false, speed: undefined, layer: "arms" }, { name: "both", loop: false, speed: undefined, layer: undefined }]);
+  assert.deepEqual(clips.map((c) => c.extras), [undefined, { bows: 0.25, by: [20, 0] }, undefined]);
+});
+
+test("a clip may not move a bone of another layer", () => {
+  const build = (clip: Moves, given: { [name: string]: string } = layers) => () => moving(parts(), { bones, layers: given, clips: { clip } });
+  assert.throws(build({ layer: "legs", ...nod }), /the clip clip is for the layer legs, and Head is in arms\. Leave Head out of it/);
+  assert.throws(build({ layer: "tail", ...nod }), /layer "tail", which is none\. The layers are legs, arms\./);
+  assert.throws(build({ layer: "arms", ...nod }, {}), /there are no layers\. Say which bone each begins at/);
+  assert.throws(build({ layer: "arms", ...nod }, { arms: "Tail" }), /the layer arms begins at "Tail", which is no bone/);
+  assert.throws(build({ layer: "arms", ...nod }, { arms: "Head", hats: "Head" }), /both begin at Head/);
+  assert.throws(build({ extras: { speed: 2 }, ...nod }), /extras in the clip clip has speed: 2/);
+  assert.throws(build({ speed: -1, ...nod }), /speed in the clip clip is -1/);
+});
+
+test("two clips of different layers play together, and each goes on at its own pace", () => {
+  const m = moving(parts(), { bones, layers, clips: { walk: { layer: "legs", ...walk(0.4, 0.16) }, nod: { layer: "arms", ...nod }, shake: { ...nod } } });
+  assert.equal(m.long("walk+nod"), 0.5); // as long as the one that ends
+  const shape = (clip: string, at: number, name: string) => [...m.at(clip, at).find((p) => p.name === name)!.shape!.mesh.co];
+  assert.deepEqual(shape("walk+nod", 0.45, "legs"), shape("walk", 0.45 % 0.4, "legs"));
+  // The head nods as in its own clip, and goes along with the hips.
+  const [alone, over] = [shape("nod", 0.2, "head"), shape("walk+nod", 0.2, "head")];
+  assert.ok(over.every((x, k) => Math.abs(x - alone[k]! + (k % 3 === 1 ? 0.03 : 0)) < 1e-6));
+  assert.throws(() => m.at("nod+shake", 0), /nod and shake can't play together: both move Head/);
+  assert.throws(() => m.at("walk+wave", 0), /no clip named wave/);
+});
+
+test("feet that go over the ground at another speed than the clip says are reported", () => {
+  const said = (speed: number) => strays(moving(parts(), { bones, clips: { walk: walk(0.8, 0.16, speed) } })).filter((s) => /its speed is/.test(s));
+  assert.deepEqual(said(0.4), []); // 0.16 m in 0.4 s
+  assert.match(said(1)[0]!, /go over the ground at 0\.4\d* m\/s while they stand on it, and its speed is 1\. .* Write speed: 0\.4\d*, or make the steps longer/);
+});
+
+test("a loop whose seconds don't divide evenly still ends once", () => {
+  const m = moving(parts(), { bones, clips: { walk: walk(0.48, 0.1) } });
+  assert.equal(m.long("walk"), 0.48);
+  glb("model", m.parts, m);
+});
+
+test("whereIs follows a bone and all that carries it", () => {
+  const top: Point = [0, 1, 0];
+  const close = (a: Point, b: Point) => a.forEach((x, k) => assert.ok(Math.abs(x - b[k]!) < 1e-9, `${a} is not ${b}`));
+  close(whereIs(bones, "Head", top), top);
+  const [, y] = bones.Hips.from;
+  close(whereIs(bones, "Head", top, { Hips: { move: [0, 0, 0.1], turn: [90, 0, 0] } }), [0, y, 0.1 + 1 - y]);
+  // Where a hand was sent, it is.
+  close(whereIs(bones, "LeftHand", bones.LeftHand.from, reach(bones, "LeftHand", [0.2, 0.5, 0.15])), [0.2, 0.5, 0.15]);
+  assert.throws(() => whereIs(bones, "Tail", top), /there is no bone "Tail"/);
+});

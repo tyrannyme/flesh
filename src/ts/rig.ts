@@ -10,11 +10,19 @@ export interface Skeleton {
   bones: string[];
 }
 
+export type Extras = { [word: string]: number | string | boolean | readonly number[] };
+
 /** A movement with a name, such as "walk". */
 export interface Clip {
   name: string;
   /** Whether it goes on from its end to its start. Games read it from the clip's extras. */
   loop?: boolean;
+  /** How fast it goes over the ground, in metres a second, for one that is played in place. */
+  speed?: number;
+  /** The layer whose bones it moves, so a game can play it together with a clip of another layer. */
+  layer?: string;
+  /** What else a game wants to know of it, such as when a hand lets go. */
+  extras?: Extras;
   tracks: Track[];
 }
 
