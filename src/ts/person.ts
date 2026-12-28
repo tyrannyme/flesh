@@ -81,6 +81,11 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
     if (!from) throw new Error(`reach: the bone ${name} needs a from: [x, y, z].`);
     return [name!, { ...bone, from }];
   };
+  for (const [what, p] of Object.entries({ place, bend, palm, fingers, turn })) {
+    if (p === undefined) continue;
+    if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite)) throw new Error(`reach: ${what} for ${tip} is ${JSON.stringify(p)}. Write [x, y, z].`);
+    if (what !== "place" && what !== "turn" && !length(p)) throw new Error(`reach: ${what} for ${tip} needs a direction. Give it a nonzero [x, y, z] or leave it out.`);
+  }
   const [, end] = say(tip, `there is no bone "${tip}"`);
   const [lowName, low] = say(end.on, `${tip} hangs on nothing`);
   const [topName, top] = say(low.on, `${tip} hangs on ${lowName}, which hangs on nothing`);
@@ -88,6 +93,7 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
   const start = plus(stands, spun(looks, plus(top.from, above, -1)));
   const [a, b] = [plus(low.from, top.from, -1), plus(end.from, low.from, -1)];
   const [la, lb] = [length(a), length(b)];
+  if (!(la && lb && length(plus(end.from, top.from, -1)))) throw new Error(`reach: ${topName}, ${lowName} and ${tip} need three different joints. Move their starting points apart.`);
   const way = plus(place, start, -1);
   const far = length(way);
   const [least, most] = [Math.abs(la - lb), la + lb];
@@ -105,11 +111,15 @@ export function reach(bones: { [name: string]: Bone }, tip: string, place: Point
   // A relaxed elbow is lower than the hand, a little behind and a little out.
   const pole = bend ?? (leg ? [0, 0, 1] : [top.from[0] < 0 ? -0.4 : 0.4, -0.7, -0.6]);
   // The hinge it bends around, as made and now.
-  const made = bent ? unit(fold) : unit(cross(rest, leg ? [0, 0, 1] : [0, 0, -1]));
+  // A straight limb along Z has no hinge against Z. Bend it down in that case.
+  const normal = cross(rest, leg ? [0, 0, 1] : [0, 0, -1]);
+  const made = bent ? unit(fold) : unit(length(normal) > 1e-9 ? normal : cross(rest, [0, -1, 0]));
   const kept = bent ? spun(looks, made) : made;
   const flat = plus(kept, to, -dot(kept, to));
   const swung = cross(to, unit(pole));
-  const hinge = unit(length(swung) > 0.2 && (bend || !(leg || bent)) ? swung : length(flat) > 0.05 ? flat : swung);
+  const axis = length(swung) > 0.2 && (bend || !(leg || bent)) ? swung : length(flat) > 0.05 ? flat : swung;
+  if (!(length(axis) > 1e-9)) throw new Error(`reach: ${tip} points along its hinge. Give bend a direction across the limb, such as [0, -1, 0].`);
+  const hinge = unit(axis);
   const along = (la * la - lb * lb + long * long) / (2 * long);
   const aside = Math.sqrt(Math.max(0, la * la - along * along));
   const knee = plus(plus([0, 0, 0], to, along), unit(cross(hinge, to)), aside);
@@ -163,8 +173,10 @@ export function carry(bones: { [name: string]: Bone }, name: string, { poses = {
 
 /** The least turn that brings what points `up` upright again. One that is upside down turns around `side`. */
 function level(up: Point, side: Point): Turn {
-  const axis: Point = up[1] < -0.999999 ? side : cross(up, [0, 1, 0]);
-  const w = up[1] < -0.999999 ? 0 : 1 + up[1];
+  const axis = cross(up, [0, 1, 0]);
+  // Close to half a turn, 1 + up.y loses the small angle that remains.
+  if (up[1] < 0 && length(axis) < 1e-12) return [side[0], side[1], side[2], 0];
+  const w = up[1] < -0.999999 ? dot(axis, axis) / (1 - up[1]) : 1 + up[1];
   const size = Math.sqrt(dot(axis, axis) + w * w);
   return [axis[0] / size, axis[1] / size, axis[2] / size, w / size];
 }
@@ -175,6 +187,7 @@ function carrying(who: string, bones: { [name: string]: Bone }, last: string | u
   const chain: string[] = [];
   for (let b = last; b !== undefined; b = bones[b]?.on) {
     if (!bones[b]) throw new Error(`${who}: there is no bone "${b}". The bones are ${Object.keys(bones).join(", ")}.`);
+    if (chain.includes(b)) throw new Error(`${who}: the bones ${chain.join(", ")} form a circle. Let one hang on nothing.`);
     chain.unshift(b);
   }
   for (const name of chain) {

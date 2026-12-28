@@ -133,3 +133,30 @@ test("what is carried hangs straight down whatever the arm does, and goes where 
   close(now({ ...over, ...carry(bones, "Lantern", { poses: over }) }), [from[0], from[1] - 0.3, from[2]]);
   assert.throws(() => carry(body, "Lantern"), /no bone "Lantern".*on: "RightHand"/);
 });
+
+test("a limb pointing forward can reach and carry, even when made a little bent", () => {
+  for (const y of [0, 0.04]) {
+    const arm = {
+      arm: { from: [0, 0, 0], to: [0, y, 1] }, elbow: { on: "arm", to: [0, 0, 2] },
+      hand: { on: "elbow", to: [0, 0, 3] }, bag: { on: "hand", to: [0, -1, 3] },
+    } as const;
+    const poses = reach(arm, "hand", [0, 0, 1.9]);
+    close(whereIs(arm, "hand", arm.elbow.to, poses), [0, 0, 1.9]);
+    const grip = whereIs(arm, "hand", arm.hand.to, poses);
+    close(whereIs(arm, "bag", arm.bag.to, { ...poses, ...carry(arm, "bag", { poses }) }), [grip[0], grip[1] - 1, grip[2]]);
+  }
+  assert.throws(() => reach(bones, "LeftHand", [0.2, 0.5, 0.15], { bend: [0, 0, 0] }), /reach: .*bend.*direction/);
+});
+
+test("an upright load stays level just short of a half turn", () => {
+  const arm = { ...bones, bag: { on: "LeftHand", to: [0, 0, 0] as Point } };
+  const poses = { LeftHand: { turn: [179.97, 0, 0] } } as const;
+  const [x, y, z] = bones.LeftHand.to;
+  const [a, b, c] = whereIs(arm, "LeftHand", [x, y, z], poses);
+  close(whereIs(arm, "bag", [x, y - 1, z], { ...poses, ...carry(arm, "bag", { poses }) }), [a, b - 1, c]);
+});
+
+test("a load cannot hang on a circle of bones", { timeout: 2000 }, () => {
+  const circle = { a: { on: "b", to: [0, 0, 0] }, b: { on: "a", to: [1, 0, 0] } } as const;
+  assert.throws(() => carry(circle, "a"), /carry: .*circle.*hang/);
+});
