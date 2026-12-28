@@ -540,6 +540,8 @@ export function human(options: HumanOptions = {}): Human {
     wear(where, { loose = 0.008, thick = 0.003, even = 4, cut = "body" } = {}) {
       if (typeof where !== "function") throw new Error("human: wear needs to know where the cloth is, as in wear(([x, y]) => y > 1 && Math.abs(x) < 0.6).");
       if (cut !== "body" && cut !== "straight" && cut !== "skirt") throw new Error(`human: wear cuts "body", "straight" or "skirt", and not ${JSON.stringify(cut)}.`);
+      if (!Number.isSafeInteger(even) || even < 0) throw new Error("human: wear needs even to be a whole number from 0 up. Try even: 4.");
+      if (!(Number.isFinite(thick) && thick > 0)) throw new Error("human: wear needs thick to be above 0, in metres. Try thick: 0.003.");
       const { from, points: n, faces } = partOf(cut === "skirt" ? "skirt" : "suit");
       const off = typeof loose === "function" ? loose : () => loose;
       const body = points.slice(from, from + n);
@@ -702,6 +704,7 @@ function sewn(body: Point[], faces: Int32Array, where: (p: Point) => boolean, lo
       return state[a]! >= 0 ? [a, ...met] : met;
     }));
   }
+  if (!kept.length) throw new Error("human: wear covers nothing after cutting the edge. Give it a wider patch of cloth.");
   const ways = (at: readonly Point[]) => {
     const out = at.map((): Point => [0, 0, 0]);
     for (const f of kept) {
@@ -721,6 +724,7 @@ function sewn(body: Point[], faces: Int32Array, where: (p: Point) => boolean, lo
   const hem = new Set([...once.values()].flat());
   const out = ways(co);
   const off = co.map((p) => loose(p));
+  if (!off.every(Number.isFinite)) throw new Error("human: wear needs loose in metres at every point. Try loose: 0.008.");
   let at = co.map((p, k) => plus(p, out[k]!, off[k]!));
   for (let k = 0; k < even; k++) {
     at = at.map((p, i) => {

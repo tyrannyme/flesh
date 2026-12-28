@@ -110,3 +110,12 @@ test("what follows a shape goes along with it", () => {
   for (const part of ["brow", "horn"]) assert.ok(Math.abs(at(part, 1) - at(part, 0) - 0.03) < 0.001, part);
   assert.throws(() => brow.follow(ball(1)), /no bones and no morphs/);
 });
+
+test("cloth needs a finite number of passes, a real hem and room on the body", () => {
+  const who = human();
+  const legs = ([, y]: Point) => y < 1;
+  assert.throws(() => who.wear(legs, { cut: "straight", even: NaN }), /wear.*even.*whole number/);
+  assert.throws(() => who.wear(legs, { thick: 0 }), /wear.*thick.*above 0/);
+  assert.throws(() => who.wear(legs, { loose: () => NaN }), /wear.*loose.*metres/);
+  assert.throws(() => who.wear(([x, y]) => x > 0 && y < -0.5), /wear.*covers nothing/);
+});
