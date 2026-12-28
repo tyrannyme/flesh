@@ -54,9 +54,9 @@ pub struct Sheet {
 /// How a triangle lies in the picture: where its first corner is, and how much of the second corner (`s`) and the third (`q`) each
 /// pixel to the right and each one down adds.
 @derive(Copy)
-struct Lies { u: f64, v: f64, sx: f64, sy: f64, qx: f64, qy: f64 }
+pub struct Lies { u: f64, v: f64, sx: f64, sy: f64, qx: f64, qy: f64 }
 
-@overflow(wrap) @inline(always) priv fn Lies.at(l: Lies, x: u64, y: u64) -> (f64, f64) {
+@overflow(wrap) @inline(always) pub fn Lies.at(l: Lies, x: u64, y: u64) -> (f64, f64) {
     let px = x.to_f64() + 0.5 - l.u
     let py = y.to_f64() + 0.5 - l.v
     (px * l.sx + py * l.sy, px * l.qx + py * l.qy)
@@ -68,7 +68,7 @@ struct Lies { u: f64, v: f64, sx: f64, sy: f64, qx: f64, qy: f64 }
     l.at((k - y * wide).to_u64(), y.to_u64())
 }
 
-@overflow(wrap) priv fn lies_of(place: [Laid], tri: [u64], t: u64) -> Lies {
+@overflow(wrap) pub fn lies_of(place: [Laid], tri: [u64], t: u64) -> Lies {
     let (pa, pb, pc) = (place[tri[t * 3]], place[tri[t * 3 + 1]], place[tri[t * 3 + 2]])
     let area = (pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u)
     Lies { u: pa.u, v: pa.v, sx: (pc.v - pa.v) / area, sy: (pa.u - pc.u) / area, qx: (pa.v - pb.v) / area, qy: (pb.u - pa.u) / area }
@@ -76,8 +76,8 @@ struct Lies { u: f64, v: f64, sx: f64, sy: f64, qx: f64, qy: f64 }
 
 /// Three points or colours at the corners of a triangle: the first, and how far the others are from it.
 @derive(Copy)
-struct Three { a: V3, b: V3, c: V3 }
-@inline(always) priv fn three(a: V3, b: V3, c: V3) -> Three { Three { a: a, b: b.sub(a), c: c.sub(a) } }
+pub struct Three { a: V3, b: V3, c: V3 }
+@inline(always) pub fn three(a: V3, b: V3, c: V3) -> Three { Three { a: a, b: b.sub(a), c: c.sub(a) } }
 @inline(always) pub fn Three.at(t: Three, s: f64, q: f64) -> V3 { v3(t.a.x + t.b.x * s + t.c.x * q, t.a.y + t.b.y * s + t.c.y * q, t.a.z + t.b.z * s + t.c.z * q) }
 
 /// All that changes evenly over a triangle. Pixels beside each other mostly lie on one, so it is made once for all of them.
@@ -218,7 +218,7 @@ pub struct Patch { lies: Lies, p: Three, n: Three, c: Three, old: Three }
 }
 
 /// The numbers of a corner layer, a face layer or a point layer at every corner, or `other` without one.
-priv fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
+pub fn spread_out(m: Mesh, id: i32, owner: [u64], other: V3) -> Vec<V3> {
     let out = Vec.with_capacity<V3>(m.corners.len())
     let found = m.find(id)
     for c in 0..m.corners.len() {
@@ -395,7 +395,7 @@ priv fn faces_on(n: Three, l: Lies) -> bool {
 @inline(always) priv fn Sheet.ways_of(sh: Sheet, t: u64) -> Three { three(sh.normals[sh.tri[t * 3]], sh.normals[sh.tri[t * 3 + 1]], sh.normals[sh.tri[t * 3 + 2]]) }
 
 /// From corner to corner of the box around it.
-priv fn Mesh.across(m: Mesh) -> f64 {
+pub fn Mesh.across(m: Mesh) -> f64 {
     if m.verts() == 0 { return 0.0 }
     let low = m.at(0)
     let high = low
@@ -685,6 +685,9 @@ priv fn widest_way(m: Mesh, f: u64, long: V3) -> V3 {
 /// closing in makes a hollow: the integral measure of curvature (Pottmann and others, 2009), which works the same on a sharp edge,
 /// a round one and two parts that only meet.
 ///
+/// A wall that is buried just behind a stone's face lies lower and looks the same way, as if the face fell away to it. So what is inside
+/// something isn't felt.
+///
 /// Where flat faces stand for something round, it feels the round: the lines between them are nothing that rubs or holds dirt.
 ///
 /// Kept as `f32`, measured from `low`, for four at a time.
@@ -732,6 +735,7 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
             way.push(flat[owner[tri[t * 3]]])
         }
     }
+    unbury(m, tri, reach, mut raw, mut way)
     let span = high.sub(low)
     let cell = greater(reach, greater(span.x, greater(span.y, span.z)) / 120.0)
     let nx = (span.x / cell).to_u64() + 1
@@ -757,6 +761,32 @@ struct Field { px: Vec<f32>, py: Vec<f32>, pz: Vec<f32>, nx_: Vec<f32>, ny_: Vec
         f.nz_[to] = way[i].z.to_f32()
     }
     f
+}
+
+/// Drops the places that lie inside something closed, whose skin is no further out than `reach`: a line straight out of them leaves more
+/// than it enters.
+@overflow(wrap) priv fn unbury(m: Mesh, tri: [u64], reach: f64, mut raw: Vec<V3>, mut way: Vec<V3>) {
+    let pieces = m.pieces()
+    let owner = m.owners()
+    let whole = Vec.filled<bool>(m.verts(), true)
+    let twins = m.twins()
+    for c in 0..twins.len() { if twins[c] == NONE { whole[pieces[owner[c]]] = false } }
+    let part = [pieces[owner[tri[t * 3]]] for t in 0..(tri.len() / 3)]
+    let tree = tree_of(m, tri, part)
+    let found = Vec.new<u64>()
+    let hits: Vec<(u64, f64, bool)> = []
+    let kept = 0u64
+    for i in 0..raw.len() {
+        crossings(m, tri, tree, part, raw[i], way[i], reach, mut found, mut hits)
+        let out: i64 = 0
+        for (q, _, back) in hits { if whole[q] { out += if back { -1 } else { 1 } } }
+        if out > 0 { continue }
+        raw[kept] = raw[i]
+        way[kept] = way[i]
+        kept += 1
+    }
+    raw.truncate(kept)
+    way.truncate(kept)
 }
 
 @overflow(wrap) @inline(always) priv fn Field.at(f: Field, p: V3) -> u64 {

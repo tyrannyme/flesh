@@ -976,7 +976,8 @@ priv fn Shot.met(f: Shot, t: u64, px: f64, py: f64) -> (f32, f32) {
         let (rough, metal) = (green.y, blue.y)
         let dir = f.toward(p)
         // The sky's share, what the ground sends back up, and the sun.
-        let got = std.simd.f32x4.load_slice(b.sky, k) * all4(f.light.sky_share) + (all4(0.5) - all4(0.5) * n.y) * (all4(f.light.ground) + all4(f.light.lean) * n.y)
+        // What a finish calls shut in gets neither, as in a game.
+        let got = std.simd.f32x4.load_slice(b.sky, k) * all4(f.light.sky_share) + (all4(0.5) - all4(0.5) * n.y) * (all4(f.light.ground) + all4(f.light.lean) * n.y) * std.simd.f32x4.select(red.y < none, one, red.y)
         let much = n.along(sun.z)
         if std.simd.f32x4.reduce_max(much) > 0.0f32 {
             let q = p.and(n.each_by(lift))

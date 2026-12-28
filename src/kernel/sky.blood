@@ -165,7 +165,10 @@ pub fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
 }
 
 /// Light from everywhere at once, to tell how open each place of a model is. `through` says which of its triangles light passes.
-@overflow(wrap) pub fn Sky.around(m: Mesh, tri: [u64], through: [bool], holes: Holes) -> Sky {
+pub fn Sky.around(m: Mesh, tri: [u64], through: [bool], holes: Holes) -> Sky { Sky.by(m, tri, through, holes, SKY * 2) }
+
+/// The same with only `many` directions, a multiple of four.
+@overflow(wrap) pub fn Sky.by(m: Mesh, tri: [u64], through: [bool], holes: Holes, many: u64) -> Sky {
     let low = v3(1.0e30, 1.0e30, 1.0e30)
     let high = v3(-1.0e30, -1.0e30, -1.0e30)
     for v in 0..m.verts() {
@@ -174,7 +177,6 @@ pub fn Sky.push(mut s: Sky, m: Shade, weight: f64) {
     }
     let mid = low.add(high).mul(0.5)
     let reach = greater(high.sub(low).length() / 2.0, 1.0e-6)
-    let many = SKY * 2
     let s = Sky.new(many)
     let at = Vec.filled<Landed>(m.verts(), Landed { p: v3(0.0, 0.0, 0.0), x: 0i32, y: 0i32 })
     let casts = [!t for t in through]

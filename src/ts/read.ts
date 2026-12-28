@@ -234,6 +234,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
     const pbr = m.pbrMetallicRoughness ?? {};
     const strength = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1;
     const base = pbr.baseColorFactor ?? [1, 1, 1, 1];
+    const open = m.occlusionTexture;
     return store({
       name: m.name ?? "",
       base: base.slice(0, 3) as [number, number, number],
@@ -246,6 +247,8 @@ function unpack(file: Uint8Array, still: boolean, stance: Stance = {}): Model {
       ...texture(pbr.baseColorTexture, "image"),
       ...texture(m.normalTexture, "bumps"),
       ...texture(pbr.metallicRoughnessTexture, "finish"),
+      // How open each place is lies in the same picture, in red, or it is left out.
+      ...(open && open.index === pbr.metallicRoughnessTexture?.index && (open.strength ?? 1) === 1 ? { shaded: true } : {}),
       ...texture(m.emissiveTexture, "shine"),
     });
   });

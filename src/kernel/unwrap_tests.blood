@@ -187,3 +187,24 @@ test "blended pixels are as open as when each is asked" {
     for i in 0..sheet.pixels.len() { sum = sum + (lesser(true_ones[i].to_f64(), 1.0) - sheet.at(i).open).abs() }
     assert sum / sheet.pixels.len().to_f64() < 0.03
 }
+
+test "a wall buried close behind the face of a stone doesn't make that face an edge" {
+    let edges = [0.0f64; 2]
+    for k in 0..2u64 {
+        let m = box(1.0, 1.0, 1.0)
+        if k == 1 {
+            // Its front lies 0.03 behind that of the stone, and it is as wide as the stone but for a hair.
+            let wall = box(0.98, 0.98, 0.5)
+            let from = m.verts()
+            for v in 0..wall.verts() { m.vert(wall.at(v).add(v3(0.0, 0.0, 0.22))) }
+            for f in 0..wall.faces() { m.face([wall.corners[c] + from for c in wall.starts[f]..wall.starts[f + 1]]) }
+        }
+        let sheet = Sheet.of(m, 128, 0.06, false, ALL_OF_IT, [], Cards.none())
+        for i in 0..sheet.pixels.len() {
+            let u = sheet.at(i)
+            if u.p.z > 0.499 && u.p.x.abs() < 0.35 && u.p.y.abs() < 0.35 { edges[k] = greater(edges[k], u.edge) }
+        }
+    }
+    assert edges[0] < 0.02
+    assert edges[1] < 0.02
+}

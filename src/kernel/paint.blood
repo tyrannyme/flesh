@@ -54,7 +54,7 @@ pub fn Tones.new() -> Tones {
 struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, owns: Vec<Own>, own: Vec<u64>, bends: Vec<Joint>, use: Use, tones: Tones }
 
 /// From 0 to 1 as a byte, in steps of a fiftieth, which nobody sees and which pack to half the size.
-@overflow(wrap) @inline(always) priv fn fiftieth(x: f64) -> u8 { (((std.f64.clamp(x, 0.0, 1.0) * 50.0 + 0.5).to_u32() * 510u32 + 50u32) / 100u32).to_u8() }
+@overflow(wrap) @inline(always) pub fn fiftieth(x: f64) -> u8 { (((std.f64.clamp(x, 0.0, 1.0) * 50.0 + 0.5).to_u32() * 510u32 + 50u32) / 100u32).to_u8() }
 
 /// Paints covered pixel `i`. Its colour and glow are light, all else a number from 0 to 1.
 @overflow(wrap) @inline(always) priv fn Easel.keep(mut e: Easel, sh: Sheet, i: u64, of: u64, open: f64, color: V3, rough: f32, metal: f32, glow: V3) {
@@ -252,6 +252,9 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, o
         let bumps = r.count()
         stuff.push(Stuff { id: id, full: full, rough: rough, metal: metal, glow: glow, glass: glass, kind: kind, image: move image, finish: move finish, shine: move shine, bumps: bumps, high: r.nums(bumps * bumps) })
     }
+    // How open some pose leaves each pixel, if the model moves.
+    let told = r.count()
+    let opened = r.bytes(told * told)
     // Cards beside it that keep their own pictures, and stand in its light.
     let cutters = Cutters.read(mut r)
     let m = r.mesh()
@@ -259,6 +262,7 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, o
     let sheet = Sheet.of(m, size, reach, false, ALL_OF_IT, clear, cards)
     out.i.push(sheet.crowd.to_i32())
     if sheet.crowd > 0 { return }
+    if told == size { sheet.lighten(opened) }
     // Which of the materials each face is.
     let nth = Vec.filled<u8>(most + 1, 0u8)
     for k in 0..stuff.len() { nth[stuff[k].id] = k.to_u8() }
@@ -307,6 +311,14 @@ struct Easel { canvas: Canvas, inks: Vec<f32>, stuff: Vec<Stuff>, of: Vec<u8>, o
     out.mesh(sheet.mesh)
     for s in e.stuff { for x in [s.full.x, s.full.y, s.full.z] { out.f.push(x) } }
     e.canvas.give(mut out) { (y: u64, _done: [u8], mut across: [f64], mut down: [f64]) -> () => sheet.apart(y, mut across, mut down) }
+}
+
+/// Takes over how open each pixel gets where that is more than it is. The bytes come in steps of a fiftieth.
+@overflow(wrap) @inline(never) priv fn Sheet.lighten(mut sh: Sheet, opened: [u8]) {
+    for i in 0..sh.pixels.len() {
+        let got = opened[sh.pixels[i].to_u64()].to_f64().to_f32() / 255.0f32
+        if got > sh.open[i] + 0.02f32 { sh.open[i] = got }
+    }
 }
 
 @overflow(wrap) @inline(never) priv fn painted_row(seen: [u32], mut done: [u8], from: u64, to: u64) { for k in from..to { done[k] = if seen[k] != 0u32 { 1u8 } else { 0u8 } } }

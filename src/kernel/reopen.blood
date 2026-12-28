@@ -1,0 +1,144 @@
+namespace flesh
+
+// Shade that moves away. A finish says how open each place is while the model stands as it was made: under a folded wing or a shut lid that
+// is not at all, and so it stays in a game once the wing is up. Here a finish learns how open each place gets in some poses of the model.
+// What is dark in all of them stays dark.
+
+/// So many poses are felt in full, those that open the most.
+const FELT_POSES: u64 = 3
+/// How much more open a place must get to count.
+const MORE_OPEN: f64 = 0.06
+/// So many directions of light tell which poses open something.
+const FEW: u64 = 20
+
+/// Takes how large the picture is, how many materials light passes, and how many have this picture; both lists; how many poses. Then how
+/// open each pixel is, as bytes. Then the model as it was made, with its places in the picture, and as numbers where its
+/// points are in each pose. Gives whether anything opens, and then those bytes again.
+@overflow(wrap) pub fn reopen(mut r: Reader, mut out: Block) {
+    let size = r.count()
+    let (passes, wears, poses) = (r.count(), r.count(), r.count())
+    let clear = [r.count() for _k in 0..passes]
+    let ours = [r.count() for _k in 0..wears]
+    let red = r.bytes(size * size)
+    let m = r.mesh()
+    let tri = m.triangles()
+    let owner = m.owners()
+    let count = tri.len() / 3
+    let through = Vec.filled<bool>(count, false)
+    let mine = Vec.filled<bool>(count, false)
+    if m.find(MATERIAL) is .Some(l) {
+        for t in 0..count {
+            let made = m.layers[l].data[owner[tri[t * 3]]].to_u64()
+            for c in clear { if made == c { through[t] = true } }
+            for c in ours { if made == c { mine[t] = true } }
+        }
+    }
+    let off = m.across() * 0.006
+    let place = [Laid { u: p.x * size.to_f64(), v: (1.0 - p.y) * size.to_f64() } for p in spread_out(m, UV, owner, v3(0.0, 0.0, 0.0))]
+    // Four places on every triangle tell which poses open something, and where.
+    let first = open_at_four(m, tri, mine, through, off)
+    let best = first.clone()
+    let all = Vec.with_capacity<Vec<f32>>(poses)
+    let stands = Vec.with_capacity<Mesh>(poses)
+    for _p in 0..poses {
+        let posed = Mesh { co: r.nums(m.co.len()), starts: m.starts.clone(), corners: m.corners.clone(), layers: [l.clone() for l in m.layers if l.id == SHARP] }
+        all.push(open_at_four(posed, tri, mine, through, off))
+        stands.push(move posed)
+    }
+    let areas = [m.corner(tri[t * 3 + 1]).sub(m.corner(tri[t * 3])).cross(m.corner(tri[t * 3 + 2]).sub(m.corner(tri[t * 3]))).length() for t in 0..count]
+    let changed = false
+    for _round in 0..std.num.min(FELT_POSES, poses) {
+        let (most, which) = (0.0f64, NONE)
+        for p in 0..poses {
+            let sum = 0.0f64
+            for k in 0..best.len() {
+                let more = (all[p][k] - best[k]).to_f64()
+                if more > MORE_OPEN { sum = sum + more * areas[k / 4] }
+            }
+            if sum > most {
+                most = sum
+                which = p
+            }
+        }
+        if which == NONE { break }
+        changed = true
+        let feel = Vec.filled<bool>(count, false)
+        for k in 0..best.len() {
+            if (all[which][k] - first[k]).to_f64() > MORE_OPEN { feel[k / 4] = true }
+            best[k] = std.f32.max(best[k], all[which][k])
+        }
+        // And what touches those, so the edge of what is felt lies where nothing changes.
+        let near = Vec.filled<bool>(m.verts(), false)
+        for t in 0..count { if feel[t] { for k in 0..3u64 { near[m.corners[tri[t * 3 + k]]] = true } } }
+        for t in 0..count { if mine[t] { for k in 0..3u64 { if near[m.corners[tri[t * 3 + k]]] { feel[t] = true } } } }
+        reopen_in(stands[which], tri, through, feel, place, size, off, mut red)
+    }
+    out.i.push(if changed { 1 } else { 0 })
+    if !changed { return }
+    out.b.push_bytes(red)
+}
+
+/// How open a model is in the middle of each triangle and near its three corners, where `mine` says that it counts: 1 elsewhere.
+@overflow(wrap) priv fn open_at_four(m: Mesh, tri: [u64], mine: [bool], through: [bool], off: f64) -> Vec<f32> {
+    let sky = Sky.by(m, tri, through, Holes.none(), FEW)
+    let normals = m.corner_normals()
+    let asks = Asks.new(v3(0.0, 0.0, 0.0), off)
+    for t in 0..mine.len() {
+        if !mine[t] { continue }
+        let p = three(m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+        let n = three(normals[tri[t * 3]], normals[tri[t * 3 + 1]], normals[tri[t * 3 + 2]])
+        for (s, q) in [(0.3333f64, 0.3333f64), (0.1f64, 0.1f64), (0.8f64, 0.1f64), (0.1f64, 0.8f64)] { asks.push(p.at(s, q), n.at(s, q).unit()) }
+    }
+    let got = sky.each(asks, off)
+    let out = Vec.filled<f32>(mine.len() * 4, 1.0f32)
+    let at = 0u64
+    for t in 0..mine.len() {
+        if !mine[t] { continue }
+        for k in 0..4u64 { out[t * 4 + k] = std.f32.min(got[at + k], 1.0f32) }
+        at += 4
+    }
+    out
+}
+
+/// Lightens the pixels of the triangles that `feel` names to how open they are in this pose, where that is more than the picture says.
+@overflow(wrap) priv fn reopen_in(m: Mesh, tri: [u64], through: [bool], feel: [bool], place: [Laid], size: u64, off: f64, mut red: [u8]) {
+    let sky = Sky.around(m, tri, through, Holes.none())
+    let normals = m.corner_normals()
+    let asks = Asks.new(v3(0.0, 0.0, 0.0), off)
+    let pixels = Vec.new<u32>()
+    for t in 0..feel.len() {
+        if feel[t] { ask_under(m, normals, tri, t, place, size, red, mut asks, mut pixels) }
+        if pixels.len() < 65536 && t + 1 < feel.len() { continue }
+        let open = sky.each(asks, off)
+        for k in 0..pixels.len() {
+            let at = pixels[k].to_u64()
+            red[at] = std.num.max(red[at], fiftieth(std.f32.min(open[k], 1.0f32).to_f64()))
+        }
+        asks.clear()
+        pixels.clear()
+    }
+}
+
+/// Asks about every pixel under triangle `t` that is not open yet.
+@overflow(wrap) @inline(never) priv fn ask_under(m: Mesh, normals: [V3], tri: [u64], t: u64, place: [Laid], size: u64, red: [u8], mut asks: Asks, mut pixels: Vec<u32>) {
+    let (pa, pb, pc) = (place[tri[t * 3]], place[tri[t * 3 + 1]], place[tri[t * 3 + 2]])
+    if ((pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u)).abs() < 1.0e-12 { return }
+    let edge = size.to_f64()
+    let x0 = std.f64.clamp(std.f64.floor(lesser(pa.u, lesser(pb.u, pc.u))), 0.0, edge).to_u64()
+    let x1 = std.f64.clamp(std.f64.ceil(greater(pa.u, greater(pb.u, pc.u))), 0.0, edge).to_u64()
+    let y0 = std.f64.clamp(std.f64.floor(lesser(pa.v, lesser(pb.v, pc.v))), 0.0, edge).to_u64()
+    let y1 = std.f64.clamp(std.f64.ceil(greater(pa.v, greater(pb.v, pc.v))), 0.0, edge).to_u64()
+    let l = lies_of(place, tri, t)
+    let p = three(m.corner(tri[t * 3]), m.corner(tri[t * 3 + 1]), m.corner(tri[t * 3 + 2]))
+    let n = three(normals[tri[t * 3]], normals[tri[t * 3 + 1]], normals[tri[t * 3 + 2]])
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let k = y * size + x
+            if red[k] > 250u8 { continue }
+            let (s, q) = l.at(x, y)
+            if s < -1.0e-5 || q < -1.0e-5 || s + q > 1.00001 { continue }
+            asks.push(p.at(s, q), n.at(s, q).unit())
+            pixels.push(k.to_u32())
+        }
+    }
+}

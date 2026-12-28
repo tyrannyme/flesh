@@ -160,7 +160,7 @@ namespace flesh
 }
 
 /// What a line from `p` meets up to `reach`: the piece, how far, and whether that surface looks back at `p`.
-@overflow(wrap) priv fn crossings(m: Mesh, tri: [u64], tree: Boxes, part: [u64], p: V3, d: V3, reach: f64, mut found: Vec<u64>, mut hits: Vec<(u64, f64, bool)>) {
+@overflow(wrap) pub fn crossings(m: Mesh, tri: [u64], tree: Boxes, part: [u64], p: V3, d: V3, reach: f64, mut found: Vec<u64>, mut hits: Vec<(u64, f64, bool)>) {
     hits.clear()
     // Slightly off, so that it runs along no edge.
     let w = d.add(v3(0.000371, 0.000613, 0.000529)).unit()
@@ -187,7 +187,7 @@ priv fn within_flesh(hits: [(u64, f64, bool)], own: u64, b: u64) -> f64 {
     best
 }
 
-priv fn tree_of(m: Mesh, tri: [u64], part: [u64]) -> Boxes {
+pub fn tree_of(m: Mesh, tri: [u64], part: [u64]) -> Boxes {
     let low = Vec.with_capacity<V3>(tri.len() / 3)
     let high = Vec.with_capacity<V3>(tri.len() / 3)
     for t in 0..(tri.len() / 3) {

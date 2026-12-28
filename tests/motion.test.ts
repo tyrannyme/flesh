@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { glb, type Part } from "../src/ts/glb.ts";
-import { load, NORMAL, WEIGHT } from "../src/ts/kernel.ts";
+import { load, MATERIAL, NORMAL, UV, WEIGHT } from "../src/ts/kernel.ts";
 import { moving, type Moving } from "../src/ts/motion.ts";
-import { ball, box, join, rod, tube, type Point, type Shape } from "../src/ts/shape.ts";
+import { ball, box, join, materials, rod, tube, type Point, type Shape } from "../src/ts/shape.ts";
 import { morphs, read } from "../src/ts/read.ts";
 import { strays } from "../src/ts/check.ts";
 import { finish } from "../src/ts/finish.ts";
+import { unpng } from "../src/ts/png.ts";
 import { person, reach } from "../src/ts/person.ts";
 import { socket } from "../src/ts/socket.ts";
 import { sockets } from "../src/ts/check.ts";
@@ -225,4 +226,33 @@ test("one walk fits two people: their feet stay where the clip puts them, and th
   }
   assert.throws(() => reach(person(1.7), "LeftFoot", [0, 0, 1]), /LeftFoot can't get to \[0, 0, 1\].*the limb is .* long/);
   assert.throws(() => moving({ a: box(1, 1, 1), s: socket([0, 0, 0]).follow("tail") }), /s follows "tail", which is no part/);
+});
+
+test("what a lid covers only while it is shut is light once it is open, and what stays covered stays dark", () => {
+  const chest = join(box(0.6, 0.02, 0.4), box(0.6, 0.3, 0.02).at(0, 0.15, 0.19), box(0.6, 0.3, 0.02).at(0, 0.15, -0.19), box(0.02, 0.3, 0.4).at(0.29, 0.15, 0), box(0.02, 0.3, 0.4).at(-0.29, 0.15, 0));
+  const lid = box(0.6, 0.02, 0.4).at(0, 0.31, 0).pivot(0, 0.3, -0.2);
+  const model = finish({ chest: chest.color("#8a5a34"), lid: lid.color("#8a5a34") }, 0.3, { size: 256 });
+  /** How open the inside of the bottom is on average, by the picture, from 0 to 1. */
+  const inside = (parts: Part[]) => {
+    const { mesh } = parts.find((p) => p.name === "chest")!.shape!;
+    const of = (id: number) => mesh.layers.find((l) => l.id === id)!.data;
+    const made = materials[of(MATERIAL)[0]!]!;
+    assert.ok(made.shaded);
+    const { width, rgba } = unpng(made.finish!.png);
+    const seen: number[] = [];
+    for (let f = 0; f + 1 < mesh.starts.length; f++) {
+      const all = Array.from({ length: mesh.starts[f + 1]! - mesh.starts[f]! }, (_, k) => mesh.starts[f]! + k);
+      if (!all.every((c) => Math.abs(mesh.co[mesh.corners[c]! * 3 + 1]! - 0.01) < 1e-6)) continue;
+      const [u, v] = [0, 1].map((k) => all.reduce((n, c) => n + of(UV)[c * 2 + k]!, 0) / all.length) as [number, number];
+      seen.push(rgba[(Math.floor((1 - v) * width) * width + Math.floor(u * width)) * 4]! / 255);
+    }
+    assert.ok(seen.length);
+    return Math.max(...seen);
+  };
+  const turn = (by: number) => moving(model, { clips: { move: { lid: { 0: {}, 1: { turn: [by, 0, 0] } } } } });
+  const [open, shut] = [turn(-110), turn(-0.5)];
+  assert.ok(inside(shut.still) < 0.1, `${inside(shut.still)}`);
+  assert.ok(inside(open.still) > 0.3, `${inside(open.still)}`);
+  // The same in the file, whose reader takes over how open each place is.
+  assert.ok(inside(read(file(open))) > 0.3);
 });

@@ -30,7 +30,7 @@ export const MORPH = 9;
 /** On faces: which object of a finished file each belongs to. */
 export const OBJECT = 10;
 
-export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22, unwrap: 23, judge: 24, worn: 25, finish: 26, drape: 27, feet: 28, follow: 43, remesh: 44, relax: 45, simplify: 46, subdivide: 48, crossing: 49, facts: 50, flush: 51, png: 52, unpng: 53, thin: 54, handOver: 55, pierced: 56, card: 57, crown: 58, lit: 59, led: 60, blend: 61 } as const;
+export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22, unwrap: 23, judge: 24, worn: 25, finish: 26, drape: 27, feet: 28, follow: 43, remesh: 44, relax: 45, simplify: 46, subdivide: 48, crossing: 49, facts: 50, flush: 51, png: 52, unpng: 53, thin: 54, handOver: 55, pierced: 56, card: 57, crown: 58, lit: 59, led: 60, blend: 61, reopen: 62 } as const;
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -120,9 +120,9 @@ export function withBytes(ints: readonly number[], bytes: Uint8Array): Int32Arra
   return all;
 }
 
-/** Runs one operation. Meshes go after the plain numbers. */
-export function call(what: number, floats: ArrayLike<number>, ints: ArrayLike<number>, meshes: Mesh[] = []): Reply {
-  let fn = floats.length;
+/** Runs one operation. Meshes go after the plain numbers, and `more` numbers after the meshes. */
+export function call(what: number, floats: ArrayLike<number>, ints: ArrayLike<number>, meshes: Mesh[] = [], more: Float64Array[] = []): Reply {
+  let fn = floats.length + more.reduce((n, x) => n + x.length, 0);
   let inn = ints.length;
   for (const m of meshes) {
     fn += m.co.length;
@@ -152,6 +152,10 @@ export function call(what: number, floats: ArrayLike<number>, ints: ArrayLike<nu
       f.set(l.data, fat);
       fat += l.data.length;
     }
+  }
+  for (const x of more) {
+    f.set(x, fat);
+    fat += x.length;
   }
   answer = undefined;
   refusal = "";

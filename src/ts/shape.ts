@@ -1,7 +1,7 @@
 import type { Parts } from "./finish.ts";
 import { opaque, pixelsOf, png, thin, unpng, type Pixels } from "./png.ts";
 import { Socket } from "./socket.ts";
-import { call, COLOR, CREASE, MATERIAL, maths, MORPH, NORMAL, op, UV, type Layer, type Mesh, type Reply } from "./kernel.ts";
+import { call, COLOR, CREASE, MATERIAL, maths, MORPH, NORMAL, op, SHARP, UV, withBytes, type Layer, type Mesh, type Reply } from "./kernel.ts";
 
 export type Point = readonly [x: number, y: number, z: number];
 export type Flat = readonly [x: number, y: number];
@@ -223,7 +223,11 @@ function layerOf(kind: Carried, name: string): number {
 }
 
 /** How much wear, in a picture of which size, and how large the model is and where it stands. */
-interface Use { amount: number; size?: number; larger?: boolean; seed: number; big: number; low: number; tall: number; cards?: Shape }
+interface Use { amount: number; size?: number; larger?: boolean; seed: number; big: number; low: number; tall: number; cards?: Shape;
+  /** How open each pixel gets in some pose, where that is more than as it was made. */
+  opened?: Uint8Array }
+/** What each finish was put on, to do it again when it is known how the model moves. */
+const again = new WeakMap<Texture, { shape: Shape; use: Use; had: Float64Array }>();
 /** What `finish` does to all parts at once. Scripts say `finish`. */
 export let aged: (shape: Shape, use: Use) => Shape;
 /** Cards with the shade of where they hang, among each other and the rest of the model. `finish` asks for it. */
@@ -1085,7 +1089,7 @@ export class Shape {
     // Every corner's colour written down, on the materials as they were.
     const { mesh: inked } = this.#paint((_, c) => c);
     const layers = [...inked.layers.filter((l) => l.id !== MATERIAL), ...this.mesh.layers.filter((l) => l.id === MATERIAL)];
-    ints.push(cards ? cutters(cards) : [0]);
+    ints.push(use.opened ? withBytes([size], use.opened) : [0], cards ? cutters(cards) : [0]);
     const r = call(op.worn, flatten(Float64Array, floats), flatten(Int32Array, ints), [{ ...inked, layers }, ...(cards ? [cards.mesh] : [])]);
     const pieces = r.int();
     // The script didn't ask for this size, so take a larger one.
@@ -1093,7 +1097,11 @@ export class Shape {
     if (pieces) throw crowded("finish", pieces, size);
     const mesh = r.mesh();
     const base = new Map([...old.keys()].map((k) => [k, [r.num(), r.num(), r.num()] as [number, number, number]]));
-    return this.#hung(mesh, r, size, base, Math.max(1, ...[...old.keys()].flatMap((k) => materials[k]!.glow)), { done: true });
+    const made = this.#hung(mesh, r, size, base, Math.max(1, ...[...old.keys()].flatMap((k) => materials[k]!.glow)), { done: true });
+    const had = made.mesh.layers.find((l) => l.id === MATERIAL)!.data;
+    const { finish } = materials[had[0]!]!;
+    if (finish) again.set(finish, { shape: this, use: { ...use, size }, had });
+    return made;
   }
 
   /** A colour chosen for each whole face, from its middle and the way it looks. Return nothing to leave the colour there. */
@@ -1315,6 +1323,39 @@ function tinted(mesh: Mesh, change: (x: number, base: number) => number): Mesh {
 /** The same change to every part, in groups within groups too. */
 export const each = <T extends Parts>(parts: T, change: (shape: Shape, name: string) => Shape): T =>
   Object.fromEntries(Object.entries(parts).map(([name, part]) => [name, part instanceof Shape ? change(part, name) : part instanceof Socket ? part : each(part, change)])) as T;
+
+/** Finishes a model again where it opens when it moves: `shapes` as they were made, and the same ones in each pose. What a wing covers
+ * only while it is folded is then not black under it in a game. Gives the new number of every material that changes. */
+export function reopened(shapes: Shape[], poses: () => Shape[][]): Map<number, number> {
+  const out = new Map<number, number>();
+  const made = (s: Shape) => s.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [];
+  const used = new Set(shapes.flatMap((s) => [...new Set(made(s))]));
+  const finishes = new Map<Texture, number[]>();
+  for (const k of used) {
+    const { finish, shaded } = materials[k]!;
+    if (finish && shaded && again.has(finish)) finishes.set(finish, [...(finishes.get(finish) ?? []), k]);
+  }
+  if (!finishes.size) return out;
+  const { mesh } = join(...shapes);
+  const still = { ...mesh, layers: mesh.layers.filter((l) => [UV, MATERIAL, SHARP].includes(l.id)) };
+  const stands = poses().map((all) => flatten(Float64Array, all.map((s) => s.mesh.co)));
+  const clear = [...used].filter((k) => materials[k]!.glass > 0);
+  for (const [finish, ours] of finishes) {
+    const { size, rgb } = painted.get(finish)!;
+    const red = new Uint8Array(size * size).map((_, k) => rgb[k * 3]!);
+    const r = call(op.reopen, [], withBytes([size, clear.length, ours.length, stands.length, ...clear, ...ours], red), [still], stands);
+    if (!r.int()) continue;
+    const { shape, use, had } = again.get(finish)!;
+    const now = made(aged(shape, { ...use, opened: r.bytes }));
+    for (const k of ours) {
+      const f = had.indexOf(k);
+      const { image, bumps, shine, finish: lighter } = materials[now[Math.max(f, 0)]!]!;
+      // One that the script changed since keeps the change.
+      out.set(k, f < 0 ? store({ ...materials[k]!, image, bumps, shine, finish: lighter }) : now[f]!);
+    }
+  }
+  return out;
+}
 
 /** What goes round in 7 to 11 sides is meant to be round, so its sides are shaded as one. With 6 or fewer they are flats, as a nut's. */
 const roundish = (shape: Shape, sides: number, folds?: Folds) => (folds && !folds.sharp ? shape.smooth(75) : sides > 6 && sides < 12 ? shape.smooth(Math.min(65, (1.3 * 360) / sides)) : shape);

@@ -118,6 +118,7 @@ const CROWN: i32 = 58
 const LIT: i32 = 59
 const LED: i32 = 60
 const BLENDED: i32 = 61
+const REOPEN: i32 = 62
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -189,6 +190,7 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         }
         WORN => worn(mut r, mut out)
         FINISH => finish(mut r, mut out)
+        REOPEN => reopen(mut r, mut out)
         DRAPE => {
             let place = r.point()
             let above = r.num()

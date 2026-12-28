@@ -2,10 +2,10 @@ import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong }
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, type Aim } from "./look.ts";
 import type { Part, Place } from "./glb.ts";
-import { call, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
+import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton, type Track } from "./rig.ts";
-import { carried, join, Shape, type Point } from "./shape.ts";
+import { carried, join, reopened, Shape, type Point } from "./shape.ts";
 import type { Parts } from "./finish.ts";
 import { Socket } from "./socket.ts";
 import { after, cross, degrees, dot, length, plus, spun, STILL, turned, undo, unit, type Turn } from "./spin.ts";
@@ -434,7 +434,23 @@ export function moving(model: Shape | Parts, { bones = {}, clips = {}, unnatural
   out.loose = [loose].flat();
   for (const name of out.loose) if (!shapes.has(name) && !groups.has(name)) throw new Error(`moving: loose names "${name}", which is no part. The parts are ${list([...shapes.keys(), ...groups])}.`);
   sound(out, joints, worn(shapes, held, joints), [{ says: unnatural }, ...Object.entries(clips).map(([clip, c]) => ({ clip, says: c.unnatural }))]);
+  uncover(out);
   return out;
+}
+
+/** So many moments of all clips together are looked at for what they open. */
+const OPENINGS = 12;
+
+/** A finish shaded the model as it was made. What only some pose covers is as light as in the pose that opens it most. */
+function uncover(model: Moving): void {
+  if (!model.clips.length) return;
+  const inside = (parts: Part[]): Part[] => parts.flatMap((p) => [...(p.shape ? [p] : []), ...inside(p.parts)]);
+  const each = Math.min(4, Math.max(1, Math.floor(OPENINGS / model.clips.length)));
+  const now = reopened(inside(model.still).map((p) => p.shape!), () =>
+    model.clips.flatMap(({ name }) => Array.from({ length: each }, (_, k) => inside(model.at(name, (model.long(name) * (k + 1)) / (each + (model.clips.find((c) => c.name === name)!.loop ? 1 : 0)))).map((p) => p.shape!))));
+  if (!now.size) return;
+  for (const p of [...inside(model.still), ...inside(model.parts)])
+    p.shape = new Shape({ ...p.shape!.mesh, layers: p.shape!.mesh.layers.map((l) => (l.id === MATERIAL ? { ...l, data: l.data.map((k) => now.get(k) ?? k) } : l)) }, p.shape!.origin);
 }
 
 /** Something declared as meant: for which bone, or all of them, and when. */
