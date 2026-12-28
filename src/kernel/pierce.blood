@@ -314,7 +314,7 @@ priv struct Belong { groups: u64, wears: [bool], of: Vec<Vec<u64>>, made: Vec<(u
     // Slightly off, so that it runs along no edge.
     let w = d.add(v3(0.000371, 0.000613, 0.000529)).unit()
     let end = p.add(w.mul(reach))
-    tree.touching(p.least(end), p.most(end), mut found)
+    tree.crossed(p, end, mut found)
     for t in found {
         let (det, at) = pass(m, tri, t, p, w)
         if det != 0.0 && at > reach * 1.0e-5 && at < reach { hits.push((part[t], at, det > 0.0)) }

@@ -1,0 +1,40 @@
+namespace flesh
+
+test "a way through a heap of triangles misses none that it goes through, and few others come along" {
+    let seed = 7u64
+    let next: Vec<f64> = []
+    for _k in 0..6000u64 {
+        seed = (seed * 48271) % 2147483647
+        next.push(seed.to_f64() / 2147483647.0)
+    }
+    let m = Mesh.empty()
+    for t in 0..400u64 {
+        let c = [v3(next[t * 9 + k * 3], next[t * 9 + k * 3 + 1], next[t * 9 + k * 3 + 2]) for k in 0..3u64]
+        // Small ones, all about.
+        let a = m.vert(c[0])
+        let b = m.vert(c[0].add(c[1].mul(0.1)))
+        let d = m.vert(c[0].add(c[2].mul(0.1)))
+        m.face([a, b, d])
+    }
+    let tri = m.triangles()
+    let tree = tree_of(m, tri, Vec.filled<u64>(400, NONE))
+    let (near, wide) = (Vec.new<u64>(), Vec.new<u64>())
+    let (some, many) = (0u64, 0u64)
+    for k in 0..200u64 {
+        let p = v3(next[4000 + k * 6], next[4001 + k * 6], next[4002 + k * 6])
+        let q = v3(next[4003 + k * 6], next[4004 + k * 6], next[4005 + k * 6])
+        // Also along an axis, where the box has no width.
+        if k % 5 == 0 { q = v3(q.x, p.y, p.z) }
+        tree.crossed(p, q, mut near)
+        tree.touching(p.least(q), p.most(q), mut wide)
+        some += near.len()
+        many += wide.len()
+        for t in wide {
+            let (det, far) = pass(m, tri, t, p, q.sub(p))
+            if det != 0.0 && far >= 0.0 && far <= 1.0 { assert near.contains(t) }
+        }
+        for t in near { assert wide.contains(t) }
+    }
+    assert some > 0
+    assert some * 3 < many
+}

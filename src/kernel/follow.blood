@@ -341,7 +341,7 @@ const STEEP: f64 = 1.25
 /// How far it is from `p` out through the skin, or 0 where there is none that way.
 @overflow(wrap) priv fn sideways(m: Mesh, tri: [u64], boxes: Boxes, p: V3, d: V3, size: f64, mut found: Vec<u64>) -> f64 {
     let end = p.add(d.mul(size * 1.01))
-    boxes.touching(p.least(end), p.most(end), mut found)
+    boxes.crossed(p, end, mut found)
     let best = 0.0f64
     for t in found {
         let (det, far) = pass(m, tri, t, p, d)
@@ -398,7 +398,7 @@ const STEEP: f64 = 1.25
     let e = size * 1.0e-6
     let d = q.sub(p).unit()
     let end = p.add(d.mul(size * 1.01))
-    boxes.touching(p.least(end), p.most(end), mut found)
+    boxes.crossed(p, end, mut found)
     let at = Vec.new<Pass>()
     let depth: i64 = 0
     for t in found {

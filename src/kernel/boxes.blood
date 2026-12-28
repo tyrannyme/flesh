@@ -206,6 +206,45 @@ pub fn Boxes.pairs(b: Boxes) -> Vec<Pair> {
     }
 }
 
+/// Every box that the way from `p` to `q` goes through, in the order of `touching`. The box around a slanting way is mostly beside it. Two
+/// boxes are apart if one of a few directions tells them apart (Gottschalk, Lin and Manocha, 1996), and a way is a box without width.
+@overflow(wrap) pub fn Boxes.crossed(b: Boxes, p: V3, q: V3, mut out: Vec<u64>) {
+    out.clear()
+    if b.nodes.len() == 0 { return }
+    let (low, high) = (p.least(q), p.most(q))
+    let all = b.nodes[0]
+    // A little wider, so that no rounding loses one.
+    let wide = (all.high.sub(all.low).length() + q.sub(p).length() + p.sub(all.low).length()) * 1.0e-9
+    let mid = p.add(q).mul(0.5)
+    let h = q.sub(p).mul(0.5)
+    let left: [u64; 72] = [0u64; 72]
+    let n = 1u64
+    while n > 0 {
+        n -= 1
+        let at = left[n]
+        let x = b.nodes[at]
+        if !meets(x.low, x.high, low, high) || !on_way(x.low, x.high, mid, h, wide) { continue }
+        if x.right == 0 {
+            for i in x.from..x.to {
+                let s = b.order[i]
+                if meets(b.low[s], b.high[s], low, high) && on_way(b.low[s], b.high[s], mid, h, wide) { out.push(s) }
+            }
+        } else {
+            left[n] = x.right
+            left[n + 1] = at + 1
+            n += 2
+        }
+    }
+}
+
+/// Whether the line along `h` through `mid` goes through a box, seen along each axis.
+@inline(always) priv fn on_way(low: V3, high: V3, mid: V3, h: V3, wide: f64) -> bool {
+    let e = high.sub(low).mul(0.5).add(v3(wide, wide, wide))
+    let t = mid.sub(low.add(high).mul(0.5))
+    let (x, y, z) = (h.x.abs(), h.y.abs(), h.z.abs())
+    (t.y * h.z - t.z * h.y).abs() <= e.y * z + e.z * y && (t.z * h.x - t.x * h.z).abs() <= e.x * z + e.z * x && (t.x * h.y - t.y * h.x).abs() <= e.x * y + e.y * x
+}
+
 /// The boxes that touch the one between `low` and `high`, but only those of parts whose own box holds `low`: a line that starts inside a
 /// part lies in its box there. `least` and `most` are the boxes of the parts.
 @overflow(wrap) pub fn Boxes.around(b: Boxes, low: V3, high: V3, least: [V3], most: [V3], mut out: Vec<u64>) {
