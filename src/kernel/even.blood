@@ -168,13 +168,11 @@ pub fn Weave.ring(w: Weave, fan: [u64], open: bool, mut out: Vec<u64>) {
 @overflow(wrap) pub fn Weave.cut_long(mut w: Weave) {
     let n = w.tri.len()
     let mid = Vec.filled<u64>(n, NONE)
-    let any = false
     for c in 0..n {
         let d = w.twin[c]
         if w.tri[c] == NONE || (d != NONE && d < c) { continue }
         let (a, b) = (w.tri[c], w.tri[on(c)])
         if w.at[a].sub(w.at[b]).length() <= w.goal(a, b) * 1.3333 { continue }
-        any = true
         mid[c] = w.at.len()
         if d != NONE { mid[d] = w.at.len() }
         w.at.push(w.at[a].add(w.at[b]).mul(0.5))

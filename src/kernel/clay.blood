@@ -387,7 +387,6 @@ const ALONG: f64 = 0.995
     let deep = Vec.new<f64>()
     let ups = Vec.new<V3>()
     // The nearest first.
-    let last = -1.0e300f64
     let left = 0u64
     for t in near { if t.far < r { left += 1 } }
     if left < 2 { return alone }
