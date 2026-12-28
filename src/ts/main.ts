@@ -172,7 +172,7 @@ try {
     else parts = stand(seconds);
   }
   // A pose is drawn over the ground the model stands on, so a foot that hangs in the air can be seen to.
-  const ground = values["--at"] === undefined ? undefined : standing(still);
+  const ground = values["--at"] === undefined ? undefined : standing(seen);
   if (strip || closes.length || ["--only", "--from", "--at"].some((v) => values[v] !== undefined)) {
     const named = (text: string, among: Part[]) => {
       const all = flat(among);

@@ -93,3 +93,18 @@ test("a model cannot depend on the time at which the script runs", () => {
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test("a packed pose stands on the same ground when its file is read back", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flesh-"));
+  try {
+    fs.writeFileSync(path.join(dir, "lift.ts"), 'import { box, moving } from "flesh";\nexport default moving({ board: box(1.1, 0.73, 0.15).stand() }, { clips: { lift: { board: { 0: {}, 1: { move: [0, 0.2, 0] } } } } });\n');
+    const draw = (...args: string[]) => {
+      const { status, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), ...args, "--at", "lift,0.5"], { cwd: dir, encoding: "utf8" });
+      assert.equal(status, 0, stderr);
+      return fs.readFileSync(path.join(dir, "lift-at.png"));
+    };
+    assert.ok(draw("lift.ts", "--packed").equals(draw("lift.glb")));
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
