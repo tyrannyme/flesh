@@ -4,8 +4,8 @@ import { length, plus } from "./spin.ts";
 import { join, type Point, type Shape } from "./shape.ts";
 
 type Named = { name: string; shape: Shape }[];
-/** What went into what, or out through what covered it, how far, at which of the moments, and where. */
-interface Deep { a: string; b: string; out: boolean; thigh: boolean; by: number; k: number; at: Point; tucked?: string }
+/** What went into what, or out through what covered it, how far, at which of the moments, and where. `bones` are those of the two. */
+interface Deep { a: string; b: string; out: boolean; thigh: boolean; by: number; k: number; at: Point; bones: readonly [string, string]; tucked?: string }
 
 /** Finds what goes through what while bones move a figure: gives the function that looks at the moments of a clip. */
 export function piercing(motion: Moving, rest: Named, size: number): (moments: Named[], tucks?: readonly string[]) => Deep[] {
@@ -89,9 +89,11 @@ export function piercing(motion: Moving, rest: Named, size: number): (moments: N
       const [a, b] = [`${g.part}${same ? ` at ${last(g.bone)}` : ""}`, same ? `itself at ${last(h.bone)}` : h.part];
       const out = i[k * 4] === 1;
       const tucked = out ? undefined : tuck(g, tucks) ?? tuck(h, tucks);
-      const key = [String(out), tucked ?? "", ...[g.part, h.part].sort()].join("\n");
+      // Of what comes out through a sleeve the worst says it all. What goes in is told for each two bones: each is a limb to move, or to tuck away.
+      const bones = [last(g.bone), last(h.bone)] as const;
+      const key = [String(out), tucked ?? "", ...(out ? [g.part, h.part] : [`${g.part}\t${bones[0]}`, `${h.part}\t${bones[1]}`]).sort()].join("\n");
       const by = f[k * 4]!;
-      if (by > (found.get(key)?.by ?? 0)) found.set(key, { a, b, out, thigh: under[i[k * 4 + 1]! * groups.length + i[k * 4 + 2]!] === 1, by, k: i[k * 4 + 3]!, at: [f[k * 4 + 1]!, f[k * 4 + 2]!, f[k * 4 + 3]!], ...(tucked !== undefined && { tucked }) });
+      if (by > (found.get(key)?.by ?? 0)) found.set(key, { a, b, out, thigh: under[i[k * 4 + 1]! * groups.length + i[k * 4 + 2]!] === 1, by, k: i[k * 4 + 3]!, at: [f[k * 4 + 1]!, f[k * 4 + 2]!, f[k * 4 + 3]!], bones, ...(tucked !== undefined && { tucked }) });
     }
     return [...found.values()].sort((x, y) => y.by - x.by);
   };

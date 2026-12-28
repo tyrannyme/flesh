@@ -6,7 +6,7 @@ import { glb } from "../src/ts/glb.ts";
 import { MATERIAL } from "../src/ts/kernel.ts";
 import { unpng } from "../src/ts/png.ts";
 import { askedOf, linear, materials as kinds, type Shape } from "../src/ts/shape.ts";
-import { check, kitOf } from "../src/ts/check.ts";
+import { check, sunkOf, type Sunk, kitOf } from "../src/ts/check.ts";
 import { pieces } from "../src/ts/picture.ts";
 import { explain } from "../src/ts/help.ts";
 import { partsOf } from "../src/ts/script.ts";
@@ -98,6 +98,23 @@ test("a kit whose floor lies too low hears about the floor, not about every wall
   assert.match(low[0]!, /^floor begins 0\.2 m below the ground.*\.up\(0\.2\)/);
   // What really hangs in the air is still said.
   assert.match(kit(-0.2, 0.5).join("\n"), /wall around .* hangs in the air/);
+});
+
+test("what goes into the ground on purpose is not told, and what goes deeper than it says is", () => {
+  const said = (parts: object, sunk: Sunk) => check(partsOf(parts, "m"), undefined, undefined, sunk).notes.filter((s) => s.includes("the ground"));
+  const post = (deep: number) => box(0.1, 1.5, 0.1).up(0.75 - deep);
+  assert.match(said({ post: post(0.3) }, 0).join(), /reaches 0\.3 m below the ground\. If it should, say how deep: export const sunk = 0\.3\.$/);
+  assert.deepEqual(said({ post: post(0.3) }, 0.3), []);
+  assert.deepEqual(said({ post: post(0.2) }, { post: 0.3 }), []);
+  assert.match(said({ post: post(0.3) }, 0.2).join(), /reaches 0\.1 m below the ground more than the 0\.2 m that sunk says/);
+  // Of parts that meet, and of a kit, each has its own depth.
+  assert.deepEqual(said({ post: post(0.3), rail: box(1, 0.1, 0.05).up(0.5) }, { post: 0.3 }), []);
+  assert.equal(said({ post: post(0.3), rail: box(1, 1, 0.05).up(0.4) }, { post: 0.3 }).length, 1);
+  const kit = { fence: post(0.3).left(1), stone: box(0.3, 0.3, 0.3).up(0.05), step: box(0.3, 0.3, 0.3).up(0.15).right(1) };
+  assert.deepEqual(said(kit, { fence: 0.3, stone: 0.1 }), []);
+  assert.deepEqual(said(kit, { fence: 0.3 }).map((s) => s.split(" ")[0]), ["stone"]);
+  assert.throws(() => sunkOf({ gate: 1 }, partsOf(kit, "m")), /no part named "gate"\. The parts are fence, stone, step/);
+  assert.throws(() => sunkOf(-1, partsOf(kit, "m")), /-1 is no depth/);
 });
 
 test("a kit is known by its pieces, whatever parts they hold, and each piece fills a picture of its own", () => {

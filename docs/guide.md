@@ -341,7 +341,8 @@ Walls, floors, corners, pipes, fences: pieces that a game puts together. Export 
   that point there. Its place in the row stays in the file, so set it to 0, 0, 0 when you use the piece.
 - Choose a grid, such as 1 m, and let pieces end exactly on it. Where two of them meet, both have the same flat cross-section, and what is
   repeated, such as tiles, is laid so that a joint falls there too.
-- Every piece stands on the ground, at y = 0, a floor tile too: `.pivot` keeps the height it is walked on.
+- Every piece stands on the ground, at y = 0, a floor tile too: `.pivot` keeps the height it is walked on. What goes into the ground on purpose, so that it doesn't float on a slope,
+  says how deep in metres: `export const sunk = { fence: 0.3, tree: 0.5 }`, or `export const sunk = 0.3` for the whole model, a kit or not. The run then tells only of what goes deeper.
 - Wear goes by the size of each piece. Look at two of them together before you trust the joint: a second script can import the shapes and set them side by side.
 
 `flesh guide wall` is one. The picture of a kit shows each piece from the front, and below that from the back.
@@ -733,6 +734,7 @@ export default moving(finish({ skin, brows, jumper, jacket, trousers, boots, eye
   ```
 - **Fewer bytes for the shapes:** `--packed`, alone or with `--web`, writes them as whole numbers, in a little over half the bytes. It needs a loader that knows glTF's extension `KHR_mesh_quantization`:
   three.js does, and one that doesn't must refuse the file. The mesh of a part then lies in a node without a name inside the part's own, so look for parts by node and not by mesh.
+- **The tool's name** is in the file as `asset.generator`. `--unsigned` leaves it out.
 - **No tangents.** Engines work them out when they load the file.
 - **Clips** by name. `loop: true` is in the clip's `extras` as `loop`, for glTF has no word of its own for it: read it there, or turn looping on in the engine.
 - **Places** made with `socket([x, y, z], [facing])` are empty nodes: export them under a name such as `socket_muzzle`, and `.follow("barrel")` hangs one on a part or a bone.

@@ -19,9 +19,9 @@ for (const flag of ["--only", "--at", "--from", "--beside"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
-const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed" && a !== "--dark");
+const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed" && a !== "--dark" && a !== "--unsigned");
 if (stray) {
-  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --dark, --psx, --facts and --version. For another view, --from front,left,above.`);
+  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --unsigned, --dark, --psx, --facts and --version. For another view, --from front,left,above.`);
   process.exit(1);
 }
 if (args.includes("--version")) {
@@ -56,6 +56,7 @@ if (!file || args.includes("--help")) {
   --web                write the model for a game that is downloaded: pictures at half their width, and no bumps where they hardly show.
                        A model seen up close says in its script what stays: export const web = { half: false, bumps: true }
   --packed             write shapes and turns in fewer bytes, for programs that know KHR_mesh_quantization
+  --unsigned           leave the word flesh out of the file, where the format has a place for the tool that wrote it
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
                        --at run+aim draws clips of two layers at once
                        with --close, --only or --from, the six moments show that part or that side
@@ -94,15 +95,15 @@ steady();
 try {
   if (!fs.existsSync(file)) throw new Error("There is no such file.");
   const done = /\.glb$/i.test(file);
-  const [light, packed] = [args.includes("--web"), args.includes("--packed")];
-  if (done && (light || packed)) throw new Error(`${light ? "--web" : "--packed"} says how the model of a script is written, and this one is finished. Build it from its script again.`);
-  const { name, parts: still, motion, web } = done ? { name: path.basename(file, path.extname(file)), parts: read(fs.readFileSync(file)), motion: undefined, web: {} } : await run(file);
-  const { bytes, triangles, smaller, flat: bare } = glb(name, motion?.parts ?? still, motion, { ...(light ? { web } : {}), packed });
+  const [light, packed, unsigned] = ["--web", "--packed", "--unsigned"].map((a) => args.includes(a));
+  if (done && (light || packed || unsigned)) throw new Error(`${light ? "--web" : packed ? "--packed" : "--unsigned"} says how the model of a script is written, and this one is finished. Build it from its script again.`);
+  const { name, parts: still, motion, web, sunk } = done ? { name: path.basename(file, path.extname(file)), parts: read(fs.readFileSync(file)), motion: undefined, web: {}, sunk: 0 } : await run(file);
+  const { bytes, triangles, smaller, flat: bare } = glb(name, motion?.parts ?? still, motion, { ...(light ? { web } : {}), packed, unsigned });
   // The pictures show what the file holds.
   const other = light || packed;
   const seen = other ? read(bytes) : still;
   const kit = kitOf(seen);
-  const { size, parts: list, notes, ideas } = check(still, motion?.handed || !!motion?.body || undefined, !!motion);
+  const { size, parts: list, notes, ideas } = check(still, motion?.handed || !!motion?.body || undefined, !!motion, sunk);
   const big = Math.max(...size);
   const [fog = "", sight = ""] = values["--psx"] === undefined ? [] : [/#\w+/.exec(values["--psx"])?.[0] ?? "#22302f", /(?:^|,)(\d+)$/.exec(values["--psx"])?.[1] ?? "30"];
   const room = fog ? foggy(fog) : args.includes("--dark") ? night(big) : {};

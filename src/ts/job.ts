@@ -1,6 +1,6 @@
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { format, inspect } from "node:util";
-import { check, sockets, flat, metres, strays, type Report } from "./check.ts";
+import { check, sunkOf, sockets, flat, metres, strays, type Report } from "./check.ts";
 import { glb, type Part } from "./glb.ts";
 import { explain } from "./help.ts";
 import { Moving } from "./motion.ts";
@@ -219,12 +219,12 @@ export async function job(what: Job): Promise<Done> {
   shut();
   for (const say of ["log", "info", "warn", "error", "debug", "dir", "table", "trace"] as const) console[say] = print;
   try {
-    const made = ((await import(`${own}script.ts`)) as { default?: unknown }).default;
+    const { default: made, sunk } = (await import(`${own}script.ts`)) as { default?: unknown; sunk?: unknown };
     const answer = { printed: printed(), modules: [...used].sort() };
     if (model) return answer;
     const parts: Part[] = partsOf(made, what.name);
     const { bytes } = made instanceof Moving ? glb(what.name, made.parts, made) : glb(what.name, parts);
-    const report = check(parts);
+    const report = check(parts, undefined, undefined, sunkOf(sunk, parts));
     if (made instanceof Moving) report.notes.push(...made.meant.map((m) => `Unnatural on purpose: ${m}`), ...made.notes, ...strays(made));
     return { ...answer, glb: bytes, report };
   } catch (thrown) {

@@ -54,6 +54,8 @@ export interface Meant {
   web?: Web;
   /** Whole numbers instead of floats, for programs that know KHR_mesh_quantization. */
   packed?: boolean;
+  /** Without the name of the tool that wrote it. */
+  unsigned?: boolean;
 }
 
 /** What a game reads about a clip that has no place of its own in the format. */
@@ -63,7 +65,7 @@ const said = ({ loop, speed, layer, extras: own }: Clip) => {
 };
 
 /** The finished model as a binary glTF file. `smaller` says which widths were halved, and `flat` which materials lost their bumps. */
-export function glb(name: string, given: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}, { web, packed = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
+export function glb(name: string, given: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}, { web, packed = false, unsigned = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
   const drawn = (ps: Part[]): Part[] => ps.map((p) => ({ ...p, ...(p.shape && { shape: lined(p.shape) }), parts: drawn(p.parts) }));
   const parts = drawn(given);
   const views: object[] = [];
@@ -294,7 +296,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
   if ([...used.keys()].some((k) => materials[k]!.unlit)) likes.push("KHR_materials_unlit");
   const needs = packed && meshes.length ? ["KHR_mesh_quantization"] : [];
   const json = {
-    asset: { version: "2.0", generator: "flesh" },
+    asset: { version: "2.0", ...(!unsigned && { generator: "flesh" }) },
     scene: 0,
     scenes: [{ name, nodes: roots }],
     nodes,

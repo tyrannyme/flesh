@@ -123,6 +123,11 @@ test("the command says what it made smaller, and draws what the file holds", () 
     assert.match(kept.stdout, /for the web: kept the width of all pictures and all bumps, as the script says/);
     assert.equal(width(), 1024);
     assert.doesNotMatch(flesh("ball.ts").stdout, /web/);
+    // The name of the tool is in the file, unless it is asked to stay out, and what a script says of the ground is heard.
+    assert.ok(fs.readFileSync(path.join(dir, "ball.glb")).includes("flesh"));
+    fs.writeFileSync(path.join(dir, "ball.ts"), 'import { ball } from "flesh";\nexport default ball(0.2).up(0.1);\nexport const sunk = 0.1;\n');
+    assert.doesNotMatch(flesh("ball.ts", "--unsigned").stdout, /ground/);
+    assert.ok(!fs.readFileSync(path.join(dir, "ball.glb")).includes("flesh"));
     assert.match(flesh("ball.glb", "--web").stderr, /this one is finished/);
   } finally {
     fs.rmSync(dir, { recursive: true });

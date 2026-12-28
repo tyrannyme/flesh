@@ -84,6 +84,17 @@ test("eyes look at a hand wherever it goes, jump there, and still blink", () => 
   assert.throws(() => moving({ b: box(1, 1, 1) }, { clips: { a: { look: [0, 0, 1] } } }), /has no eyes/);
 });
 
+test("all that goes into something in a clip is told in one line, with the words that say it is meant", () => {
+  const bones = { Body: { from: [0, 0, 0], to: [0, 1, 0] }, Head: { on: "Body", from: [0, 1, 0], to: [0, 1.5, 0] }, ...Object.fromEntries([1, 2, 3].map((k) => [`F${k}`, { on: "Body", from: [0.6, 0.6 + k * 0.25, 0], to: [0.6, 0.8 + k * 0.25, 0] }])) } as const;
+  const plates = [1, 2, 3].map((k) => box(0.3, 0.15, 0.1).at(0.6, 0.7 + k * 0.25, 0).follow(`F${k}`));
+  const model = (tucks: string[]) => moving({ owl: join(box(0.4, 1, 0.4).up(0.5).follow("Body"), box(0.3, 0.9, 0.3).up(1.35).follow("Head"), ...plates) }, { bones: bones as never, clips: { stand: { tucks, Head: { 0: {}, 0.5: { move: [0.42, 0, 0] }, 1: {} } } } });
+  const told = (tucks: string[]) => strays(model(tucks)).filter((s) => s.includes(" into "));
+  assert.equal(told([]).length, 1);
+  assert.match(told([])[0]!, /So do .*; .*tucks: \["F\d","F\d","F\d"\]\.$/);
+  assert.match(told(["F1", "F3"])[0]!, /tucks: \["(F2|Head)"\]\.$/);
+  assert.deepEqual(told(["F1", "F2", "F3"]), []);
+});
+
 test("an arm that goes through the body in a clip is told, and one that hangs beside it is not", () => {
   const bones = person(1.7);
   const along = Array.from({ length: 10 }, (_, k): Point => [0.12 + 0.06 * k, 1.36, 0]);

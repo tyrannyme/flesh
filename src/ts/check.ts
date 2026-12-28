@@ -207,8 +207,26 @@ function apart(all: { name: string; shape: Shape }[]): { part: string; from: str
   return out;
 }
 
+/** How far a model goes into the ground on purpose, in metres, or each of its parts: `export const sunk = { fence: 0.3 }`. */
+export type Sunk = number | { readonly [part: string]: number };
+
+/** Checks what a script exports as `sunk`. */
+export function sunkOf(said: unknown, parts: Part[]): Sunk {
+  if (said === undefined) return 0;
+  const wrong = (what: string) => new Error(`sunk: ${what} It says how many metres a model goes into the ground on purpose: export const sunk = 0.3, or for parts by name: export const sunk = { fence: 0.3 }.`);
+  const deep = (x: unknown, of = "") => {
+    if (typeof x !== "number" || !(x >= 0) || !Number.isFinite(x)) throw wrong(`${of}${JSON.stringify(x)} is no depth.`);
+  };
+  if (!said || typeof said !== "object") deep(said);
+  else for (const [name, x] of Object.entries(said)) {
+    if (!parts.some((p) => p.name === name)) throw wrong(`there is no part named "${name}". The parts are ${parts.map((p) => p.name).join(", ")}.`);
+    deep(x, `${name}: `);
+  }
+  return said as Sunk;
+}
+
 /** Measures a finished model, and names what looks like a mistake. */
-export function check(parts: Part[], handed = forms(parts).some(({ shape }) => handsIn(shape).length > 0), moves = false): Report {
+export function check(parts: Part[], handed = forms(parts).some(({ shape }) => handsIn(shape).length > 0), moves = false, sunk: Sunk = 0): Report {
   const all = forms(parts);
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
@@ -225,14 +243,25 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
   // The clear rim of a card may go below the ground: nobody sees it.
   const rim = all.some(({ shape }) => shape.bounds.low[1] === low[1] && shape.mesh.layers.find((l) => l.id === MATERIAL)?.data.some((k) => cutOut(materials[k]!)));
   const kit = kitOf(parts);
-  const begins = new Map((kit ?? []).map((p) => [p.name, Math.min(...flat([p]).map((q) => q.shape.bounds.low[1]))]));
+  const deep = (name: string) => (typeof sunk === "number" ? sunk : sunk[name] ?? 0);
+  // What goes as deep as it is said to stands on the ground.
+  const above = (y: number, name: string) => (y < 0 ? Math.min(0, y + deep(name)) : y);
+  const under = (p: Part) => Math.min(...forms([p]).map((q) => q.shape.bounds.low[1]));
+  const begins = new Map((kit ?? []).map((p) => [p.name, above(under(p), p.name)]));
+  const [least, lowest] = kit ? [low[1]!, ""] : parts.filter((p) => forms([p]).length).map((p) => [above(under(p), p.name), p.name] as const).reduce((a, b) => (b[0] < a[0] ? b : a), [Infinity, ""] as const);
+  const more = (name: string) => (deep(name) ? ` more than the ${metres(deep(name), big)} m that sunk says` : "");
   // Pieces of a kit at different heights: the one that is off is named, not all the others.
   const uneven = Math.max(...begins.values()) - Math.min(...begins.values()) > big * 0.002;
   if (uneven) {
     for (const [name, y] of begins)
       if (Math.abs(y) > big * 0.002)
-        notes.push(`${name} begins ${n(Math.abs(y))} ${y < 0 ? "below" : "above"} the ground, and each piece of a kit stands on it. ${y < 0 ? `Lift it: .up(${metres(-y, big)}).pivot(x, ${metres(-y, big)}, z) stands there and still turns and snaps at the height it had.` : "Put it down."}`);
-  } else if (Math.abs(low[1]!) > big * (rim ? 0.02 : 0.005)) notes.push(low[1]! < 0 ? `The model reaches ${n(-low[1]!)} below the ground.` : `The model floats ${n(low[1]!)} above the ground.`);
+        notes.push(`${name} begins ${n(Math.abs(y))} ${y < 0 ? "below" : "above"} the ground${y < 0 ? more(name) : ""}, and each piece of a kit stands on it. ${y < 0 ? `Lift it: .up(${metres(-y, big)}).pivot(x, ${metres(-y, big)}, z) stands there and still turns and snaps at the height it had.` : "Put it down."}`);
+  } else {
+    // All pieces of a kit begin at one height here.
+    const y = kit ? Math.min(...begins.values()) : least;
+    const which = kit ? "" : lowest;
+    if (Math.abs(y) > big * (rim ? 0.02 : 0.005)) notes.push(y < 0 ? `The model reaches ${n(-y)} below the ground${more(which)}.${deep(which) ? "" : " If it should, say how deep: export const sunk = " + Math.ceil(-y * 100) / 100 + "."}` : `The model floats ${n(y)} above the ground.`);
+  }
   for (const { shape } of all) {
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
@@ -371,11 +400,20 @@ export function strays(motion: Moving): string[] {
     const deep = through(moments, tucks);
     const idle = tucks.filter((t) => !deep.some((d) => d.tucked === t));
     if (idle.length) said.push(`In the clip ${name}, tucks names ${list(idle)}, and ${idle.length > 1 ? "they go" : "it goes"} into nothing. Leave ${idle.length > 1 ? "them" : "it"} out.`);
-    for (const { a, b, out, thigh, by, k, at } of deep.filter((d) => d.tucked === undefined).slice(0, 3)) {
-      const [when, where] = [+((long * k) / LOOKS).toFixed(2), at.map((x) => metres(x, size)).join(", ")];
-      said.push(out
-        ? `In the clip ${name}, ${a} comes ${n(by)} out through ${b} at ${when} s, around ${where}. ${thigh ? `Let ${b} go with the thighs too: name both their bones in its .follow([…]), beside its own. Or make it wider there.` : `Give both the same bones with .follow([…]), make ${a} slimmer there, or leave out what nobody sees.`}`
-        : `In the clip ${name}, ${a} goes ${n(by)} into ${b} at ${when} s, around ${where}. Hold the limb further off, or make one of them slimmer there. If it should be tucked away there, name its bone in the clip: tucks: ["…"].`);
+    const when = (k: number) => +((long * k) / LOOKS).toFixed(2);
+    const where = (at: Point) => at.map((x) => metres(x, size)).join(", ");
+    for (const { a, b, thigh, by, k, at } of deep.filter((d) => d.out).slice(0, 3))
+      said.push(`In the clip ${name}, ${a} comes ${n(by)} out through ${b} at ${when(k)} s, around ${where(at)}. ${thigh ? `Let ${b} go with the thighs too: name both their bones in its .follow([…]), beside its own. Or make it wider there.` : `Give both the same bones with .follow([…]), make ${a} slimmer there, or leave out what nobody sees.`}`);
+    // All that goes into something, in one line: who means it can then say so at once.
+    const [deepest, ...others] = deep.filter((d) => !d.out && d.tucked === undefined);
+    if (deepest) {
+      const all = [deepest, ...others];
+      // The bone of the two that goes into fewer things is the limb: of three plates against one head, the plates.
+      const times = (bone: string) => all.filter((d) => d.bones.includes(bone)).length;
+      const limbs = [...new Set(all.map(({ bones: [p, q] }) => (times(q) < times(p) ? q : p)))];
+      const { a, b, by, k, at } = deepest;
+      const more = others.length ? ` So ${others.length > 1 ? "do" : "does"} ${others.slice(0, 6).map((d) => `${d.a} into ${d.b}, ${n(d.by)} at ${when(d.k)} s`).join("; ")}${others.length > 6 ? `; and ${others.length - 6} more` : ""}.` : "";
+      said.push(`In the clip ${name}, ${a} goes ${n(by)} into ${b} at ${when(k)} s, around ${where(at)}.${more} Hold the limb further off, or make one of them slimmer there. If ${limbs.length > 1 ? "they" : "it"} should be tucked away there, say so in the clip: tucks: ${JSON.stringify(limbs)}.`);
     }
   }
   return said;
