@@ -104,3 +104,36 @@ test "an arm that goes through the wall of a hollow thing is told, and one that 
     assert together.i[1] == 1 && together.i[2] == 0 && together.i[5] == 3 && together.i[6] == 2
     assert (together.f[0] - together.f[4]).abs() < 1.0e-8
 }
+
+test "a long rod that goes through a body with both ends outside it is told, and one that passes before it is not" {
+    let m = lathe([0.0, 0.0, 0.2, 0.0, 0.2, 1.0, 0.0, 1.0], 24, false)
+    let body = m.verts()
+    // Two metres long, with no points but those at its ends, upright and beside the body.
+    beside(mut m, lathe([0.0, -1.0, 0.02, -1.0, 0.02, 1.0, 0.0, 1.0], 8, false), v3(0.6, 0.5, 0.0))
+    let of = [if v < body { 0u64 } else { 1 } for v in 0..m.verts()]
+    let across = m.co.clone()
+    let before = m.co.clone()
+    for v in body..m.verts() {
+        // Turned a quarter around Z, so that it lies across the middle of the body, or half a metre before it.
+        let (x, y) = (m.co[v * 3] - 0.6, m.co[v * 3 + 1] - 0.5)
+        across[v * 3] = 0.0 - y
+        across[v * 3 + 1] = x + 0.5
+        before[v * 3] = 0.0 - y
+        before[v * 3 + 1] = x + 0.5
+        before[v * 3 + 2] = m.co[v * 3 + 2] + 0.5
+    }
+    let out = Block.new()
+    probe_clip(m, across, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut out)
+    assert out.i.len() == 4 && out.i[0] == 0 && out.i[1] == 1 && out.i[2] == 0
+    assert out.f[0] > 0.15 && out.f[0] < 0.21
+    assert out.f[1].abs() < 0.02 && (out.f[2] - 0.5).abs() < 0.03
+    let none = Block.new()
+    probe_clip(m, before, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut none)
+    assert none.i.is_empty()
+    // A rod that ran through it from the start belongs there.
+    let start = m.clone()
+    start.co = across.clone()
+    let still = Block.new()
+    probe_clip(start, across, of, 2, [false, false, false, false], [false, true, true, false], 0.02, 0.05, mut still)
+    assert still.i.is_empty()
+}

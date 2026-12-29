@@ -20,6 +20,7 @@ Mend each `!` unless it is meant. Even a sound model needs a look.
 
 `flesh chair.ts --close seat` fills `chair-close.png` with the seat. Or give x, y, z and metres across, as in `--close 0.2,0.5,0,0.3`.
 Repeat `--close` for more views. `--only legs,seat` isolates those parts. `--from front,left,30` picks the views.
+`--triangles` draws the extra picture in grey clay with a line around every triangle, to see where they are spent.
 
 ## How it thinks
 

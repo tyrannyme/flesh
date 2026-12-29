@@ -46,6 +46,10 @@ test("the six moments of a clip can be looked at from near, from a side, and wit
     assert.match(look("--close", "post", "--close", "door", "--from", "front,right").stdout, /door-close.png {2}six moments of open, .* rows from the top: post from front; post from right; door from front; door from right/);
     assert.deepEqual(size("door-close.png"), [2880, 1920]);
     assert.match(look("--only", "handle").stderr, /There is no part named handle/);
+    assert.match(look("--triangles").stdout, /door-triangles.png {2}six moments of open/);
+    const alone = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), "door.glb", "--triangles", "--dark", "--close", "post"], { cwd: dir, encoding: "utf8" });
+    assert.match(alone.stdout, /door-triangles.png$/m, alone.stderr);
+    assert.deepEqual(size("door-triangles.png"), [1440, 720]);
   } finally {
     fs.rmSync(dir, { recursive: true });
   }

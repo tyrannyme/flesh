@@ -172,3 +172,18 @@ test("unused materials between two faces do not change their picture", () => {
   const first = four(pair("a", "b", 0), { size: 64 });
   assert.deepEqual(four(pair("c", "d", 20), { size: 64 }).rgb, first.rgb);
 });
+
+test("a line lies around every triangle, on grey clay whatever the model is made of", () => {
+  const red = box(1, 1, 0.1).of(material("glass", "#ff2010", { glass: 0.8, glow: "#ffffff" }));
+  const { rgb } = picture([{ name: "it", shape: red, parts: [] }], { size: 200, cameras: [{ at: [0, 0, 10], to: [0, 0, 0], wide: 0.12 }], bare: true, triangles: true });
+  const at = (x: number, y: number) => Array.from(rgb.subarray((y * 200 + x) * 3, (y * 200 + x) * 3 + 3));
+  // The front is two triangles: along one of its diagonals there is a line, and on both sides of it clay.
+  const dark = (x: number, y: number) => Math.min(...[-1, 0, 1].map((k) => at(x + k, y)[0]!)) < 90;
+  assert.notEqual(dark(70, 70), dark(70, 130));
+  for (const [x, y] of [[100, 60], [60, 100], [140, 100], [100, 140]] as const) {
+    const [r, g, b] = at(x, y) as [number, number, number];
+    assert.ok(r > 130 && r === g && g === b, `clay at ${x}, ${y}, not ${r}, ${g}, ${b}`);
+  }
+  // The outer edge has one too, half of it over the ground.
+  assert.ok([15, 16, 17].some((x) => at(x, 90)[0]! < 130));
+});

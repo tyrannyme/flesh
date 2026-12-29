@@ -1,3 +1,4 @@
+import { NAMES } from "./person.ts";
 import { between, gaps, standApart } from "./gaps.ts";
 import { cardNotes } from "./cards.ts";
 import { piercing } from "./pierce.ts";
@@ -15,12 +16,16 @@ export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[
 /** The same without the lines around them, to measure and judge. */
 const forms = (parts: Part[]) => flat(parts).flatMap(({ name, shape }) => (form(shape) ? [{ name, shape: form(shape)! }] : []));
 
-/** The named places of a model: what has a name and a place, and nothing in it. `bones` are the paths of what is no such place. */
-export const sockets = (parts: Part[], bones: readonly string[] = [], above = "", stands: Matrix = NOWHERE): { name: string; at: Point }[] =>
+/** The named places of a model: what has a name and a place, and nothing in it. `bones` are the paths of what is no such place.
+ * A finished figure of stiff parts keeps no list of its bones: there the names of `person` tell, once one of them is Hips. */
+export const sockets = (parts: Part[], bones: readonly string[] = []): { name: string; at: Point }[] =>
+  places(parts, named(parts, "Hips") ? [...bones, ...NAMES] : bones, "", NOWHERE);
+const named = (parts: Part[], name: string): boolean => parts.some((p) => p.name === name || named(p.parts, name));
+const places = (parts: Part[], bones: readonly string[], above: string, stands: Matrix): { name: string; at: Point }[] =>
   parts.flatMap((p) => {
     const path = above + p.name;
     const here = times(stands, placed(p.place ?? {}));
-    if (p.parts.length) return sockets(p.parts, bones, `${path}.`, here);
+    if (p.parts.length) return places(p.parts, bones, `${path}.`, here);
     return p.shape || bones.includes(path) || bones.includes(p.name) ? [] : [{ name: p.name, at: [here[3]!, here[7]!, here[11]!] as const }];
   });
 

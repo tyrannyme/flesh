@@ -37,6 +37,9 @@ const BONES: [name: Joint, on: string, to: Joint, rest: Turn][] = [
   ["LeftUpperLeg", "Hips", "LeftLowerLeg", DOWN], ["LeftLowerLeg", "LeftUpperLeg", "LeftFoot", DOWN], ["LeftFoot", "LeftLowerLeg", "LeftToes", AHEAD], ["LeftToes", "LeftFoot", "LeftToesTip", AHEAD],
 ];
 
+/** Their names, the right side too. */
+export const NAMES = new Set(["Root", ...BONES.flatMap(([name]) => [name, name.replace("Left", "Right")])]);
+
 /**
  * The bones of a person of this height, for `moving`: 22 of them, named as game engines name them, so a clip made for one figure
  * plays on another. The figure is made with its arms straight out to the sides, legs straight down, on the ground around the

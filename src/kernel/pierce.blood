@@ -144,6 +144,32 @@ priv fn Breaches.keep(mut b: Breaches, key: u64, by: f64, when: u64, at: V3) {
         }
         let cut = cuts(now, tri, tree, part, edges, own, whole, least_of, most_of, belong, mut found, mut hits, allows)
         if cut.is_empty() { continue }
+        // A staff may go through a body and have no point in it. Then the middle of what its edge has inside counts.
+        for c in cut {
+            let (u, v) = edges[c.edge]
+            let p = now.at(u)
+            let d = now.at(v).sub(p)
+            crossings(now, tri, tree, part, p, d, d.length(), mut found, mut hits)
+            let walls = [at for (b, at, _) in hits if b == c.b]
+            walls.sort_unstable_by { (x: f64, y: f64) -> std.Ordering => if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+            for i in 1..std.num.max(walls.len(), 1) {
+                let share = (walls[i - 1] + walls[i]) * 0.5 / d.length()
+                let middle = p.add(d.mul(share))
+                not[c.b] = false
+                let nearest_one = tree.nearest_but(corners, middle, least * 1.0e6, not)
+                not[c.b] = true
+                if nearest_one is .Some(hit) {
+                    if hit.far <= least || !holders(now, tri, tree, part, least_of, most_of, middle, mut found).contains(c.b) { continue }
+                    let end = if share < 0.5 { u } else { v }
+                    let to = of[m.corners[tri[hit.tri * 3]]]
+                    if !allows(of[end], to, false) { continue }
+                    let began_at = m.at(u).add(m.at(v).sub(m.at(u)).mul(share))
+                    let near = holders(m, tri, still, part, first_least, first_most, began_at, mut found).contains(c.b)
+                    for w in 0..3u64 { if m.corner(tri[hit.tri * 3 + w]).sub(began_at).length() < beside { near = true } }
+                    if !near { reports.keep((of[end] * groups + to) * 2, hit.far, k, middle) }
+                }
+            }
+        }
         if index.local.is_empty() { index = CutIndex.of(own, edges) }
         let from = 0u64
         while from < cut.len() {

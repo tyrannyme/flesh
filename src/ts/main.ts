@@ -19,9 +19,9 @@ for (const flag of ["--only", "--at", "--from", "--beside"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
-const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed" && a !== "--dark" && a !== "--unsigned");
+const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed" && a !== "--dark" && a !== "--unsigned" && a !== "--triangles");
 if (stray) {
-  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --unsigned, --dark, --psx, --facts and --version. For another view, --from front,left,above.`);
+  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --unsigned, --dark, --triangles, --psx, --facts and --version. For another view, --from front,left,above.`);
   process.exit(1);
 }
 if (args.includes("--version")) {
@@ -50,6 +50,7 @@ if (!file || args.includes("--help")) {
   --beside old.glb     also this model above that one, at one scale, and how far they are apart
   --only door,frame    also a picture of these parts alone, to see what the others hide
   --from front,left,30 the extra picture from these sides: front, back, left, right, above, below, or degrees around, where 90 is right
+  --triangles          the extra picture in grey clay, with a line around every triangle of the file
   --dark               the pictures in a dark room, with one hard shade and a pink and a blue edge of light, as a comic's night has them. Meant for ink and flat colours
   --psx                the pictures as a console of 1998 made them, few and hard pixels, and one more of the model in fog, near, further and far.
                        --psx "#22302f,30" says the fog's colour and how many metres one sees
@@ -86,7 +87,7 @@ if (args.includes("--facts")) {
 }
 const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
-const { coarse, foggy, inFog, moments, night, picture, pieces, within } = await import("./picture.ts");
+const { FOUR, coarse, foggy, inFog, moments, night, picture, pieces, within } = await import("./picture.ts");
 const { png } = await import("./png.ts");
 const { check, flat, kitOf, metres, sockets, standing, strays } = await import("./check.ts");
 const { open, read } = await import("./read.ts");
@@ -153,6 +154,7 @@ try {
     fs.writeFileSync(`${to}-fog.png`, png(one));
     drawn.push(`${to}-fog.png  in fog, seen from ${far.map((d) => metres(d)).join(", ")} m`);
   }
+  const mesh = args.includes("--triangles");
   let parts = seen;
   let strip: Part[][] | undefined;
   if (values["--at"] !== undefined) {
@@ -173,7 +175,7 @@ try {
   }
   // A pose is drawn over the ground the model stands on, so a foot that hangs in the air can be seen to.
   const ground = values["--at"] === undefined ? undefined : standing(seen);
-  if (strip || closes.length || ["--only", "--from", "--at"].some((v) => values[v] !== undefined)) {
+  if (strip || closes.length || mesh || ["--only", "--from", "--at"].some((v) => values[v] !== undefined)) {
     const named = (text: string, among: Part[]) => {
       const all = flat(among);
       return text.split(",").flatMap((n) => {
@@ -200,15 +202,16 @@ try {
       return sides[side] ?? [Math.sin(turn), 0.3, Math.cos(turn)];
     });
     // One row for each close-up. A clip has a row of moments for each side, too.
-    const how = { ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }), ...room };
+    // Thin lines need room, so there are two sides and not four.
+    const how = { ...(mesh ? { from: [FOUR[0]!, FOUR[2]!], size: 720, triangles: true } : {}), ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }), ...room };
     const rows = strip
-      ? (closes.length ? closes : [undefined]).flatMap((c) => (from ?? [undefined]).map((side) => moments(strip!.map(only), ground, 480, room, side, c === undefined ? undefined : strip!.map((now) => framed(c, now)))))
+      ? (closes.length ? closes : [undefined]).flatMap((c) => (from ?? [undefined]).map((side) => moments(strip!.map(only), ground, 480, mesh ? { ...room, triangles: true } : room, side, c === undefined ? undefined : strip!.map((now) => framed(c, now)))))
       : closes.length ? closes.map((c) => picture(only(parts), { ...how, frame: framed(c, parts) })) : [picture(only(parts), how)];
     const { width } = rows[0]!;
     const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
     rows.reduce((at, r) => (rgb.set(r.rgb, at), rgb.fill(255, at, at && at + width * 4 * 3), at + r.rgb.length), 0);
-    const extra = `${to}-${values["--at"] && !closes.length && !values["--only"] ? "at" : "close"}.png`;
-    fs.writeFileSync(extra, shown({ width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
+    const extra = `${to}-${mesh ? "triangles" : values["--at"] && !closes.length && !values["--only"] ? "at" : "close"}.png`;
+    fs.writeFileSync(extra, (mesh ? png : shown)({ width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
     const what = strip ? `${extra}  six moments of ${values["--at"]}, from its start to its end` : extra;
     const each = strip && from && from.length > 1 ? (closes.length ? closes : [""]).flatMap((c) => values["--from"]!.split(",").map((side) => `${c ? `${c} from ` : ""}${side}`)) : closes;
     drawn.push(rows.length > 1 ? `${what}${strip ? "," : " "} rows from the top: ${each.join("; ")}` : what);

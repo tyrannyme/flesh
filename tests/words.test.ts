@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as words from "../src/ts/index.ts";
-import { ball, box, curve, drum, finish, join, loft, mesh, random, rock, socket, tube, type Parts, type Point } from "../src/ts/index.ts";
+import { ball, box, curve, drum, finish, join, loft, mesh, moving, person, random, rock, socket, tube, type Parts, type Point } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
 import { MATERIAL } from "../src/ts/kernel.ts";
 import { unpng } from "../src/ts/png.ts";
@@ -357,4 +357,7 @@ test("an emptied group leaves no socket behind when its part moves away", () => 
   const lid = box(1, 1, 1);
   const parts = partsOf({ kit: { fittings: { handle: lid.follow("lid") } }, lid, socket_key: socket([0, 0, 0]) }, "m");
   assert.deepEqual(sockets(read(glb("m", parts).bytes)).map((s) => s.name), ["socket_key"]);
+  // The hands and feet of a stiff figure have no shape of their own, and are bones all the same.
+  const robot = moving({ trunk: box(0.3, 0.5, 0.2).up(1.1).follow("Chest"), socket_hat: socket([0, 1.7, 0]).follow("Head") }, { bones: person(1.7), clips: { nod: { Head: { 0: {}, 1: { turn: [9, 0, 0] } } } } });
+  assert.deepEqual(sockets(read(glb("robot", robot.parts, robot).bytes)).map((s) => s.name), ["socket_hat"]);
 });

@@ -838,7 +838,9 @@ priv fn Batch.new() -> Batch {
 }
 
 /// The view being coloured, and what it takes.
-struct Shot { size: u64, view: View, skin: Drawn, looks: Vec<Look>, pictures: Vec<Picture>, cloths: Vec<Cloth>, glows: bool, light: Light, tones: Vec<u8> }
+struct Shot { size: u64, view: View, skin: Drawn, looks: Vec<Look>, pictures: Vec<Picture>, cloths: Vec<Cloth>, glows: bool, light: Light, tones: Vec<u8>,
+    /// Whether every triangle has a dark line around it.
+    lines: bool }
 
 /// How a triangle lies in the picture: how much of its second and third corner is at a pixel, before the distance counts.
 @derive(Copy)
@@ -862,6 +864,22 @@ struct Lie { x: f32, y: f32, ux: f32, uy: f32, vx: f32, vy: f32, wa: f32, wb: f3
     let k = if area == 0.0f32 { 0.0f32 } else { 1.0f32 / area }
     Lie { x: ax, y: ay, ux: cy * k, uy: 0.0f32 - cx * k, vx: 0.0f32 - by * k, vy: bx * k, wa: seen.w[a], wb: seen.w[b], wc: seen.w[c], side: if area > 0.0f32 { -1.0f32 } else { 1.0f32 }, across: (v[3] / seen.w[a]).to_f64() / f.view.zoom }
 }
+
+/// What a model is made of where its triangles are looked at, and half the width of the lines between them, in pixels.
+const CLAY: f64 = 0.4
+const LINE: f32 = 0.7f32
+
+/// How much of a pixel is a line along a side of this triangle. The triangle on the other side draws the other half of it. A share of a corner,
+/// divided by how fast it grows across the picture, is how many pixels away the side across from that corner is.
+@overflow(wrap) priv fn Lie.line(l: Lie, x: f32, y: f32) -> f64 {
+    if l.wa <= 0.0f32 { return 0.0 }
+    let (px, py) = (x - l.x, y - l.y)
+    let (q, r) = (px * l.ux + py * l.uy, px * l.vx + py * l.vy)
+    let (sx, sy) = (l.ux + l.vx, l.uy + l.vy)
+    let near = std.num.min(q / long_of(l.ux, l.uy), std.num.min(r / long_of(l.vx, l.vy), (1.0f32 - q - r) / long_of(sx, sy)))
+    std.f64.clamp((LINE + 0.5f32 - near).to_f64(), 0.0, 1.0)
+}
+@inline(always) priv fn long_of(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) + 1.0e-20f32 }
 
 /// Where a line of sight meets a triangle that reaches behind the camera: how much of its second and third corner.
 priv fn Shot.met(f: Shot, t: u64, px: f64, py: f64) -> (f32, f32) {
@@ -932,7 +950,8 @@ priv fn Shot.met(f: Shot, t: u64, px: f64, py: f64) -> (f32, f32) {
         // The back of a face that shows is lit as its own side.
         std.simd.f32x4.store_slice(n * std.simd.f32x4.splat(lie.side), mut b.normal, k * 4)
         std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(from, 36), mut b.along, k * 4)
-        std.simd.f32x4.store_slice(if look.own { all4(0.0) } else { c }, mut b.color, k * 4)
+        let tint = if f.lines { all4(CLAY * (1.0 - 0.96 * lie.line(b.x[k], b.y[k]))) } else { c }
+        std.simd.f32x4.store_slice(if look.own { all4(0.0) } else { tint }, mut b.color, k * 4)
         let got = if f.cloths[cloth].levels.len() > 0 { f.cloths[cloth].at(level, su, sv) } else { apart_at(f.cloths[cloth].of, f.pictures, lie.across, su, sv) }
         if look.own { got = got.as_glow() }
         std.simd.f32x4.store_slice(got.x * open + say, mut b.red, k * 4)
@@ -1523,7 +1542,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     // metre away it is wide.
     let framing = r.int()
     // 0 puts the floor under the lowest point, 1 leaves it out, and 2 has it at a height said last.
-    // With 4 more, a drawing's light falls on it, which is said last.
+    // With 4 more, a drawing's light falls on it, which is said last. With 8 more, it is clay with a line around every triangle.
     let kind = r.int()
     let ground_kind = kind % 4
     let bare = ground_kind == 1
@@ -1564,7 +1583,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     let cameras = Vec.new<(V3, V3, f64)>()
     if framing == 3 { for _i in 0..views { cameras.push((r.point(), r.point(), r.num())) } }
     let given = if ground_kind == 2 { r.num() } else { 0.0 }
-    let show = Show.read(mut r, kind >= 4)
+    let show = Show.read(mut r, kind / 4 % 2 != 0)
     let m = r.mesh()
 
     let low = v3(1.0e30, 1.0e30, 1.0e30)
@@ -1598,7 +1617,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     let batch = Batch.new()
     let glows = false
     for l in looks { if l.glow.length() > 0.0 { glows = true } }
-    let shot = Shot { size: size, view: View { eye: mid, x: mid, y: mid, z: mid, zoom: 1.0, mx: 0.0, my: 0.0, c0: 0.0 }, skin: move skin, looks: move looks, pictures: move pictures, cloths: move cloths, glows: glows, light: move light, tones: tones() }
+    let shot = Shot { size: size, view: View { eye: mid, x: mid, y: mid, z: mid, zoom: 1.0, mx: 0.0, my: 0.0, c0: 0.0 }, skin: move skin, looks: move looks, pictures: move pictures, cloths: move cloths, glows: glows, light: move light, tones: tones(), lines: kind >= 8 }
     for nth in 0..views {
         shot.view = if framing == 3 { pointed(cameras[nth], size) } else { view_of(m, eyes[nth], mid, reach, frame, framing, size) }
         let near = reach * 1.0e-4
