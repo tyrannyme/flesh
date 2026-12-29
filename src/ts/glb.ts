@@ -273,7 +273,8 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
       const { at, part } = find(track.part, who, true);
       const mesh = revision?.nodes.get(track.part)?.mesh ?? holds.get(at) ?? at;
       const [path, size, type] = PATHS[track.what];
-      const wide = size || part.morphs?.length || 0;
+      const curved = "curved" in track && track.curved === true;
+      const wide = (size || part.morphs?.length || 0) * (curved ? 3 : 1);
       const seconds = Float32Array.from(track.times);
       const said = `${who}, ${track.what} of "${track.part}"`;
       if (!wide) throw new Error(`${said}: that part has no morphs.`);
@@ -281,7 +282,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
       if (!(seconds[0]! >= 0) || seconds.some((t, i) => i > 0 && !(t > seconds[i - 1]!))) throw new Error(`${said}: times must start at 0 or later, and each must be later than the one before.`);
       const values = Float64Array.from(track.values);
       if (values.some((v) => !Number.isFinite(v))) throw new Error(`${said}: a value is not a number.`);
-      if (track.what === "turn")
+      if (track.what === "turn" && !curved)
         for (let i = 0; i < values.length; i += 4) {
           const long = Math.sqrt(values[i]! ** 2 + values[i + 1]! ** 2 + values[i + 2]! ** 2 + values[i + 3]! ** 2);
           if (!long) throw new Error(`${said}: a turn can't be [0, 0, 0, 0]. For none, write [0, 0, 0, 1].`);
@@ -289,9 +290,9 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
         }
       const key = seconds.join();
       if (!inputs.has(key)) inputs.set(key, accessor(floats(seconds), { componentType: 5126, count: seconds.length, type: "SCALAR", min: [seconds[0]!], max: [seconds[seconds.length - 1]!] }));
-      const turns = packed && track.what === "turn";
-      const output = accessor(turns ? new Uint8Array(Int16Array.from(values, (x) => Math.round(x * 32767)).buffer) : floats(values), { componentType: turns ? 5122 : 5126, ...(turns ? { normalized: true } : {}), count: size ? seconds.length : values.length, type });
-      return { sampler: samplers.push({ input: inputs.get(key)!, output, interpolation: track.hold ? "STEP" : "LINEAR" }) - 1, target: { node: track.what === "morphs" ? mesh : at, path } };
+      const turns = packed && track.what === "turn" && !curved;
+      const output = accessor(turns ? new Uint8Array(Int16Array.from(values, (x) => Math.round(x * 32767)).buffer) : floats(values), { componentType: turns ? 5122 : 5126, ...(turns ? { normalized: true } : {}), count: size ? values.length / size : values.length, type });
+      return { sampler: samplers.push({ input: inputs.get(key)!, output, interpolation: curved ? "CUBICSPLINE" : track.hold ? "STEP" : "LINEAR" }) - 1, target: { node: track.what === "morphs" ? mesh : at, path } };
     });
     if (!channels.length) throw new Error(`${who} moves nothing. Give it a track, or leave it out.`);
     return { name: clip.name, samplers, channels, ...said(clip) };

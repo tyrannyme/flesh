@@ -91,7 +91,7 @@ interface Opened {
 }
 
 /** What a track says at a second. Its keys are in order, and before the first and after the last nothing changes. */
-function said(times: Float64Array, values: Float64Array, how: string | undefined, second: number, turn: boolean): number[] {
+export function said(times: Float64Array, values: Float64Array, how: string | undefined, second: number, turn: boolean): number[] {
   const curved = how === "CUBICSPLINE";
   const wide = values.length / times.length / (curved ? 3 : 1);
   // A key of a curve has the way it comes in, its value and the way it goes out.
@@ -417,8 +417,9 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
     const name = a.name ?? `Clip ${at}`;
     const tracks = a.channels.filter((c: any) => c.target.node !== undefined).map(({ sampler, target }: any): Track => {
       const { input, output, interpolation } = a.samplers[sampler];
-      if (interpolation === "CUBICSPLINE") throw new Error(`Clip "${name}" moves "${names[target.node]}" along curves, which can't be read. Export it with straight keys.`);
-      return { part: names[holders.get(target.node) ?? target.node]!, what: WHAT[target.path as keyof typeof WHAT], times: numbers(input), values: numbers(output), ...(interpolation === "STEP" ? { hold: true } : {}) };
+      if (interpolation && !["LINEAR", "STEP", "CUBICSPLINE"].includes(interpolation))
+        throw new Error(`Clip "${name}" moves "${names[target.node]}" with ${interpolation}. Export it with straight keys.`);
+      return { part: names[holders.get(target.node) ?? target.node]!, what: WHAT[target.path as keyof typeof WHAT], times: numbers(input), values: numbers(output), ...(interpolation === "STEP" ? { hold: true } : interpolation === "CUBICSPLINE" ? { curved: true } : {}) };
     });
     return { name, ...(a.extras?.loop === undefined ? {} : { loop: Boolean(a.extras.loop) }), ...(typeof a.extras?.speed === "number" && { speed: a.extras.speed }), ...(typeof a.extras?.layer === "string" && { layer: a.extras.layer }), ...others(a.extras), tracks };
   });

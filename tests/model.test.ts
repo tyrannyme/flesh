@@ -207,3 +207,19 @@ test("repeated repairs keep one copy of a skin and its animation samplers", () =
   }
   assert.deepEqual(counts[0], counts[2]);
 });
+
+test("curved tracks retain their tangents when a part changes", () => {
+  const source = moving({ lid: box(1, 1, 1) }, { clips: { lift: { ease: false, lid: [
+    { move: [0, 0, 0] }, {}, { move: [0, 2, 0] }, {}, { move: [0, 1, 0] }, {},
+  ], seconds: 5 } } });
+  const file = changed(glb("lid", source.parts, source).bytes, (json) => {
+    const sampler = json.animations[0].samplers[0];
+    sampler.interpolation = "CUBICSPLINE";
+    Object.assign(json.accessors[sampler.input], { count: 2, max: [1] });
+  });
+  const old = model(file);
+  const out = moving(old, { parts: { lid: old.lid!.scale(2) } });
+  assert.equal(surfaces(out.file!).json.animations[0].samplers[0].interpolation, "CUBICSPLINE");
+  assert.equal(out.places("lift", 0.5).get("lid")![7], 0.75);
+  assert.equal(out.at("lift", 0.5)[0]!.shape!.middle[1], 0.75);
+});

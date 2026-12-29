@@ -2,7 +2,7 @@ import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong }
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, type Aim } from "./look.ts";
 import { saved, revise, type Changes } from "./model.ts";
-import { open, own, read } from "./read.ts";
+import { open, own, read, said } from "./read.ts";
 import { glb, type Part, type Place } from "./glb.ts";
 import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
@@ -135,7 +135,7 @@ export class Moving {
     for (const c of all) {
       const long = ends(c);
       const at = all.length > 1 && c.loop && long ? seconds % long : seconds;
-      for (const t of c.tracks) now.set(t.part, { ...now.get(t.part), [t.what]: moment(t, at) });
+      for (const t of c.tracks) now.set(t.part, { ...now.get(t.part), [t.what]: this.moment(t, at) });
     }
     return now;
   }
@@ -368,6 +368,8 @@ function finished(file: Uint8Array): Moving {
   const { parts, skeletons, clips } = open(file);
   const out = new Moving(read(file), parts, skeletons, clips, []);
   out.file = file;
+  // File tracks have typed arrays, spherical interpolation for turns and sometimes cubic tangents.
+  out.moment = (t, at) => said(t.times as Float64Array, t.values as Float64Array, "curved" in t ? "CUBICSPLINE" : t.hold ? "STEP" : "LINEAR", at, t.what === "turn");
   const joints = new Set(skeletons.flatMap((s) => s.bones));
   const paths = new Map<string, string>();
   const visit = (parts: Part[], above: string) => {
@@ -380,7 +382,16 @@ function finished(file: Uint8Array): Moving {
   };
   visit(parts, "");
   for (const s of skeletons) s.bones = s.bones.map((b) => paths.get(b)!);
-  for (const c of clips) for (const t of c.tracks) t.part = paths.get(t.part)!;
+  const seen = new Set<string>();
+  for (const c of clips) {
+    if (seen.has(c.name)) throw new Error(`moving: more than one clip is called "${c.name}". Give each clip a different name.`);
+    seen.add(c.name);
+    if (!c.tracks.length) throw new Error(`moving: "${c.name}" has no node tracks. Export it with keys on parts or bones.`);
+    for (const t of c.tracks) {
+      if (!paths.has(t.part) || !t.what) throw new Error(`moving: the clip "${c.name}" has an unknown target on "${t.part}". Export just the animated scene.`);
+      t.part = paths.get(t.part)!;
+    }
+  }
   return out;
 }
 
