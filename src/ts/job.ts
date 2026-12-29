@@ -3,6 +3,7 @@ import { format, inspect } from "node:util";
 import { check, sunkOf, sockets, flat, metres, strays, type Report } from "./check.ts";
 import { glb, type Part } from "./glb.ts";
 import { explain } from "./help.ts";
+import { model as shapesOf } from "./model.ts";
 import { Moving } from "./motion.ts";
 import { unpng } from "./png.ts";
 import { open, read } from "./read.ts";
@@ -25,6 +26,8 @@ export interface Job {
   references?: Record<string, Uint8Array>;
   /** A finished GLB to ask about. The script imports it from "model", and exports nothing. */
   model?: Uint8Array;
+  /** A finished GLB to change, in the place of `model`. The script imports its shapes from "model" and exports the whole new model. */
+  change?: Uint8Array;
 }
 
 export interface Done {
@@ -86,8 +89,8 @@ function leads(name: string): string {
   if (name === "flesh") return words;
   if (name === "pack") return `${own}pack`;
   if (name === "model") {
-    if (now!.model) return `${own}model`;
-    throw new Error('Only a question about a saved model can import "model". A script that builds one has to make every part itself.');
+    if (now!.model || now!.change) return `${own}model`;
+    throw new Error('Only a script about a saved model can import "model". A script that builds one has to make every part itself.');
   }
   const plain = name.replace(/^\.\//, "").replace(/\.[jt]s$/, "");
   if (Object.hasOwn(now!.modules ?? {}, plain)) {
@@ -174,6 +177,23 @@ function asked(file: Uint8Array): Record<string, unknown> {
   };
 }
 
+/** What the old model had that the new one lost: clips, sockets, a skeleton. The script gets them to read, and not as part of the shapes. */
+function lost(old: Uint8Array, made: Uint8Array): string[] {
+  const [had, has] = [old, made].map((file) => {
+    const { clips, skeletons, parts } = open(file);
+    const bones = skeletons.flatMap((s) => s.bones);
+    return { clips: clips.map((c) => c.name), sockets: sockets(parts, bones).map((s) => s.name), bones };
+  }) as [{ clips: string[]; sockets: string[]; bones: string[] }, { clips: string[]; sockets: string[]; bones: string[] }];
+  const gone = (a: string[], b: string[]) => a.filter((name) => !b.includes(name));
+  const some = (names: string[]) => (names.length > 8 ? `${names.slice(0, 8).join(", ")} and ${names.length - 8} more` : list(names));
+  const [clips, places] = [gone(had.clips, has.clips), gone(had.sockets, has.sockets)];
+  return [
+    ...(clips.length ? [`The saved model moves in ${clips.length > 1 ? "the clips" : "the clip"} ${some(clips)}, and this one doesn't. Its shapes come without movement: write the clips again with moving(), or leave this model as it was.`] : []),
+    ...(had.bones.length && !has.bones.length && !clips.length ? ["The saved model has a skeleton, and this one has none. Its shapes come without bones: bind them again with moving(), or leave this model as it was."] : []),
+    ...(places.length ? [`The saved model has ${places.length > 1 ? "the sockets" : "the socket"} ${some(places)}, and this one doesn't. Put ${places.length > 1 ? "them" : "it"} back with socket([x, y, z]): import { sockets } from "model" says where.`] : []),
+  ];
+}
+
 const print = (...values: unknown[]) => {
   // A script in a loop can say more than there is room for.
   said = `${said}${format(...values)}\n`.slice(-most * 2);
@@ -200,7 +220,8 @@ function wrong(error: Error, job: Job): string {
  */
 export async function job(what: Job): Promise<Done> {
   if (now) throw new Error("A process runs one job. Start another for the next one.");
-  const { palette = {}, references = {}, model } = what;
+  const { palette = {}, references = {}, model, change } = what;
+  if (model && change) throw new Error("A job asks about a model or changes it: give it model or change, and not both.");
   Object.defineProperty(Shape.prototype, inspect.custom, {
     value(this: Shape) {
       const { low, high } = this.bounds;
@@ -213,6 +234,7 @@ export async function job(what: Job): Promise<Done> {
     references: named("references", "picture", Object.fromEntries(Object.entries(references).map(([name, file]) => [name, new Picture(file)]))),
   };
   if (model) given.model = asked(model);
+  if (change) given.model = { ...asked(change), default: shapesOf(change) };
   beside(undefined);
   steady();
   now = what;
@@ -226,6 +248,7 @@ export async function job(what: Job): Promise<Done> {
     const { bytes } = made instanceof Moving ? glb(what.name, made.parts, made) : glb(what.name, parts);
     const report = check(parts, undefined, undefined, sunkOf(sunk, parts));
     if (made instanceof Moving) report.notes.push(...made.meant.map((m) => `Unnatural on purpose: ${m}`), ...made.notes, ...strays(made));
+    if (change) report.notes.push(...lost(change, bytes));
     return { ...answer, glb: bytes, report };
   } catch (thrown) {
     const error = thrown instanceof Error ? thrown : new Error(`The script threw ${format(thrown)}.`);

@@ -7,13 +7,13 @@ import { png } from "../src/ts/png.ts";
 type Answer = { glb?: string; report?: { notes: string[] }; printed: string; modules: string[]; wrong?: string };
 
 /** What a job gives, or what it says is wrong. Bytes go in and out as base64. */
-function run(job: { script: string; modules?: Record<string, string>; palette?: Record<string, string>; picture?: Uint8Array; model?: string }): Answer {
+function run(job: { script: string; modules?: Record<string, string>; palette?: Record<string, string>; picture?: Uint8Array; model?: string; change?: string }): Answer {
   const program = `
     const { job } = await import(${JSON.stringify(new URL("../src/ts/job.ts", import.meta.url).href)});
-    const { picture, model, ...rest } = ${JSON.stringify({ ...job, picture: job.picture && Buffer.from(job.picture).toString("base64") })};
+    const { picture, model, change, ...rest } = ${JSON.stringify({ ...job, picture: job.picture && Buffer.from(job.picture).toString("base64") })};
     const bytes = (text) => new Uint8Array(Buffer.from(text, "base64"));
     const out = process.stdout, end = process.exit.bind(process);
-    const answer = await job({ name: "crate", ...rest, ...(picture && { references: { sheet: bytes(picture) } }), ...(model && { model: bytes(model) }) })
+    const answer = await job({ name: "crate", ...rest, ...(picture && { references: { sheet: bytes(picture) } }), ...(model && { model: bytes(model) }), ...(change && { change: bytes(change) }) })
       .then((done) => ({ ...done, glb: done.glb && Buffer.from(done.glb).toString("base64") }), (error) => ({ wrong: error.message, printed: error.printed, modules: [] }));
     out.write(JSON.stringify(answer), () => end(0));`;
   const { stdout, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", program], { encoding: "utf8", maxBuffer: 1 << 26 });
@@ -70,4 +70,26 @@ test("a script reaches no file, no network, no clock and no other program", () =
     assert.match(run({ script }).wrong ?? "nothing is wrong", says);
   const { printed } = run({ script: `import { box } from "flesh";\nconst all = globalThis as any;\nconsole.log(["process", "fetch", "WebSocket", "performance", "crypto", "require"].filter((name) => all[name] !== undefined), new Function("return typeof process")());\nexport default box(1, 1, 1).up(0.5);` });
   assert.equal(printed, "[] undefined");
+});
+
+test("a script changes a finished model, keeps the rest of it, and is told what it left behind", () => {
+  const old = run({ script: `import { box, moving, socket } from "flesh";
+export default moving({ body: box(1, 0.5, 1).up(0.25).color("#884422").wood(), lid: box(1, 0.1, 1).up(0.55).color("#224488").pivot(0, 0.5, -0.5), socket_top: socket([0, 0.6, 0]) }, { clips: { open: { lid: { 0: {}, 1: { turn: [-60, 0, 0] } } } } });` });
+  assert.equal(old.wrong, undefined);
+  const made = run({ change: old.glb!, script: `import model, { clips, sockets } from "model";
+import { box, socket } from "flesh";
+console.log(Object.keys(model), clips[0].name, sockets[0].at.map((x) => +x.toFixed(3)));
+export default { ...model, body: model.body.cut(box(0.4, 0.2, 0.4).up(0.05)) };` });
+  assert.equal(made.wrong, undefined);
+  assert.equal(made.printed, "[ 'body', 'lid' ] open [ 0, 0.6, 0 ]");
+  assert.deepEqual(made.report!.notes.map((n) => n.split(",")[0]), ["The saved model moves in the clip open", "The saved model has the socket socket_top"]);
+  const kept = run({ model: made.glb!, script: `import model, { parts } from "model";\nconsole.log(model.body.materials[0].name, model.lid.origin.map((x) => +x.toFixed(3)), parts.map((p) => p.closed));` });
+  const before = run({ model: old.glb!, script: `import model from "model";\nconsole.log(model.body.materials[0].name);` });
+  assert.equal(kept.printed, `${before.printed} [ 0, 0.5, -0.5 ] [ true, true ]`);
+  const again = run({ change: old.glb!, script: `import model, { sockets } from "model";
+import { moving, socket } from "flesh";
+export default moving({ ...model, socket_top: socket(sockets[0].at) }, { clips: { open: { lid: { 0: {}, 1: { turn: [-60, 0, 0] } } } } });` });
+  assert.equal(again.wrong, undefined);
+  assert.deepEqual(again.report!.notes, []);
+  assert.match(run({ script: 'import model from "model";\nexport default model.body;' }).wrong!, /Only a script about a saved model can import "model"/);
 });
