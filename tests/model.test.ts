@@ -247,3 +247,15 @@ test("a new hinge keeps the travel of a rigid part and leaves a shared track alo
   assert.ok(Math.abs(end.lid!.middle[1] - 2) < 1e-6);
   assert.deepEqual(end.handle!.middle, [1, 1, 0]);
 });
+
+test("a repair reports vertex alpha and rejects edits it cannot keep", () => {
+  const lid = box(1, 1, 1).color("#789");
+  const file = glb("lid", [{ name: "lid", shape: lid, parts: [] }]).bytes;
+  const { json, bytes } = surfaces(file);
+  const color = json.accessors[json.meshes[0].primitives[0].attributes.COLOR_0];
+  bytes(color.bufferView)[7] = 127; // half opaque, as a normalized unsigned short
+  const old = model(file);
+  assert.match(moving(old, { parts: { lid: old.lid!.up(1) } }).notes.join(), /lid.*vertex alpha/);
+  old.lid = lid;
+  assert.throws(() => moving(old), /changed in place.*moving/);
+});

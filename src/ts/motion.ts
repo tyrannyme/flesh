@@ -454,6 +454,8 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: r
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
   const original = saved.get(model);
   if (original && !Object.keys(bones).length) {
+    if (Object.keys(model).length !== original.parts.size || Object.entries(model).some(([key, value]) => value !== original.parts.get(key)?.shape))
+      throw new Error("moving: the parts returned by model were changed in place. Put the changes in moving(old, { parts: { lid: newLid } }).");
     if (Object.keys(layers).length || unnatural !== undefined)
       throw new Error("moving: a finished file keeps its skeleton. Put layer on a clip and leave out layers and unnatural.");
     const edit = changes || pivots || Object.keys(requested).length ? revise(original, { parts: changes, pivots }, requested) : undefined;

@@ -111,22 +111,28 @@ function weightsOf(name: string, shape: Shape, before: Shape | undefined, width:
     put(shape.follow(before), missing);
     notes.push(`"${name}" took weights for ${missing.size} new points from the nearest skin.`);
   }
+  // Undo the bind with the same four shares that pack_bones writes, including its tie order.
+  let reduced = false;
   for (let v = 0; v < count; v++) {
-    let used = 0;
-    for (let j = 0; j < width; j++) if (data[v * width + j]! > 0) used++;
-    if (used > 4) {
-      notes.push(`"${name}" uses the four strongest weights at each point. Leave its mesh unchanged to keep more.`);
-      break;
-    }
+    const row = data.subarray(v * width, (v + 1) * width);
+    const used: number[] = [];
+    for (let j = 0; j < width; j++) if (row[j]! > 0) used.push(j);
+    if (used.length <= 4) continue;
+    reduced = true;
+    used.sort((a, b) => row[b]! - row[a]!);
+    for (const j of used.slice(4)) row[j] = 0;
   }
+  if (reduced) notes.push(`"${name}" uses the four strongest weights at each point. Leave its mesh unchanged to keep more.`);
   return { id: WEIGHT, on: 0 as const, width, mixes: true, data };
 }
 
 /** Only a changed primitive goes through the mesh writer. Say what it cannot bring along. */
-function differences(name: string, mesh: any): string[] {
+function differences(name: string, mesh: any, file: ReturnType<typeof opened>): string[] {
   const lost = new Set<string>();
   for (const p of mesh.primitives) {
     for (const key of Object.keys(p.attributes)) if (!/^(POSITION|NORMAL|COLOR_0|TEXCOORD_0|JOINTS_\d+|WEIGHTS_\d+)$/.test(key)) lost.add(key);
+    const color = p.attributes.COLOR_0;
+    if (file.json.accessors[color]?.type === "VEC4" && file.numbers(color).some((v, k) => k % 4 === 3 && v !== 1)) lost.add("vertex alpha");
     for (const key of Object.keys(p.extensions ?? {})) lost.add(key);
     if (p.extras) lost.add("primitive extras");
     for (const target of p.targets ?? []) for (const key of Object.keys(target)) if (key !== "POSITION") lost.add(`morph ${key}`);
@@ -136,15 +142,19 @@ function differences(name: string, mesh: any): string[] {
 }
 
 export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: Record<string, unknown>) {
-  const { json, data, roots, stands, holds, pose, morphed, numbers } = opened(old.file);
+  const file = opened(old.file);
+  const { json, data, roots, stands, holds, pose, morphed, numbers } = file;
   if (json.scenes.length !== 1 || json.buffers.length !== 1 || json.buffers[0].uri)
     throw new Error("moving: editing needs one scene and one embedded buffer. Export just that scene in a GLB.");
+  const animations = json.animations ?? [];
+  const replaced = new Set();
   for (const [name, moves] of Object.entries(clips)) {
-    const found = (json.animations ?? []).filter((a: any, i: number) => (a.name ?? `Clip ${i}`) === name);
+    const found = animations.filter((a: any, i: number) => (a.name ?? `Clip ${i}`) === name);
     if (found.length > 1) throw new Error(`moving: several clips are called "${name}". Give them different names first.`);
     if (!found.length && moves === null) throw new Error(`moving: there is no clip "${name}" to remove. Check its name.`);
-    if (found.length) json.animations.splice(json.animations.indexOf(found[0]), 1);
+    if (found.length) replaced.add(found[0]);
   }
+  if (replaced.size) json.animations = animations.filter((a: unknown) => !replaced.has(a));
   if (!json.animations?.length) delete json.animations;
   const revision: Revision = { json, data, nodes: new Map(), materials: old.materials, shifted: [] };
   const parents = new Map<number, number>();
@@ -257,7 +267,7 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
     }
     const node = holds.get(at) ?? at;
     const n = json.nodes[node];
-    if (before) notes.push(...differences(name, json.meshes[n.mesh]));
+    if (before) notes.push(...differences(name, json.meshes[n.mesh], file));
     if (skin !== n.skin || (before && source !== node))
       throw new Error(`moving: "${name}" follows another mesh. Use the skin of "${name}" itself.`);
     const bare = shape.mesh.layers.filter((l) => !["bone", "chain", "morph"].includes(carried(l.id)?.kind ?? ""));
@@ -306,6 +316,8 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
     revision.nodes.set(name, { at, mesh, part });
   }
   if (removed.size) {
+    const extra = json.extensionsUsed?.find((key: string) => !key.startsWith("KHR_materials_") && !["KHR_mesh_quantization", "KHR_lights_punctual", "KHR_texture_transform"].includes(key));
+    if (extra) throw new Error(`moving: ${extra} may refer to a node by number. Replace the part or export without ${extra} before removing it.`);
     const remap = (i: number) => i - [...removed].filter((n) => n < i).length;
     const kept = (ids: number[]) => ids.filter((i) => !removed.has(i)).map(remap);
     json.nodes = json.nodes.filter((_: unknown, i: number) => !removed.has(i));
