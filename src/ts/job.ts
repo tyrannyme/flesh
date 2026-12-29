@@ -26,7 +26,7 @@ export interface Job {
   references?: Record<string, Uint8Array>;
   /** A finished GLB to ask about. The script imports it from "model", and exports nothing. */
   model?: Uint8Array;
-  /** A finished GLB to change, in the place of `model`. The script imports its shapes from "model" and exports the whole new model. */
+  /** A finished GLB to change, in the place of `model`. Import its shapes from "model" and export moving(model, { parts, clips }) to keep its movement. */
   change?: Uint8Array;
 }
 
@@ -177,7 +177,7 @@ function asked(file: Uint8Array): Record<string, unknown> {
   };
 }
 
-/** What the old model had that the new one lost: clips, sockets, a skeleton. The script gets them to read, and not as part of the shapes. */
+/** What the old model had that the new one lost: clips, sockets, a skeleton. A script can also choose to export just the shapes. */
 function lost(old: Uint8Array, made: Uint8Array): string[] {
   const [had, has] = [old, made].map((file) => {
     const { clips, skeletons, parts } = open(file);
@@ -188,8 +188,8 @@ function lost(old: Uint8Array, made: Uint8Array): string[] {
   const some = (names: string[]) => (names.length > 8 ? `${names.slice(0, 8).join(", ")} and ${names.length - 8} more` : list(names));
   const [clips, places] = [gone(had.clips, has.clips), gone(had.sockets, has.sockets)];
   return [
-    ...(clips.length ? [`The saved model moves in ${clips.length > 1 ? "the clips" : "the clip"} ${some(clips)}, and this one doesn't. Its shapes come without movement: write the clips again with moving(), or leave this model as it was.`] : []),
-    ...(had.bones.length && !has.bones.length && !clips.length ? ["The saved model has a skeleton, and this one has none. Its shapes come without bones: bind them again with moving(), or leave this model as it was."] : []),
+    ...(clips.length ? [`The saved model moves in ${clips.length > 1 ? "the clips" : "the clip"} ${some(clips)}, and this one doesn't. To keep the old clips, export moving(model, { parts }) with only the changed parts.`] : []),
+    ...(had.bones.length && !has.bones.length && !clips.length ? ["The saved model has a skeleton, and this one has none. To keep the bones, export moving(model, { parts }) with only the changed parts."] : []),
     ...(places.length ? [`The saved model has ${places.length > 1 ? "the sockets" : "the socket"} ${some(places)}, and this one doesn't. Put ${places.length > 1 ? "them" : "it"} back with socket([x, y, z]): import { sockets } from "model" says where.`] : []),
   ];
 }

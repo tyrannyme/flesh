@@ -93,3 +93,25 @@ export default moving({ ...model, socket_top: socket(sockets[0].at) }, { clips: 
   assert.deepEqual(again.report!.notes, []);
   assert.match(run({ script: 'import model from "model";\nexport default model.body;' }).wrong!, /Only a script about a saved model can import "model"/);
 });
+
+test("a change can keep the saved skeleton, socket and clips while changing a part and adding a clip", () => {
+  const old = run({ script: `import { box, moving, socket } from "flesh";
+export default moving({ coat: box(1, 2, 1).stand().follow(([, y]) => ({ A: 1-y/2, B: y/2 })), socket_pin: socket([0, 1, 0]).follow("B") }, {
+  bones: { A: { from: [0,0,0], to: [0,1,0] }, B: { on: "A", to: [0,2,0] } },
+  clips: { turn: { B: { 0: {}, 1: { turn: [0,15,0] } } } }
+});` });
+  assert.equal(old.wrong, undefined);
+  const made = run({ change: old.glb!, script: `import model from "model";
+import { moving, box } from "flesh";
+export default moving(model, { parts: { coat: model.coat.color("#258"), button: box(.1,.1,.1).up(1).front(.5).follow(model.coat) },
+  clips: { lean: { B: { 0: {}, 1: { turn: [0,0,5] } } } } });` });
+  assert.equal(made.wrong, undefined);
+  assert.ok(!made.report!.notes.some((n) => n.startsWith("The saved model")));
+  const info = run({ model: made.glb!, script: `import model, { bones, sockets, clips } from "model";
+console.log(Object.keys(model), bones, sockets.map(s=>s.name), clips.map(c=>c.name));` });
+  assert.equal(info.printed, "[ 'coat', 'button' ] [ 'A', 'B' ] [ 'socket_pin' ] [ 'turn', 'lean' ]");
+  const omitted = run({ change: made.glb!, script: `import model from "model"; import { moving } from "flesh";
+export default moving(model, { clips: { turn: null } });` });
+  assert.equal(omitted.wrong, undefined);
+  assert.equal(omitted.report!.notes.filter((n) => n.startsWith("The saved model moves in the clip turn,")).length, 1);
+});
