@@ -74,3 +74,103 @@ test("moving keeps a finished rig, its sockets and its samplers down to the last
     assert.equal(surfaces(glb("coat", next.parts, next, { unsigned: true }).bytes).json.asset.generator, undefined);
   }
 });
+
+test("a new part follows a replacement around the old pivot or one of its own", () => {
+  const source = moving({ lid: box(2, 1, 1).right(1) }, { clips: { lift: { lid: { 0: {}, 1: { turn: [0, 0, 90] } } } } });
+  for (const packed of [false, true]) {
+    const parts = model(glb("lid", source.parts, source, { packed }).bytes);
+    const edit = moving(parts, { parts: { lid: box(3, 1, 1).right(2), knob: box(0.2, 0.2, 0.2).right(3).follow("lid") } });
+    const end = model(glb("lid", edit.parts, edit).bytes, { clip: "lift", at: 1 });
+    // Compare with the rotation actually in the file. A packed quaternion is rounded to 16 bits.
+    const sine = packed ? 2 * (Math.round(Math.SQRT1_2 * 32767) / 32767) ** 2 : 2 * Math.fround(Math.SQRT1_2) ** 2;
+    assert.ok(Math.abs(end.lid!.middle[1] - sine) < 1e-7);
+    assert.ok(Math.abs(end.knob!.middle[1] - 2 * sine) < 1e-7);
+    const moved = moving(parts, { pivots: { lid: [0, 0, 0] } });
+    assert.ok(Math.abs(model(moved.file!, { clip: "lift", at: 1 }).lid!.middle[1] - sine) < 1e-7);
+    assert.throws(() => moving(parts, { parts: { lid: null } }), /lid.*lift/);
+  }
+});
+
+function changed(file: Uint8Array, edit: (json: any) => void): Uint8Array {
+  const size = new DataView(file.buffer, file.byteOffset).getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(file.subarray(20, 20 + size)));
+  edit(json);
+  const text = Buffer.from(JSON.stringify(json));
+  const out = Buffer.concat([file.subarray(0, 20), text, Buffer.alloc(-text.length & 3, 32), file.subarray(20 + size)]);
+  out.writeUInt32LE(out.length, 8);
+  out.writeUInt32LE((text.length + 3) & ~3, 12);
+  return out;
+}
+
+test("only one instance changes, and removing another leaves the paths and clips of the rest", () => {
+  const made = moving({ pair: { a: box(1, 1, 1), b: box(1, 1, 1).right(2) }, c: box(1, 1, 1).up(3) },
+    { clips: { roll: { b: { 0: {}, 1: { move: [1, 0, 0] } } } } });
+  const file = changed(glb("pair", made.parts, made).bytes, (json) => {
+    json.nodes[2].name = "a";
+    json.nodes[2].mesh = json.nodes[1].mesh;
+  });
+  const old = model(file);
+  const next = moving(old, { parts: { a: old.a!.scale(2), c: null } });
+  const end = model(next.file!, { clip: "roll", at: 1 });
+  assert.deepEqual(Object.keys(end), ["a", "a 2"]);
+  assert.deepEqual(end.a!.size, [2, 2, 2]);
+  assert.deepEqual(end["a 2"]!.middle, [3, 0, 0]);
+  assert.deepEqual(end["a 2"]!.size, [1, 1, 1]);
+});
+
+function coat(packed = false) {
+  const source = moving({ coat: box(1, 2, 1).stand().follow(([, y]) => ({ hip: y ? 0.25 : 1, chest: y ? 0.75 : 0 }))
+    .morph("wide", ([x, y, z]) => [x * 1.4, y, z]) }, {
+    bones: { hip: { from: [0, 0, 0], to: [0, 1, 0] }, chest: { on: "hip", to: [0, 2, 0] } },
+    clips: { sigh: { chest: { 0: {}, 1: { turn: [0, 0, 35] } }, coat: { 0: {}, 1: { wide: 1 } } } },
+  });
+  return changed(glb("coat", source.parts, source, { packed }).bytes, (json) => {
+    json.nodes.find((n: any) => n.name === "chest").scale = [1.2, 1.1, 1];
+    json.nodes.find((n: any) => n.name === "hip").translation = [0.1, 0, 0];
+    json.meshes[0].weights = [0.25];
+  });
+}
+
+test("the skin keeps its weights and morphs away from bind pose, and a badge follows both", () => {
+  for (const packed of [false, true]) {
+    const file = coat(packed);
+    const old = model(file);
+    const badge = box(0.05, 0.05, 0.02).at(...old.coat!.bounds.high).follow(old.coat!);
+    const edit = moving(old, { parts: { coat: old.coat!.paint(() => "#abc").uv(([x, y]) => [x, y]), badge,
+      hat: box(0.5, 0.2, 0.5).up(2).follow("chest") } });
+    const { json } = surfaces(edit.file!);
+    assert.equal(json.nodes.find((n: any) => n.name === "badge").skin, 0);
+    assert.equal(json.animations[0].channels.filter((c: any) => c.target.path === "weights").length, 2);
+    for (let k = 0; k < 30; k++) {
+      const at = { clip: "sigh", at: k / 29 };
+      const before = model(file, at).coat!;
+      const now = model(edit.file!, at);
+      for (const p of before.points) assert.ok(now.coat!.points.some((q) => p.every((x, a) => Math.abs(x - q[a]!) < 1e-6)));
+      assert.ok(now.badge!.points.some((q) => before.points.some((p) => Math.hypot(...p.map((x, a) => x - q[a]!)) < 0.05)));
+    }
+  }
+});
+
+test("new points of a skin take the weights of its surface", () => {
+  const old = model(coat());
+  const coatPart = old.coat!;
+  for (const shape of [coatPart.subdivide(1, 1), coatPart.round(0.02), coatPart.subdivide(2, 1).simplify(30), coatPart.remesh(0.12),
+    coatPart.union(box(0.5, 0.5, 0.5).at(0.7, 1, 0)), coatPart.cut(box(0.3, 3, 0.3).up(1)), box(1, 2, 1).stand()]) {
+    const edit = moving(old, { parts: { coat: shape } });
+    const end = model(edit.file!, { clip: "sigh", at: 1 }).coat!;
+    assert.ok(end.middle[0] < shape.middle[0]);
+    assert.ok(end.mesh.co.every(Number.isFinite));
+  }
+});
+
+test("attachments and unsupported attributes are named before anything can disappear", () => {
+  const made = moving({ base: box(1, 1, 1), socket_top: socket([0, 1, 0]).follow("base") });
+  const file = changed(glb("base", made.parts, made).bytes, (d) => {
+    const p = d.meshes[0].primitives[0];
+    p.attributes._WEAR = p.attributes.NORMAL;
+  });
+  const old = model(file);
+  assert.throws(() => moving(old, { parts: { base: null } }), /base.*socket_top/);
+  assert.throws(() => moving(old, { parts: { panel: box(1, 1, 1).follow("missing") } }), /panel.*missing/);
+  assert.match(moving(old, { parts: { base: old.base!.metal() } }).notes.join(), /base.*_WEAR/);
+});

@@ -18,7 +18,12 @@ export interface Stance { clip?: number; at?: number; morph?: string; together?:
 type Pose = Stance | ((document: any) => Stance);
 
 /** A binary glTF file as parts that stand still. Their shapes hold where they are in the model. */
-export const read = (file: Uint8Array, stance: Pose = {}): Part[] => unpack(file, true, stance).parts;
+export const read = (file: Uint8Array, stance: Pose = {}, edit?: Editing): Part[] => unpack(file, true, stance, edit).parts;
+
+interface Editing {
+  materials: Map<number, number>;
+  nodes: Map<Shape, number>;
+}
 
 /** The words of a clip that only a game knows. */
 const others = ({ loop: _l, speed: _s, layer: _y, ...extras }: Record<string, never> = {}) => (Object.keys(extras).length ? { extras } : {});
@@ -70,6 +75,7 @@ export function morphs(file: Uint8Array): Morphed[] {
 /** A file opened: what it says, its numbers, and where every node stands when nothing moves. */
 interface Opened {
   json: any;
+  data: Uint8Array;
   view(at: number): { bytes: Uint8Array; stride: number | undefined };
   numbers(at: number): Float64Array;
   roots: number[];
@@ -120,7 +126,7 @@ const unit = (v: number[]): number[] => {
   return v.map((x) => x / long);
 };
 
-function opened(file: Uint8Array, choice: Pose = {}): Opened {
+export function opened(file: Uint8Array, choice: Pose = {}): Opened {
   const head = new DataView(file.buffer, file.byteOffset, file.byteLength);
   if (file.length < 20 || head.getUint32(0, true) !== 0x46546c67) throw new Error("This is not a GLB file.");
   const size = head.getUint32(12, true);
@@ -208,7 +214,7 @@ function opened(file: Uint8Array, choice: Pose = {}): Opened {
       const { mesh, skin, name, children } = json.nodes[c];
       if (n.mesh === undefined && mesh !== undefined && skin === undefined && name === undefined && !children && n.name === json.meshes[mesh].name && !holds.has(at)) holds.set(at, c);
     }
-  return { json, view, numbers, roots, stands, holds, morphed, pose, pull };
+  return { json, data, view, numbers, roots, stands, holds, morphed, pose, pull };
 }
 
 /** Where the bones hold point `i`: their matrices added by how much each moves it, and how much that is together. Nothing where none does. */
@@ -230,9 +236,9 @@ function move(a: Float64Array, i: number, m: Matrix, all = 1, one = 1): void {
 }
 
 /** The place a node gives itself. */
-const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
+export const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
 
-function unpack(file: Uint8Array, still: boolean, stance: Pose = {}): Model {
+function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Editing): Model {
   const { json, view, numbers, roots, stands, holds, morphed, pose: posed, pull: pulled } = opened(file, stance);
   const editing = typeof stance === "function";
   const kept = new Map<string, Texture>();
@@ -274,6 +280,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}): Model {
     });
   });
 
+  looks.forEach((id, k) => edit?.materials.set(id, k));
   const shape = (at: number, skin?: any, on: number[] = []): Shape => {
     const co: number[] = [];
     const corners: number[] = [];
@@ -361,7 +368,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}): Model {
       co: Float64Array.from(co),
       starts: Int32Array.from({ length: mats.length + 1 }, (_, i) => i * 3),
       corners: Int32Array.from(corners),
-      layers: [...(painted ? [layer(COLOR, 2, 4, true, colors)] : []), ...(mapped ? [layer(UV, 2, 2, true, uvs)] : []), layer(MATERIAL, 1, 1, false, mats), ...(bent ? [layer(NORMAL, 2, 3, true, normals)] : []), ...(skin && !still ? [layer(WEIGHT, 0, pose.length, true, weights)] : []), ...(morphs && !still ? [layer(MORPH, 0, morphs * 3, true, moves)] : [])],
+      layers: [...(painted ? [layer(COLOR, 2, 4, true, colors)] : []), ...(mapped ? [layer(UV, 2, 2, true, uvs)] : []), layer(MATERIAL, 1, 1, false, mats), ...(bent ? [layer(NORMAL, 2, 3, true, normals)] : []), ...(skin && (!still || edit) ? [layer(WEIGHT, 0, pose.length, true, weights)] : []), ...(morphs && (!still || edit) ? [layer(MORPH, 0, morphs * 3, true, moves)] : [])],
     });
   };
 
@@ -391,10 +398,15 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}): Model {
     const made = mesh === undefined ? undefined : shape(mesh, skin, still ? morphed(from) : []);
     const parts: Part[] = (n.children ?? []).filter((c: number) => c !== holds.get(at)).map(node);
     if (still) {
-      const shape = skin ? made : made?.matrix(stands[from]!);
+      let shape = skin ? made : made?.matrix(stands[from]!);
       // A packed mesh sits on a grid of its own. The hinge belongs to the node above it.
       const m = stands[at]!;
-      return { name: names[at]!, ...(shape && { shape: editing && from !== at ? shape.pivot(m[3]!, m[7]!, m[11]!) : shape }), parts };
+      if (editing && shape && from !== at) shape = shape.pivot(m[3]!, m[7]!, m[11]!);
+      if (edit && shape) {
+        shape = editable(shape, from);
+        edit.nodes.set(shape, at);
+      }
+      return { name: names[at]!, ...(shape && { shape }), parts };
     }
     const targets: string[] = Array.from({ length: json.meshes?.[mesh]?.primitives[0]?.targets?.length ?? 0 }, (_, k) => json.meshes[mesh].extras?.targetNames?.[k] ?? `Morph ${k}`);
     return { name: names[at]!, ...(made && { shape: from === at ? made : made.matrix(placed(own(json.nodes[from]))) }), parts, ...(skin ? { skeleton: skeletons[n.skin]!.name } : { place: own(n) }), ...(targets.length ? { morphs: targets } : {}) };
@@ -411,6 +423,64 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}): Model {
     return { name, ...(a.extras?.loop === undefined ? {} : { loop: Boolean(a.extras.loop) }), ...(typeof a.extras?.speed === "number" && { speed: a.extras.speed }), ...(typeof a.extras?.layer === "string" && { layer: a.extras.layer }), ...others(a.extras), tracks };
   });
   return { name: json.scenes[json.scene ?? 0].name ?? "", parts: roots.map(node), skeletons, clips };
+}
+
+/** The layers that follow and move already know. A number identifies a mesh instance even if names repeat. */
+function editable(shape: Shape, node: number): Shape {
+  const { layers } = shape.mesh;
+  const pull = layers.find((l) => l.id === WEIGHT);
+  const moves = layers.find((l) => l.id === MORPH);
+  if (!pull && !moves) return shape;
+  let out = new Shape({ ...shape.mesh, layers: layers.filter((l) => l !== pull && l !== moves) }, shape.origin);
+  if (pull) {
+    let i = 0;
+    out = out.follow(() => {
+      const row: Record<string, number> = {};
+      for (let b = 0; b < pull.width; b++, i++) if (pull.data[i]) row[`\0${node}:${b}`] = pull.data[i]!;
+      return row;
+    });
+  }
+  for (let k = 0; moves && k < moves.width; k += 3) {
+    let i = k;
+    while (i < moves.data.length && !moves.data[i] && !moves.data[i + 1] && !moves.data[i + 2]) i += moves.width;
+    if (i >= moves.data.length) continue;
+    i = k;
+    out = out.morph(`\0${node}:${k / 3}`, ([x, y, z]) => {
+      const at = i;
+      i += moves.width;
+      return [x + moves.data[at]!, y + moves.data[at + 1]!, z + moves.data[at + 2]!];
+    });
+  }
+  return out;
+}
+
+/** The inverse of glTF linear blend skinning at rest. A joint's bind pose need not be the pose in the scene.
+ * Undo the weighted matrix once per point, including for the directions of its morphs. */
+export function unbind(name: string, shape: Shape, pose: Matrix[]): Shape {
+  const pull = shape.mesh.layers.find((l) => l.id === WEIGHT)!;
+  const moves = shape.mesh.layers.find((l) => l.id === MORPH);
+  const co = shape.mesh.co.slice();
+  const ways: Matrix[] = [];
+  for (let i = 0; i < co.length / 3; i++) {
+    const by = held(pose, pull.data, i);
+    const way = by && by.m.map((x) => x / by.all);
+    const inverse = way && back(way);
+    if (!inverse || !way) throw new Error(`moving: the bones of "${name}" flatten point ${i} at rest. Give it a different pose before changing its mesh.`);
+    ways.push(way);
+    move(co, i, inverse);
+    if (moves) for (let k = 0; k < moves.width / 3; k++) move(moves.data, i * moves.width / 3 + k, inverse, 1, 0);
+  }
+  const layers = shape.mesh.layers.map((l) => {
+    if (l.id !== NORMAL) return l;
+    const data = l.data.slice();
+    shape.mesh.corners.forEach((v, c) => {
+      const m = ways[v]!;
+      const [x, y, z] = data.subarray(c * 3, c * 3 + 3);
+      data.set(unit([0, 1, 2].map((a) => m[a]! * x! + m[a + 4]! * y! + m[a + 8]! * z!)), 3 * c);
+    });
+    return { ...l, data };
+  });
+  return new Shape({ ...shape.mesh, co, layers });
 }
 
 /** One object of a file as it lies there: nothing put together, nothing left out. */

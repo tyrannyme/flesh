@@ -64,8 +64,16 @@ const said = ({ loop, speed, layer, extras: own }: Clip) => {
   return Object.keys(extras).length ? { extras } : {};
 };
 
+/** While repairing a file, append only the new meshes and tracks. All other indices still refer to the old data. */
+export interface Revision {
+  json: any;
+  data: Uint8Array;
+  nodes: Map<string, { at: number; part: Part }>;
+  materials: Map<number, number>;
+}
+
 /** The finished model as a binary glTF file. `smaller` says which widths were halved, and `flat` which materials lost their bumps. */
-export function glb(name: string, given: Part[], { skeletons = [], clips = [], file }: { skeletons?: Skeleton[]; clips?: Clip[]; file?: Uint8Array } = {}, { web, packed = false, unsigned = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
+export function glb(name: string, given: Part[], { skeletons = [], clips = [], file, revision }: { skeletons?: Skeleton[]; clips?: Clip[]; file?: Uint8Array; revision?: Revision } = {}, { web, packed = false, unsigned = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
   if (file) {
     if (web || packed) throw new Error("This model keeps the packing of its finished file. Leave out --web and --packed.");
     const count = (parts: Part[]): number => parts.reduce((n, p) => n + count(p.parts) + (p.shape?.mesh.corners.length ?? 0) / 3, 0);
@@ -78,13 +86,14 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
   }
   const drawn = (ps: Part[]): Part[] => ps.map((p) => ({ ...p, ...(p.shape && { shape: lined(p.shape) }), parts: drawn(p.parts) }));
   const parts = drawn(given);
-  const views: object[] = [];
-  const accessors: object[] = [];
-  const chunks: Uint8Array[] = [];
-  let size = 0;
+  const old = revision?.json;
+  const views: object[] = old?.bufferViews ?? [];
+  const accessors: object[] = old?.accessors ?? [];
+  const chunks: Uint8Array[] = revision ? [revision.data] : [];
+  let size = revision?.data.length ?? 0;
   let triangles = 0;
   const used = new Map<number, number>();
-  const meshes: object[] = [];
+  const meshes: object[] = old?.meshes ?? [];
   const nodes: object[] = [];
   const store = (bytes: Uint8Array, target?: number, stride?: number) => {
     views.push({ buffer: 0, byteOffset: size, byteLength: bytes.length, ...(stride ? { byteStride: stride } : {}), ...(target ? { target } : {}) });
@@ -105,6 +114,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
   const paths = new Map<string, { at: number; rest: Matrix; part: Part } | undefined>();
   const named = new Map<string, { at: number; rest: Matrix; part: Part } | undefined>();
   const find = (part: string, who: string, track = false) => {
+    if (revision) return { ...revision.nodes.get(part)!, rest: NOWHERE };
     // A clip gives the file path even at the root. A skeleton can also name bones by their short names.
     const found = (track || part.includes(".")) && paths.has(part) ? paths.get(part) : named.get(part);
     if (found) return found;
@@ -113,7 +123,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
   };
   // `base` is where the part stands that it hangs on, if both were built where they are in the model.
   const node = (part: Part, above: Matrix, group: string, base: Point = [0, 0, 0]): number => {
-    const at = nodes.push({}) - 1;
+    const at = revision?.nodes.get(part.name)?.at ?? nodes.push({}) - 1;
     const rigged = part.skeleton !== undefined;
     if (rigged && part.place) throw new Error(`"${part.name}" is bent by a skeleton, so it stands in the model and takes no place of its own.`);
     const made: Record<string, unknown> = { name: part.name };
@@ -177,11 +187,16 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
         triangles += count / 3;
         const small = verts <= 65535;
         const indices = small ? new Uint8Array(Uint16Array.from(new Uint32Array(wide.slice().buffer)).buffer) : wide;
-        if (!used.has(m)) used.set(m, used.size);
+        const kept = revision?.materials.get(m);
+        if (kept === undefined && !used.has(m)) used.set(m, (old?.materials?.length ?? 0) + used.size);
+        const material = old?.materials?.[kept!];
+        const pbr = material?.pbrMetallicRoughness;
+        const uv = (pbr?.baseColorTexture ?? material?.normalTexture ?? pbr?.metallicRoughnessTexture ?? material?.emissiveTexture)?.texCoord;
+        if (uv && attributes["TEXCOORD_0"] !== undefined) attributes[`TEXCOORD_${uv}`] = attributes["TEXCOORD_0"];
         primitives.push({
           attributes,
           indices: accessor(indices, { componentType: small ? 5123 : 5125, count, type: "SCALAR" }, 34963),
-          material: used.get(m),
+          material: kept ?? used.get(m),
         });
       }
       const [bones, loose, morphs] = [r.int(), r.int(), r.int()] as const;
@@ -211,6 +226,18 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
         holds.set(at, nodes.push({ mesh, ...(middle.some((x) => x) ? { translation: middle } : {}), scale: [step, step, step] }) - 1);
       } else made["mesh"] = mesh;
     }
+    if (revision) {
+      const target = old.nodes[at];
+      const before = old.meshes[target.mesh];
+      const after = old.meshes[made["mesh"] as number];
+      if (before) {
+        if (before.name !== undefined) after.name = before.name;
+        if (before.extras) after.extras = { ...before.extras, ...after.extras };
+        if (before.weights) after.weights = before.weights;
+      }
+      target.mesh = made["mesh"];
+      return at;
+    }
     // Where it really stands: what the file says, as the file rounds it.
     const written = made as { translation?: Point; rotation?: Place["turn"]; scale?: Point };
     const rest = times(above, placed({ ...(written.translation && { at: written.translation }), ...(written.rotation && { turn: written.rotation }), ...(written.scale && { scale: written.scale }) }));
@@ -224,7 +251,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
   };
   const roots = parts.map((p) => node(p, NOWHERE, ""));
   const floats = (from: ArrayLike<number>) => new Uint8Array(Float32Array.from(from).buffer);
-  const skins = skeletons.map(({ name: skeleton, bones }) => {
+  const skins = revision ? [] : skeletons.map(({ name: skeleton, bones }) => {
     const who = `Skeleton "${skeleton}"`;
     if (!bones.length) throw new Error(`${who} has no bones.`);
     const binds = bones.flatMap((bone) => {
@@ -286,7 +313,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
       }
       images.push({ image: { name: t.name, mimeType: "image/png", bufferView: store(half?.png ?? t.png) }, sampler });
     }
-    return { index: kept.get(t)! };
+    return { index: (old?.textures?.length ?? 0) + kept.get(t)! };
   };
   const flat = new Set<string>();
   const looks = [...used.keys()].map((k) => {
@@ -319,6 +346,19 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
   const likes = [...used.keys()].some((k) => Math.max(...materials[k]!.glow) > 1) ? ["KHR_materials_emissive_strength"] : [];
   if ([...used.keys()].some((k) => materials[k]!.unlit)) likes.push("KHR_materials_unlit");
   const needs = packed && meshes.length ? ["KHR_mesh_quantization"] : [];
+  if (revision) {
+    if (animations.length) (old.animations ??= []).push(...animations);
+    if (looks.length) (old.materials ??= []).push(...looks);
+    if (images.length) {
+      const base = old.images?.length ?? 0, offset = old.samplers?.length ?? 0;
+      (old.textures ??= []).push(...images.map(({ sampler }, k) => ({ sampler: offset + sampler, source: base + k })));
+      (old.images ??= []).push(...images.map(({ image }) => image));
+      (old.samplers ??= []).push(...samplers);
+    }
+    if (likes.length) old.extensionsUsed = [...new Set([...(old.extensionsUsed ?? []), ...likes])];
+    old.buffers[0].byteLength = size;
+    return { bytes: binary(old, chunks, size), triangles, smaller: [], flat: [] };
+  }
   const json = {
     asset: { version: "2.0", ...(!unsigned && { generator: "flesh" }) },
     scene: 0,

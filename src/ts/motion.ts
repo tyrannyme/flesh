@@ -1,9 +1,9 @@
 import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong } from "./anatomy.ts";
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, type Aim } from "./look.ts";
-import { saved } from "./model.ts";
+import { saved, revise, type Changes } from "./model.ts";
 import { open, read } from "./read.ts";
-import type { Part, Place } from "./glb.ts";
+import { glb, type Part, type Place } from "./glb.ts";
 import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
 import { back, NOWHERE, placed, times, type Clip, type Extras, type Matrix, type Skeleton, type Track } from "./rig.ts";
@@ -391,10 +391,17 @@ function finished(file: Uint8Array): Moving {
  * `layers` shares the bones out between clips that play at the same time: `{ legs: "Hips", arms: "Spine" }` gives each layer a bone and all that
  * hangs on it, down to where another layer begins.
  */
-export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = {}, unnatural, loose = [] }: { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
+export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = {}, unnatural, loose = [], parts: changes, pivots }: Changes & { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
   const original = saved.get(model);
-  if (original && !Object.keys(bones).length && !Object.keys(clips).length) return finished(original);
+  if (original && !Object.keys(bones).length && !Object.keys(clips).length) {
+    if (!changes && !pivots) return finished(original.file);
+    const edit = revise(original, { parts: changes, pivots });
+    const out = finished(glb("", edit.meshes, edit).bytes);
+    out.notes.push(...edit.notes);
+    return out;
+  }
+  if (changes || pivots) throw new Error("moving: give the result of model(bytes) first to change a finished model.");
   const parts: Parts = model instanceof Shape ? { model } : model;
   const joints = skeleton(bones);
   const notes: string[] = [];

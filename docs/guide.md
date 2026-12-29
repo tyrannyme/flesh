@@ -83,13 +83,18 @@ smooth line through a few points, for the outline of a `plate`, a `lathe` or a `
 
 ```ts
 import { readFileSync } from "node:fs";
-import { model } from "flesh";
-const parts = model(readFileSync(new URL("./cart.glb", import.meta.url)));
-export default { ...parts, wheel: parts.wheel!.scale(1.1) };
+import { model, moving } from "flesh";
+const cart = model(readFileSync(new URL("./cart.glb", import.meta.url)));
+export default moving(cart, { parts: { wheel: cart.wheel!.scale(1.1) } });
 ```
 
 `model(bytes)` gives the shapes by node name, each where it stands, with its colours and pictures. Two called `wheel` become `wheel` and `wheel 2`.
-`moving(parts)` keeps groups, sockets, bones and clips. Take one pose alone with `model(bytes, { clip: "walk", at: 0.5 })`.
+`moving(cart)` keeps the groups, sockets, bones and clips. Give it only what changes. A replacement keeps its hinge unless you give
+`pivots: { wheel: [0, 0.2, 0] }`. A new part can `.follow("wheel")`, `.follow("Head")` or `.follow(cart.coat!)` to take the weights and morphs of a skin.
+A cut or a round carries the weights along. Points without weights take them from the nearest surface. At most four bones move each point of a changed mesh.
+`parts: { wheel: null }` takes a part out. If something hangs on it or a clip moves it, the error names it.
+
+Take one pose alone with `model(bytes, { clip: "walk", at: 0.5 })`.
 Use a GLB of triangles with embedded PNG pictures and one UV map per material.
 
 ## Placing

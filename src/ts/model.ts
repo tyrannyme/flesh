@@ -1,9 +1,16 @@
-import { read } from "./read.ts";
-import type { Part } from "./glb.ts";
-import type { Shape } from "./shape.ts";
+import { opened, read, unbind } from "./read.ts";
+import type { Part, Revision } from "./glb.ts";
+import { carried, Shape, type Point } from "./shape.ts";
+import { back, NOWHERE, type Matrix } from "./rig.ts";
+import { MORPH, WEIGHT } from "./kernel.ts";
 
 // The keys remain just the shapes. Only moving, given this same object, needs the file behind them.
-export const saved = new WeakMap<object, Uint8Array>();
+interface Saved {
+  file: Uint8Array;
+  parts: Map<string, { at: number; shape: Shape }>;
+  materials: Map<number, number>;
+}
+export const saved = new WeakMap<object, Saved>();
 
 /** The shapes of a GLB by node name. Give the result to moving to keep the rest of the file. */
 export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: number } = {}): Record<string, Shape> {
@@ -39,6 +46,7 @@ export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: numb
   };
   try {
     const shapes = new Map<string, Shape>();
+    const edit = { nodes: new Map<Shape, number>(), materials: new Map<number, number>() };
     function take(parts: Part[]): void {
       for (const { name, shape, parts: children } of parts) {
         if (shape) {
@@ -52,13 +60,236 @@ export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: numb
         take(children);
       }
     }
-    take(read(file, pose));
+    take(read(file, pose, clip === undefined ? edit : undefined));
     if (!shapes.size) throw new Error("The scene has no shapes. Export a scene with meshes.");
     const parts = Object.fromEntries(shapes);
-    if (clip === undefined) saved.set(parts, new Uint8Array(file));
+    if (clip === undefined) saved.set(parts, {
+      file: new Uint8Array(file), materials: edit.materials,
+      parts: new Map([...shapes].map(([name, shape]) => [name, { at: edit.nodes.get(shape)!, shape }])),
+    });
     return parts;
   } catch (error) {
     const why = error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError ? "The GLB is incomplete. Export it again with the data inside." : (error as Error).message;
     throw new Error(`model: ${why}`);
   }
+}
+
+/** Changes are in the rest pose, in metres. Only changed meshes go back into the space of their node or skin. */
+export interface Changes {
+  parts?: Record<string, Shape | null>;
+  pivots?: Record<string, Point>;
+}
+
+function inverse(m: Matrix, name: string): Matrix {
+  const way = back(m);
+  if (!way) throw new Error(`moving: "${name}" is scaled to nothing. Give it a scale before changing its shape.`);
+  return way;
+}
+
+const place = (m: Matrix, [x, y, z]: Point): Point => [0, 1, 2].map((r) =>
+  m[r * 4]! * x + m[r * 4 + 1]! * y + m[r * 4 + 2]! * z + m[r * 4 + 3]!) as unknown as Point;
+
+const layers = (s: Shape) => s.mesh.layers.flatMap((l) => {
+  const c = carried(l.id);
+  return c && ["bone", "morph", "chain"].includes(c.kind) ? [{ ...c, data: l.data }] : [];
+});
+
+/** Keep each interpolated row. A cut or a union can bring in points from an unweighted tool. */
+function weightsOf(name: string, shape: Shape, before: Shape | undefined, width: number, notes: string[]) {
+  const count = shape.mesh.co.length / 3;
+  const data = new Float64Array(count * width);
+  const put = (from: Shape, only?: Set<number>) => {
+    for (const c of layers(from)) if (c.kind === "bone") {
+      const b = Number(c.name.split(":")[1]);
+      c.data.forEach((w, v) => { if (!only || only.has(v)) data[v * width + b] = w; });
+    }
+  };
+  put(shape);
+  const missing = new Set<number>();
+  for (let v = 0; v < count; v++) if (!data.subarray(v * width, (v + 1) * width).some((w) => w > 0)) missing.add(v);
+  if (missing.size && before) {
+    put(shape.follow(before), missing);
+    notes.push(`"${name}" took weights for ${missing.size} new points from the nearest skin.`);
+  }
+  for (let v = 0; v < count; v++) {
+    let used = 0;
+    for (let j = 0; j < width; j++) if (data[v * width + j]! > 0) used++;
+    if (used > 4) {
+      notes.push(`"${name}" uses the four strongest weights at each point. Leave its mesh unchanged to keep more.`);
+      break;
+    }
+  }
+  return { id: WEIGHT, on: 0 as const, width, mixes: true, data };
+}
+
+/** Only a changed primitive goes through the mesh writer. Say what it cannot bring along. */
+function differences(name: string, mesh: any): string[] {
+  const lost = new Set<string>();
+  for (const p of mesh.primitives) {
+    for (const key of Object.keys(p.attributes)) if (!/^(POSITION|NORMAL|COLOR_0|TEXCOORD_0|JOINTS_\d+|WEIGHTS_\d+)$/.test(key)) lost.add(key);
+    for (const key of Object.keys(p.extensions ?? {})) lost.add(key);
+    if (p.extras) lost.add("primitive extras");
+    for (const target of p.targets ?? []) for (const key of Object.keys(target)) if (key !== "POSITION") lost.add(`morph ${key}`);
+  }
+  for (const key of Object.keys(mesh.extensions ?? {})) lost.add(key);
+  return lost.size ? [`"${name}" has ${[...lost].join(", ")}. Its new mesh leaves these out and computes its own normals. Leave the mesh unchanged to keep them.`] : [];
+}
+
+export function revise(old: Saved, { parts = {}, pivots = {} }: Changes) {
+  const { json, data, roots, stands, holds, pose, morphed } = opened(old.file);
+  if (json.scenes.length !== 1 || json.buffers.length !== 1 || json.buffers[0].uri)
+    throw new Error("moving: editing needs one scene and one embedded buffer. Export just that scene in a GLB.");
+  const revision: Revision = { json, data, nodes: new Map(), materials: old.materials };
+  const parents = new Map<number, number>();
+  const names = new Map<string, number>();
+  const named = (at: number): string => json.nodes[at].name ?? `Part ${at}`;
+  for (const [name, { at }] of old.parts) names.set(name, at);
+  for (const [at, n] of json.nodes.entries()) {
+    if (!stands[at]) continue;
+    for (const c of n.children ?? []) parents.set(c, at);
+    if (n.mesh !== undefined || holds.has(at)) continue;
+    const name = named(at);
+    let key = name;
+    for (let k = 2; names.has(key); k++) key = `${name} ${k}`;
+    names.set(key, at);
+  }
+  const parent = (at: number) => stands[parents.get(at)!] ?? NOWHERE;
+  const targets = (at: number): string[] => {
+    const mesh = json.meshes[json.nodes[at].mesh];
+    return Array.from({ length: mesh?.primitives[0].targets?.length ?? 0 }, (_, i) => mesh.extras?.targetNames?.[i] ?? `Morph ${i}`);
+  };
+  const meshes: Part[] = [];
+  const notes: string[] = [];
+  const removed = new Set<number>();
+  const joints = new Set<number>((json.skins ?? []).flatMap((s: any) => [...s.joints, s.skeleton]));
+  const tracks = (at: number, path?: string) => (json.animations ?? []).filter((a: any) =>
+    a.channels.some((c: any) => c.target.node === at && (!path || path === c.target.path)));
+  for (const [name, shape] of Object.entries(parts)) if (shape === null) {
+    const found = old.parts.get(name);
+    if (!found) throw new Error(`moving: there is no part "${name}" to remove. Choose from ${[...old.parts.keys()].join(", ")}.`);
+    const { at } = found;
+    const held = holds.get(at);
+    const below: number[] = (json.nodes[at].children ?? []).filter((c: number) => c !== held);
+    const clips = [...tracks(at), ...(held === undefined ? [] : tracks(held))].map((a) => a.name);
+    if (below.length || clips.length || joints.has(at)) throw new Error(`moving: keep "${name}". ${[
+      ...(below.length ? [`${below.map(named).join(", ")} hangs on it`] : []),
+      ...(clips.length ? [`the clips ${clips.join(", ")} move it`] : []),
+      ...(joints.has(at) ? ["it belongs to a skeleton"] : []),
+    ].join(" and ")}. Replace the shape instead.`);
+    removed.add(at);
+    if (held !== undefined) removed.add(held);
+    names.delete(name);
+  }
+  for (const [name, point] of Object.entries(pivots)) {
+    const at = old.parts.get(name)?.at;
+    if (at === undefined || removed.has(at) || json.nodes[at].skin !== undefined || !Array.isArray(point) || point.length !== 3 || !point.every(Number.isFinite))
+      throw new Error(`moving: give a rigid part a pivot in metres, as in pivots: { lid: [0, 1, 0] }. Check "${name}".`);
+    const n = json.nodes[at];
+    if (n.matrix || n.children?.some((c: number) => c !== holds.get(at)) || tracks(at, "translation").length)
+      throw new Error(`moving: "${name}" has a matrix, children or moving translation. Keep its pivot or replace its translation clip first.`);
+    n.translation = place(inverse(parent(at), name), point);
+    const move = (m: Matrix) => m.map((x, k) => k % 4 === 3 ? x + point[k >> 2]! - stands[at]![k]! : x);
+    const held = holds.get(at);
+    if (held !== undefined) stands[held] = move(stands[held]!);
+    stands[at] = move(stands[at]!);
+  }
+  const all = new Map(Object.entries(parts));
+  for (const key of Object.keys(pivots)) if (!all.has(key)) all.set(key, old.parts.get(key)!.shape);
+  for (const [name, value] of all) {
+    if (value === null) continue;
+    if (!(value instanceof Shape) || !value.mesh.corners.length) throw new Error(`moving: "${name}" needs a shape with faces. Give it one or use null to remove it.`);
+    const before = old.parts.get(name);
+    if (before?.shape === value && !Object.hasOwn(pivots, name)) continue;
+    let shape = value;
+    let carriedBy = layers(shape);
+    const on = carriedBy.find((c) => !c.name.startsWith("\0") && c.kind !== "morph");
+    if (on && (before || on.kind !== "bone" || !on.data.every((w) => w === 1) || carriedBy.filter((c) => c.kind === "bone").length !== 1))
+      throw new Error(`moving: "${name}" needs one carrier. Keep the original weights or put .follow("bone") on a new part.`);
+    if (before && json.nodes[before.at].skin !== undefined && !carriedBy.some((l) => l.kind === "bone")) {
+      shape = shape.follow(before.shape);
+      carriedBy = layers(shape);
+    }
+    const sources = new Set(carriedBy.filter((c) => c.name.startsWith("\0")).map((c) => Number(c.name.slice(1).split(":")[0])));
+    if (sources.size > 1) throw new Error(`moving: "${name}" follows several meshes. Use .follow with just one skin.`);
+    const source = [...sources][0] ?? (before && (holds.get(before.at) ?? before.at));
+    const skin: number | undefined = source === undefined ? undefined : json.nodes[source].skin;
+    const keys = source === undefined ? [] : targets(source);
+    let at = before?.at;
+    if (at === undefined) {
+      if (names.has(name)) throw new Error(`moving: "${name}" already names a node. Give the new shape a different name.`);
+      const by = on ? names.get(on.name) : undefined;
+      if (on && (by === undefined || json.nodes[by].skin !== undefined))
+        throw new Error(`moving: "${name}" follows "${on.name}". Name a bone or rigid part, or pass the skin itself to .follow().`);
+      at = json.nodes.push({ name, ...(skin !== undefined && { skin }) }) - 1;
+      names.set(name, at);
+      if (by === undefined) roots.push(at);
+      else {
+        (json.nodes[by].children ??= []).push(at);
+        parents.set(at, by);
+      }
+      const m = parent(at);
+      if (skin === undefined) json.nodes[at].translation = place(inverse(m, name), shape.origin);
+      stands[at] = skin === undefined ? m.map((x, k) => k % 4 === 3 ? shape.origin[k >> 2]! : x) : NOWHERE;
+    }
+    const node = holds.get(at) ?? at;
+    const n = json.nodes[node];
+    if (before) notes.push(...differences(name, json.meshes[n.mesh]));
+    if (skin !== n.skin || (before && source !== node))
+      throw new Error(`moving: "${name}" follows another mesh. Use the skin of "${name}" itself.`);
+    const bare = shape.mesh.layers.filter((l) => !["bone", "chain", "morph"].includes(carried(l.id)?.kind ?? ""));
+    if (skin !== undefined) bare.push(weightsOf(name, shape, before?.shape, json.skins[skin].joints.length, notes));
+    if (carriedBy.some((c) => c.kind === "morph" && !c.name.startsWith("\0")))
+      throw new Error(`moving: "${name}" has new morphs. Keep its old morphs or build a new model with moving.`);
+    let co = shape.mesh.co;
+    if (keys.length) {
+      const width = keys.length * 3;
+      const data = new Float64Array(co.length * keys.length);
+      const weights = morphed(source!);
+      co = co.slice();
+      for (let k = 0; k < keys.length; k++) {
+        const c = carriedBy.find((c) => c.kind === "morph" && c.name === `\0${source}:${k}`);
+        if (!c) {
+          notes.push(`The morph "${keys[k]}" moves no points of "${name}" after this change.`);
+          continue;
+        }
+        c.data.forEach((x, i) => {
+          data[Math.floor(i / 3) * width + 3 * k + i % 3] = x;
+          co[i]! -= weights[k]! * x;
+        });
+      }
+      bare.push({ id: MORPH, on: 0, width, mixes: true, data });
+      if (!before) {
+        n.weights = weights;
+        for (const a of tracks(source!, "weights")) {
+          const c = a.channels.find((c: any) => c.target.node === source && c.target.path === "weights");
+          a.channels.push({ ...c, target: { ...c.target, node } });
+        }
+      }
+    }
+    const world = new Shape({ ...shape.mesh, co, layers: bare });
+    const local = skin === undefined ? world.matrix(inverse(stands[node]!, name)) : unbind(name, world, pose(json.skins[skin]));
+    const part: Part = { name, shape: local, parts: [], morphs: keys, ...(skin === undefined ? { place: {} } : { skeleton: String(skin) }) };
+    meshes.push(part);
+    revision.nodes.set(name, { at: node, part });
+  }
+  if (![...old.parts.values()].some(({ at }) => !removed.has(at)) && !meshes.length)
+    throw new Error("moving: the model has no shapes left. Keep or add a part.");
+  if (removed.size) {
+    const remap = (i: number) => i - [...removed].filter((n) => n < i).length;
+    const kept = (ids: number[]) => ids.filter((i) => !removed.has(i)).map(remap);
+    json.nodes = json.nodes.filter((_: unknown, i: number) => !removed.has(i));
+    for (const n of json.nodes) if (n.children) {
+      n.children = kept(n.children);
+      if (!n.children.length) delete n.children;
+    }
+    json.scenes[0].nodes = kept(roots);
+    for (const s of json.skins ?? []) {
+      s.joints = kept(s.joints);
+      if (s.skeleton !== undefined) s.skeleton = remap(s.skeleton);
+    }
+    for (const a of json.animations ?? []) for (const { target } of a.channels) if (target.node !== undefined) target.node = remap(target.node);
+    for (const target of revision.nodes.values()) target.at = remap(target.at);
+  }
+  const skeletons = (json.skins ?? []).map((s: any, k: number) => ({ name: String(k), bones: s.joints.map(String) }));
+  return { revision, meshes, skeletons, notes };
 }
