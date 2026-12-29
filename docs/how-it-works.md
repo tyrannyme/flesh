@@ -60,8 +60,9 @@ Within a run, a rigid part with the same transform keeps its shape. A pose with 
 The times still count for steps, slides and flicker. To check support at a new pose, Flesh tries the triangle pairs that held the last
 one together. Every pair must still touch and each connected group must reach the ground. Otherwise the full search runs again.
 
-A part lists the bones it follows. When two surfaces meet, these lists tell whether one can be clothing on the other. Only crossings
-that occur need records. They are read in part and bone order, with the first moment winning a tie.
+A part lists the bones it follows. When two surfaces meet, these lists tell whether one can be clothing on the other. When a wall
+cuts a piece, only its points and edges need tracing. Only crossings that occur need records. Flesh reads them in part and bone
+order, with the first moment winning a tie.
 
 ## Pictures
 

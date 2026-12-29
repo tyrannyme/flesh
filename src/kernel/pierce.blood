@@ -78,6 +78,7 @@ priv fn Breaches.keep(mut b: Breaches, key: u64, by: f64, when: u64, at: V3) {
     let now = m.clone()
     now.layers.clear()
     let edges = if inward { m.edges().0 } else { [] }
+    let index = CutIndex { points: [], lines: [], local: [] }
     // What lay across a wall when the figure was made belongs there.
     let belong = Belong { of: [], made: [] }
     // They come in the order of their pairs.
@@ -142,11 +143,13 @@ priv fn Breaches.keep(mut b: Breaches, key: u64, by: f64, when: u64, at: V3) {
             }
         }
         let cut = cuts(now, tri, tree, part, edges, own, whole, least_of, most_of, belong, mut found, mut hits, allows)
+        if cut.is_empty() { continue }
+        if index.local.is_empty() { index = CutIndex.of(own, edges) }
         let from = 0u64
         while from < cut.len() {
             let to = from
             while to < cut.len() && cut[to].a == cut[from].a && cut[to].b == cut[from].b { to += 1 }
-            for deepest in swallowed(now, tree, corners, edges, cut[from..to], own, least_of, most_of, least, mut not) {
+            for deepest in swallowed(now, tree, corners, edges, cut[from..to], index, least_of, most_of, least, mut not) {
                 let (v, hit) = deepest
                 let to_group = of[m.corners[tri[hit.tri * 3]]]
                 let pair = of[v] * groups + to_group
@@ -230,28 +233,47 @@ priv struct Belong { of: Vec<Vec<u64>>, made: Vec<(u64, u64)> }
     out
 }
 
+/// The same pieces move through every pose. When a wall cuts one of them,
+/// visit only its points and edges. Local numbers follow vertex order, so
+/// ties between two equally deep points still go to the smaller number.
+priv struct CutIndex { points: Vec<Vec<u64>>, lines: Vec<Vec<u64>>, local: Vec<u64> }
+
+priv fn CutIndex.of(own: [u64], edges: [(u64, u64)]) -> CutIndex {
+    let points = Vec.filled<Vec<u64>>(own.len(), [])
+    let lines = Vec.filled<Vec<u64>>(own.len(), [])
+    let local = Vec.filled<u64>(own.len(), NONE)
+    for v in 0..own.len() {
+        let a = own[v]
+        if a == NONE { continue }
+        local[v] = points[a].len()
+        points[a].push(v)
+    }
+    for e in 0..edges.len() { lines[own[edges[e].0]].push(e) }
+    CutIndex { points: move points, lines: move lines, local: move local }
+}
+
 /// Of piece `a`, cut by the walls of `b` along the edges `cut`: the parts that lie within the bounds of `b`, each by its point that is
 /// farthest from those walls. Of two parts on both sides of a wall, the one that reaches less far from it is the one that went through.
-@overflow(wrap) priv fn swallowed(m: Mesh, tree: Boxes, corners: [[V3; 3]], edges: [(u64, u64)], cut: [Through], own: [u64], low: [V3], high: [V3], least: f64, mut not: Vec<bool>) -> Vec<(u64, Found)> {
+@overflow(wrap) priv fn swallowed(m: Mesh, tree: Boxes, corners: [[V3; 3]], edges: [(u64, u64)], cut: [Through], index: CutIndex, low: [V3], high: [V3], least: f64, mut not: Vec<bool>) -> Vec<(u64, Found)> {
     let (a, b) = (cut[0].a, cut[0].b)
-    let up = [v for v in 0..m.verts()]
+    let n = index.points[a].len()
+    let up = [v for v in 0..n]
     let next = 0u64
-    for e in 0..edges.len() {
+    for e in index.lines[a] {
         if next < cut.len() && cut[next].edge == e {
             next += 1
             continue
         }
         let (u, v) = edges[e]
-        if own[u] != a { continue }
-        let (x, y) = (root(mut up, u), root(mut up, v))
+        let (x, y) = (root(mut up, index.local[u]), root(mut up, index.local[v]))
         if x != y { up[x + y - lesser_of(x, y)] = lesser_of(x, y) }
     }
     // The deepest point of each part that a wall ends, and whether all of it is within the bounds.
-    let ends = Vec.filled<bool>(m.verts(), false)
+    let ends = Vec.filled<bool>(n, false)
     let apart = false
     for c in cut {
         let (u, v) = edges[c.edge]
-        let (x, y) = (root(mut up, u), root(mut up, v))
+        let (x, y) = (root(mut up, index.local[u]), root(mut up, index.local[v]))
         if x == y { continue }
         ends[x] = true
         ends[y] = true
@@ -261,12 +283,11 @@ priv struct Belong { of: Vec<Vec<u64>>, made: Vec<(u64, u64)> }
     if !apart { return out }
     let grow = v3(least, least, least)
     let (from, to) = (low[b].sub(grow), high[b].add(grow))
-    let within = Vec.filled<bool>(m.verts(), true)
-    let best = Vec.filled<Option<(u64, Found)>>(m.verts(), .None)
+    let within = Vec.filled<bool>(n, true)
+    let best = Vec.filled<Option<(u64, Found)>>(n, .None)
     not[b] = false
-    for v in 0..m.verts() {
-        if own[v] != a { continue }
-        let r = root(mut up, v)
+    for v in index.points[a] {
+        let r = root(mut up, index.local[v])
         if !ends[r] { continue }
         let p = m.at(v)
         if !meets(p, p, from, to) { within[r] = false }
@@ -274,16 +295,15 @@ priv struct Belong { of: Vec<Vec<u64>>, made: Vec<(u64, u64)> }
         if tree.nearest_but(corners, p, least * 1.0e6, not) is .Some(hit) { if hit.far > far { best[r] = .Some((v, hit)) } }
     }
     not[b] = true
-    let told = Vec.new<u64>()
     for c in cut {
         let (u, v) = edges[c.edge]
-        let (x, y) = (root(mut up, u), root(mut up, v))
+        let (x, y) = (root(mut up, index.local[u]), root(mut up, index.local[v]))
         if x == y { continue }
         if best[x] is .Some(one) {
             if best[y] is .Some(two) {
                 let (r, deepest) = if one.1.far <= two.1.far { (x, one) } else { (y, two) }
-                if deepest.1.far <= least || !within[r] || told.contains(r) { continue }
-                told.push(r)
+                if deepest.1.far <= least || !within[r] { continue }
+                within[r] = false
                 out.push(deepest)
             }
         }

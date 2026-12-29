@@ -91,4 +91,16 @@ test "an arm that goes through the wall of a hollow thing is told, and one that 
     assert out.i.len() == 4 && out.i[0] == 0 && out.i[1] == 1 && out.i[2] == 0
     // Its end is in the middle, 0.29 from the wall all around.
     assert out.f[0] > 0.2 && out.f[0] < 0.29
+    // Two disconnected copies cross their own walls at the same time.
+    let both = m.clone()
+    beside(mut both, m, v3(4.0, 0.0, 0.0))
+    let now = across.clone()
+    for i in 0..across.len() { now.push(across[i] + (if i % 3 == 0 { 4.0 } else { 0.0 })) }
+    let side = of.clone()
+    for g in of { side.push(g + 2) }
+    let together = Block.new()
+    probe_clip(both, now, side, 4, Vec.filled<bool>(16, false), [k == 4 || k == 14 for k in 0..16u64], 0.02, 0.05, mut together)
+    assert together.i.len() == 8
+    assert together.i[1] == 1 && together.i[2] == 0 && together.i[5] == 3 && together.i[6] == 2
+    assert (together.f[0] - together.f[4]).abs() < 1.0e-8
 }
