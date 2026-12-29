@@ -174,3 +174,21 @@ test("attachments and unsupported attributes are named before anything can disap
   assert.throws(() => moving(old, { parts: { panel: box(1, 1, 1).follow("missing") } }), /panel.*missing/);
   assert.match(moving(old, { parts: { base: old.base!.metal() } }).notes.join(), /base.*_WEAR/);
 });
+
+test("clips on old bones can be added, replaced or left out by name", () => {
+  const old = model(coat());
+  const nod = { seconds: 1, loop: true, layer: "body", speed: 0.5, extras: { beat: 0.2 },
+    chest: [{}, { turn: [0, 0, 40], scale: 2 }], coat: [{}, { wide: 1 }] } as const;
+  const added = moving(old, { clips: { nod }, parts: { band: box(0.2, 0.2, 0.2).up(2).follow(old.coat!) } });
+  assert.deepEqual(added.clips.map((c) => c.name), ["sigh", "nod"]);
+  const { json } = surfaces(added.file!);
+  assert.deepEqual(json.animations[1].extras, { loop: true, layer: "body", speed: 0.5, beat: 0.2 });
+  assert.equal(json.animations[1].channels.filter((c: any) => c.target.path === "weights").length, 2);
+  assert.ok(Math.abs(added.clips[1]!.tracks.find((t) => t.what === "scale")!.values[0]! - 1.2) < 1e-6);
+  const replaced = moving(model(added.file!), { clips: { sigh: { hip: { 0: {}, 2: { move: [1, 0, 0] } } }, nod: null } });
+  assert.deepEqual(replaced.clips.map((c) => c.name), ["sigh"]);
+  assert.equal(replaced.long("sigh"), 2);
+  assert.ok(Math.abs(model(replaced.file!, { clip: "sigh", at: 2 }).coat!.middle[0] - old.coat!.middle[0] - 1) < 1e-6);
+  assert.throws(() => moving(old, { clips: { missing: null } }), /missing/);
+  assert.throws(() => moving(old, { clips: { nod: { absent: { 0: {} } } } }), /absent.*chest/);
+});

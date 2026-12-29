@@ -68,7 +68,7 @@ const said = ({ loop, speed, layer, extras: own }: Clip) => {
 export interface Revision {
   json: any;
   data: Uint8Array;
-  nodes: Map<string, { at: number; part: Part }>;
+  nodes: Map<string, { at: number; mesh?: number; part: Part }>;
   materials: Map<number, number>;
 }
 
@@ -123,7 +123,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
   };
   // `base` is where the part stands that it hangs on, if both were built where they are in the model.
   const node = (part: Part, above: Matrix, group: string, base: Point = [0, 0, 0]): number => {
-    const at = revision?.nodes.get(part.name)?.at ?? nodes.push({}) - 1;
+    const at = revision ? revision.nodes.get(part.name)!.mesh! : nodes.push({}) - 1;
     const rigged = part.skeleton !== undefined;
     if (rigged && part.place) throw new Error(`"${part.name}" is bent by a skeleton, so it stands in the model and takes no place of its own.`);
     const made: Record<string, unknown> = { name: part.name };
@@ -271,6 +271,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
     const inputs = new Map<string, number>();
     const channels = clip.tracks.map((track) => {
       const { at, part } = find(track.part, who, true);
+      const mesh = revision?.nodes.get(track.part)?.mesh ?? holds.get(at) ?? at;
       const [path, size, type] = PATHS[track.what];
       const wide = size || part.morphs?.length || 0;
       const seconds = Float32Array.from(track.times);
@@ -290,7 +291,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
       if (!inputs.has(key)) inputs.set(key, accessor(floats(seconds), { componentType: 5126, count: seconds.length, type: "SCALAR", min: [seconds[0]!], max: [seconds[seconds.length - 1]!] }));
       const turns = packed && track.what === "turn";
       const output = accessor(turns ? new Uint8Array(Int16Array.from(values, (x) => Math.round(x * 32767)).buffer) : floats(values), { componentType: turns ? 5122 : 5126, ...(turns ? { normalized: true } : {}), count: size ? seconds.length : values.length, type });
-      return { sampler: samplers.push({ input: inputs.get(key)!, output, interpolation: track.hold ? "STEP" : "LINEAR" }) - 1, target: { node: track.what === "morphs" ? holds.get(at) ?? at : at, path } };
+      return { sampler: samplers.push({ input: inputs.get(key)!, output, interpolation: track.hold ? "STEP" : "LINEAR" }) - 1, target: { node: track.what === "morphs" ? mesh : at, path } };
     });
     if (!channels.length) throw new Error(`${who} moves nothing. Give it a track, or leave it out.`);
     return { name: clip.name, samplers, channels, ...said(clip) };

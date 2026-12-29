@@ -135,10 +135,17 @@ function differences(name: string, mesh: any): string[] {
   return lost.size ? [`"${name}" has ${[...lost].join(", ")}. Its new mesh leaves these out and computes its own normals. Leave the mesh unchanged to keep them.`] : [];
 }
 
-export function revise(old: Saved, { parts = {}, pivots = {} }: Changes) {
+export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: Record<string, unknown>) {
   const { json, data, roots, stands, holds, pose, morphed } = opened(old.file);
   if (json.scenes.length !== 1 || json.buffers.length !== 1 || json.buffers[0].uri)
     throw new Error("moving: editing needs one scene and one embedded buffer. Export just that scene in a GLB.");
+  for (const [name, moves] of Object.entries(clips)) {
+    const found = (json.animations ?? []).filter((a: any, i: number) => (a.name ?? `Clip ${i}`) === name);
+    if (found.length > 1) throw new Error(`moving: several clips are called "${name}". Give them different names first.`);
+    if (!found.length && moves === null) throw new Error(`moving: there is no clip "${name}" to remove. Check its name.`);
+    if (found.length) json.animations.splice(json.animations.indexOf(found[0]), 1);
+  }
+  if (!json.animations?.length) delete json.animations;
   const revision: Revision = { json, data, nodes: new Map(), materials: old.materials };
   const parents = new Map<number, number>();
   const names = new Map<string, number>();
@@ -158,6 +165,7 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes) {
     const mesh = json.meshes[json.nodes[at].mesh];
     return Array.from({ length: mesh?.primitives[0].targets?.length ?? 0 }, (_, i) => mesh.extras?.targetNames?.[i] ?? `Morph ${i}`);
   };
+  const followers = new Map<string, string>();
   const meshes: Part[] = [];
   const notes: string[] = [];
   const removed = new Set<number>();
@@ -260,6 +268,8 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes) {
       bare.push({ id: MORPH, on: 0, width, mixes: true, data });
       if (!before) {
         n.weights = weights;
+        const from = [...old.parts].find(([, p]) => (holds.get(p.at) ?? p.at) === source);
+        if (from) followers.set(name, from[0]);
         for (const a of tracks(source!, "weights")) {
           const c = a.channels.find((c: any) => c.target.node === source && c.target.path === "weights");
           a.channels.push({ ...c, target: { ...c.target, node } });
@@ -274,6 +284,11 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes) {
   }
   if (![...old.parts.values()].some(({ at }) => !removed.has(at)) && !meshes.length)
     throw new Error("moving: the model has no shapes left. Keep or add a part.");
+  for (const [name, at] of names) {
+    const mesh = holds.get(at) ?? at;
+    const part = revision.nodes.get(name)?.part ?? { name, parts: [], morphs: targets(mesh) };
+    revision.nodes.set(name, { at, mesh, part });
+  }
   if (removed.size) {
     const remap = (i: number) => i - [...removed].filter((n) => n < i).length;
     const kept = (ids: number[]) => ids.filter((i) => !removed.has(i)).map(remap);
@@ -288,8 +303,11 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes) {
       if (s.skeleton !== undefined) s.skeleton = remap(s.skeleton);
     }
     for (const a of json.animations ?? []) for (const { target } of a.channels) if (target.node !== undefined) target.node = remap(target.node);
-    for (const target of revision.nodes.values()) target.at = remap(target.at);
+    for (const target of revision.nodes.values()) {
+      target.at = remap(target.at);
+      target.mesh = remap(target.mesh!);
+    }
   }
   const skeletons = (json.skins ?? []).map((s: any, k: number) => ({ name: String(k), bones: s.joints.map(String) }));
-  return { revision, meshes, skeletons, notes };
+  return { revision, meshes, skeletons, notes, followers };
 }

@@ -27,17 +27,18 @@ of a wheel and give the new surface the same material.
 
 ```ts
 import { readFileSync } from "node:fs";
-import { model, rod } from "flesh";
+import { model, moving, rod } from "flesh";
 
 const parts = model(readFileSync(new URL("./old.glb", import.meta.url)));
 const wheel = parts.wheel!;
 const bore = rod(wheel.size[1] + 0.02, 0.03).at(...wheel.middle).of(wheel.materials[0]!);
-export default { ...parts, wheel: wheel.cut(bore) };
+export default moving(parts, { parts: { wheel: wheel.cut(bore) } });
 ```
 
 The parts are already in place, in metres, with Y up. A GLB has triangles. To change the curve of a profile or the width of
-a bevel, it is often easier to make that part again. `model` gives one pose. For movement, put back the hinges, parents,
-bones and clips from the script. Check the seconds against the file. A key at 0.6 seconds can land at frame 14 of 24.
+a bevel, it is often easier to make that part again. Give `moving` the object from `model` and just the changes.
+The old hinges, parents, bones, weights, morphs and clips go with it. Add a clip on the old bones by name with `clips` beside `parts`.
+See [Parts from a finished model](guide.md#parts-from-a-finished-model).
 
 Keep a shared picture when the game uses it. Take the material from an old part and give each new corner its place with
 `.uv`. For a gradient in the third of eight equal strips, use `.uv(([, y]) => [2.5 / 8, (y - low) / (high - low)])`.

@@ -85,7 +85,10 @@ smooth line through a few points, for the outline of a `plate`, a `lathe` or a `
 import { readFileSync } from "node:fs";
 import { model, moving } from "flesh";
 const cart = model(readFileSync(new URL("./cart.glb", import.meta.url)));
-export default moving(cart, { parts: { wheel: cart.wheel!.scale(1.1) } });
+export default moving(cart, {
+  parts: { wheel: cart.wheel!.scale(1.1) },
+  clips: { spin: { wheel: { 0: {}, 1: { turn: [360, 0, 0] } } } },
+});
 ```
 
 `model(bytes)` gives the shapes by node name, each where it stands, with its colours and pictures. Two called `wheel` become `wheel` and `wheel 2`.
@@ -94,8 +97,10 @@ export default moving(cart, { parts: { wheel: cart.wheel!.scale(1.1) } });
 A cut or a round carries the weights along. Points without weights take them from the nearest surface. At most four bones move each point of a changed mesh.
 `parts: { wheel: null }` takes a part out. If something hangs on it or a clip moves it, the error names it.
 
-Take one pose alone with `model(bytes, { clip: "walk", at: 0.5 })`.
-Use a GLB of triangles with embedded PNG pictures and one UV map per material.
+A clip can move an old bone by name. The same name replaces a clip. `clips: { spin: null }` takes it out.
+In a job with `change`, write `import cart from "model"` in place of reading the file.
+Export the shapes alone to leave out movement. Take one pose with `model(bytes, { clip: "walk", at: 0.5 })`.
+Use a GLB with one scene of triangles, embedded PNG pictures and one UV map per material. Leave out `--web` and `--packed` when keeping movement.
 
 ## Placing
 

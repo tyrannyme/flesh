@@ -2,7 +2,7 @@ import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong }
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, type Aim } from "./look.ts";
 import { saved, revise, type Changes } from "./model.ts";
-import { open, read } from "./read.ts";
+import { open, own, read } from "./read.ts";
 import { glb, type Part, type Place } from "./glb.ts";
 import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
@@ -384,6 +384,53 @@ function finished(file: Uint8Array): Moving {
   return out;
 }
 
+/** Use the same key lists, poses, easing and loop checks as for a new model. Here a node already has
+ * a rest transform. Its translation is in its parent's space and its scale is along its own axes. */
+function additions(edit: ReturnType<typeof revise>, changes: Record<string, Moves | null>): Clip[] {
+  const { json, nodes } = edit.revision;
+  const things = new Map<string, Thing>();
+  const above = new Map<number, { matrix: Matrix; turn: Turn }>();
+  function visit(at: number, matrix: Matrix, turn: Turn) {
+    above.set(at, { matrix, turn });
+    const n = json.nodes[at], local = own(n);
+    const here = times(matrix, placed(local)), rotation = after(turn, local.turn ?? STILL);
+    for (const child of n.children ?? []) visit(child, here, rotation);
+  }
+  for (const root of json.scenes[0].nodes) visit(root, NOWHERE, STILL);
+  for (const [path, { at, part }] of nodes) {
+    const n = json.nodes[at], local = own(n);
+    const parent = above.get(at)!;
+    things.set(path, {
+      path, morphs: part.morphs ?? [], still: n.skin === undefined ? undefined : "skin",
+      rest: local.at ?? REST.move, in: parent.turn, own: after(parent.turn, local.turn ?? STILL),
+      local: { parent: parent.matrix, scale: local.scale ?? REST.scale },
+    });
+  }
+  const clips: Clip[] = [];
+  for (const [name, moves] of Object.entries(changes)) {
+    if (moves === null) continue;
+    if (moves.look !== undefined || moves.unnatural !== undefined)
+      throw new Error(`moving: "${name}" needs eye or anatomy information absent from a finished file. Use poses on its bones and morphs instead.`);
+    const does = resolve(name, moves, things, [], new Map());
+    const clip = written(name, moves, does, (t) => t.path);
+    for (const track of clip.tracks) {
+      const { at } = nodes.get(track.part)!;
+      const n = json.nodes[at];
+      if (n.matrix && track.what !== "morphs") {
+        const { at, turn, scale } = own(n);
+        Object.assign(n, { translation: at, rotation: turn, scale });
+        delete n.matrix;
+      }
+    }
+    for (const [part, source] of edit.followers) {
+      const track = clip.tracks.find((t) => t.part === source && t.what === "morphs");
+      if (track && !clip.tracks.some((t) => t.part === part && t.what === "morphs")) clip.tracks.push({ ...track, part });
+    }
+    clips.push(clip);
+  }
+  return clips;
+}
+
 /**
  * Makes a model move: `moving({ body, arm }, { clips: { wave: { loop: true, arm: { 0: {}, 0.4: { turn: [0, 0, 60] }, 0.8: {} } } } })`.
  * A clip says for a part or a bone what it does at each second. With `bones`, parts bend: every point follows the bones near it,
@@ -391,17 +438,25 @@ function finished(file: Uint8Array): Moving {
  * `layers` shares the bones out between clips that play at the same time: `{ legs: "Hips", arms: "Spine" }` gives each layer a bone and all that
  * hangs on it, down to where another layer begins.
  */
-export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = {}, unnatural, loose = [], parts: changes, pivots }: Changes & { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
+export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: requested = {}, unnatural, loose = [], parts: changes, pivots }: Changes & { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves | null }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
   const original = saved.get(model);
-  if (original && !Object.keys(bones).length && !Object.keys(clips).length) {
-    if (!changes && !pivots) return finished(original.file);
-    const edit = revise(original, { parts: changes, pivots });
-    const out = finished(glb("", edit.meshes, edit).bytes);
-    out.notes.push(...edit.notes);
+  if (original && !Object.keys(bones).length) {
+    if (Object.keys(layers).length || unnatural !== undefined)
+      throw new Error("moving: a finished file keeps its skeleton. Put layer on a clip and leave out layers and unnatural.");
+    const edit = changes || pivots || Object.keys(requested).length ? revise(original, { parts: changes, pivots }, requested) : undefined;
+    const out = finished(edit ? glb("", edit.meshes, { ...edit, clips: additions(edit, requested) }).bytes : original.file);
+    if (edit) out.notes.push(...edit.notes);
+    out.loose = [loose].flat();
+    for (const [name, moves] of Object.entries(requested)) if (moves) {
+      if (moves.air === true) out.air.add(name);
+      const tucks = tucked(moves.tucks);
+      if (tucks) out.tucks.set(name, tucks);
+    }
     return out;
   }
-  if (changes || pivots) throw new Error("moving: give the result of model(bytes) first to change a finished model.");
+  if (changes || pivots || Object.values(requested).includes(null)) throw new Error("moving: give the result of model(bytes) first to change a finished model.");
+  const clips = requested as Record<string, Moves>;
   const parts: Parts = model instanceof Shape ? { model } : model;
   const joints = skeleton(bones);
   const notes: string[] = [];
@@ -881,7 +936,7 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride
 
 /** Something a clip can move. `still` says why it can't be moved, turned or scaled itself. `rest` is how far it stands from what it
  * hangs on, `in` how that rests, and `own` how it rests itself. */
-interface Thing { path: string; morphs: string[]; still: "skin" | "group" | undefined; rest: Point; in: Turn; own: Turn; bone?: boolean }
+interface Thing { path: string; morphs: string[]; still: "skin" | "group" | undefined; rest: Point; in: Turn; own: Turn; bone?: boolean; local?: { parent: Matrix; scale: Point } }
 interface Does { thing: Thing; at: number[]; poses: Pose[] }
 
 /** The names a clip tucks away, or nothing where `tucks` is a part of that name with its keys. */
@@ -929,7 +984,7 @@ function resolve(clip: string, moves: Moves, things: Map<string, Thing>, joints:
           if (word === "turn" && Array.isArray(x) && x.length && x.every(Array.isArray)) x.forEach((t, k) => t.length === 4 && t.every(Number.isFinite) ? t : three(`moving: turn ${k + 1} of ${where}`, t));
           else if (word !== "scale" || typeof x !== "number") three(`moving: ${word} of ${where}`, x);
           else if (!Number.isFinite(x)) throw new Error(`moving: scale of ${where} is ${x}. It must be a number.`);
-          if (thing.still === "skin") throw new Error(`moving: ${name} bends with the bones, so the clip ${clip} can't ${word} it. Move a bone, or hold it to one with ${name.split(".").pop()}.follow("${joints[0]!.name}") and move it from there.`);
+          if (thing.still === "skin") throw new Error(`moving: ${name} bends with the bones, so the clip ${clip} can't ${word} it. Move a bone, or hold it to one with ${name.split(".").pop()}.follow("${joints[0]?.name ?? "Head"}") and move it from there.`);
           if (thing.still === "group") throw new Error(`moving: ${name} has parts that bones hold, so the clip ${clip} can't ${word} it. Move a bone instead.`);
         } else if (!thing.morphs.includes(word))
           throw new Error(`moving: ${where} has "${word}". A pose has move, turn and scale${thing.morphs.length ? `, and this part's morphs: ${list(thing.morphs)}` : shapes.has(thing.path) ? `, or a morph, which this part would get from ${name}.morph("${word}", (p) => …)` : ""}.`);
@@ -1029,9 +1084,14 @@ function written(name: string, moves: Moves, does: Does[], went: (t: Thing) => s
     };
     if (!thing.still) {
       const out = undo(thing.in);
-      track("at", three("move"), ease, (x) => x.every((v) => v === 0), (x) => spun(out, x.map((v, a) => v + thing.rest[a]!) as unknown as Point));
+      track("at", three("move"), ease, (x) => x.every((v) => v === 0), (x) => {
+        if (!thing.local) return spun(out, x.map((v, a) => v + thing.rest[a]!) as unknown as Point);
+        const way = back(thing.local.parent);
+        if (!way) throw new Error(`moving: the parent of "${thing.path}" is scaled to nothing. Give it a scale before moving it.`);
+        return thing.rest.map((v, r) => v + way[r * 4]! * x[0]! + way[r * 4 + 1]! * x[1]! + way[r * 4 + 2]! * x[2]!);
+      });
       track("turn", three("turn"), true, (x) => x.every((v) => v === 0), (x) => after(after(out, turned(x as unknown as Point)), thing.own));
-      track("scale", three("scale"), ease, (x) => x.every((v) => v === 1), (x) => spun(undo(thing.own), x as unknown as Point).map(Math.abs));
+      track("scale", three("scale"), ease, (x) => x.every((v) => v === 1), (x) => thing.local ? x.map((v, a) => v * thing.local!.scale[a]!) : spun(undo(thing.own), x as unknown as Point).map(Math.abs));
     }
     if (thing.morphs.length) track("morphs", thing.morphs.map((m) => row((p) => (p[m] as number | undefined) ?? 0)), ease, (x) => x.every((v) => v === 0), (x) => x);
   }
