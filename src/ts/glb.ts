@@ -65,7 +65,17 @@ const said = ({ loop, speed, layer, extras: own }: Clip) => {
 };
 
 /** The finished model as a binary glTF file. `smaller` says which widths were halved, and `flat` which materials lost their bumps. */
-export function glb(name: string, given: Part[], { skeletons = [], clips = [] }: { skeletons?: Skeleton[]; clips?: Clip[] } = {}, { web, packed = false, unsigned = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
+export function glb(name: string, given: Part[], { skeletons = [], clips = [], file }: { skeletons?: Skeleton[]; clips?: Clip[]; file?: Uint8Array } = {}, { web, packed = false, unsigned = false }: Meant = {}): { bytes: Uint8Array; triangles: number; smaller: string[]; flat: string[] } {
+  if (file) {
+    if (web || packed) throw new Error("This model keeps the packing of its finished file. Leave out --web and --packed.");
+    const count = (parts: Part[]): number => parts.reduce((n, p) => n + count(p.parts) + (p.shape?.mesh.corners.length ?? 0) / 3, 0);
+    if (!unsigned) return { bytes: file.slice(), triangles: count(given), smaller: [], flat: [] };
+    const length = new DataView(file.buffer, file.byteOffset).getUint32(12, true);
+    const json = JSON.parse(new TextDecoder().decode(file.subarray(20, 20 + length)));
+    delete json.asset.generator;
+    const data = file.subarray(28 + length);
+    return { bytes: binary(json, [data], data.length), triangles: count(given), smaller: [], flat: [] };
+  }
   const drawn = (ps: Part[]): Part[] => ps.map((p) => ({ ...p, ...(p.shape && { shape: lined(p.shape) }), parts: drawn(p.parts) }));
   const parts = drawn(given);
   const views: object[] = [];
@@ -325,6 +335,10 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
     bufferViews: views,
     buffers: [{ byteLength: size }],
   };
+  return { bytes: binary(json, chunks, size), triangles, smaller: [...smaller], flat: [...flat] };
+}
+
+function binary(json: object, chunks: Uint8Array[], size: number): Uint8Array {
   const text = new TextEncoder().encode(JSON.stringify(json));
   const textSize = (text.length + 3) & ~3;
   const out = new Uint8Array(12 + 8 + textSize + 8 + size);
@@ -341,5 +355,5 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [] }:
   head.setUint32(at + 4, 0x004e4942, true);
   at += 8;
   for (const c of chunks) out.set(c, at), (at += c.length);
-  return { bytes: out, triangles, smaller: [...smaller], flat: [...flat] };
+  return out;
 }

@@ -13,7 +13,7 @@ export interface Model {
 
 /** How a model with clips and morphs stands: at a second of a clip, by its place in the file, or with one morph all the way on and the
  * others off. */
-export interface Stance { clip?: number; at?: number; morph?: string }
+export interface Stance { clip?: number; at?: number; morph?: string; together?: { clip: number; at: number }[] }
 
 type Pose = Stance | ((document: any) => Stance);
 
@@ -162,12 +162,14 @@ function opened(file: Uint8Array, choice: Pose = {}): Opened {
   };
   // What the clip makes of each node at that second.
   const moved = new Map<number, { translation?: number[]; rotation?: number[]; scale?: number[]; weights?: number[] }>();
-  const clip = stance.clip === undefined ? undefined : json.animations?.[stance.clip];
-  if (stance.clip !== undefined && !clip) throw new Error(`This model has no clip ${stance.clip}.`);
-  for (const { sampler, target } of clip?.channels ?? []) {
-    if (target.node === undefined || !["translation", "rotation", "scale", "weights"].includes(target.path)) continue;
-    const { input, output, interpolation } = clip.samplers[sampler];
-    moved.set(target.node, { ...moved.get(target.node), [target.path]: said(numbers(input), numbers(output), interpolation, stance.at ?? 0, target.path === "rotation") });
+  for (const { clip: index, at } of stance.together ?? (stance.clip === undefined ? [] : [{ clip: stance.clip, at: stance.at }])) {
+    const clip = json.animations?.[index];
+    if (!clip) throw new Error(`This model has no clip ${index}.`);
+    for (const { sampler, target } of clip.channels) {
+      if (target.node === undefined || !["translation", "rotation", "scale", "weights"].includes(target.path)) continue;
+      const { input, output, interpolation } = clip.samplers[sampler];
+      moved.set(target.node, { ...moved.get(target.node), [target.path]: said(numbers(input), numbers(output), interpolation, at ?? 0, target.path === "rotation") });
+    }
   }
   const morphed = (at: number): number[] => {
     const n = json.nodes[at];

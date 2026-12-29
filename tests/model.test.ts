@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { box, material, model, moving } from "../src/ts/index.ts";
+import { box, material, model, moving, socket } from "../src/ts/index.ts";
 import { glb } from "../src/ts/glb.ts";
-import { surfaces } from "../src/ts/read.ts";
+import { read, surfaces } from "../src/ts/read.ts";
 import { png } from "../src/ts/png.ts";
 
 test("model takes placed parts by name and keeps their pictures through a change", () => {
@@ -52,4 +52,25 @@ test("a picture on an edited part keeps its GLB wrap modes without changing othe
   const plain = surfaces(make(board.of(material("tile", "#fff", { image: { name: "tile", png: pngBytes } }))));
   assert.equal(plain.json.samplers.length, 2);
   assert.equal(plain.json.textures[0].sampler, 0);
+});
+
+test("moving keeps a finished rig, its sockets and its samplers down to the last byte", () => {
+  const source = moving({ group: { coat: box(1, 2, 1).stand().follow(([, y]) => ({ hip: 1 - y / 2, chest: y / 2 }))
+    .morph("breathe", ([x, y, z]) => [x, y, z * 1.2]), clasp: socket([0, 1, 0], [1, 0, 0]).follow("chest") } }, {
+    bones: { hip: { from: [0, 0, 0], to: [0, 1, 0] }, chest: { on: "hip", to: [0, 2, 0] } },
+    layers: { body: "hip" }, clips: {
+      walk: { loop: true, speed: 2, layer: "body", extras: { steps: [0.2, 0.7] }, seconds: 1, hip: [{}, { turn: [0, 25, 0] }] },
+      sigh: { coat: { 0: {}, 1: { breathe: 1 } } },
+    },
+  });
+  for (const packed of [true, false]) {
+    const file = glb("coat", source.parts, source, { packed }).bytes;
+    const next = moving(model(file));
+    assert.deepEqual(glb("coat", next.parts, next).bytes, file);
+    for (const clip of next.clips) for (let k = 0; k < 30; k++) {
+      const at = next.long(clip.name) * k / 29;
+      assert.deepEqual(next.at(clip.name, at)[0]!.parts[0]!.shape!.mesh.co, read(file, { clip: next.clips.indexOf(clip), at })[0]!.parts[0]!.shape!.mesh.co);
+    }
+    assert.equal(surfaces(glb("coat", next.parts, next, { unsigned: true }).bytes).json.asset.generator, undefined);
+  }
 });

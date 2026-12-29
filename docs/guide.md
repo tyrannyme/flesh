@@ -89,7 +89,7 @@ export default { ...parts, wheel: parts.wheel!.scale(1.1) };
 ```
 
 `model(bytes)` gives the shapes by node name, each where it stands, with its colours and pictures. Two called `wheel` become `wheel` and `wheel 2`.
-Take one pose with `model(bytes, { clip: "walk", at: 0.5 })`. Groups, sockets, bones and clips stay in the old file.
+`moving(parts)` keeps groups, sockets, bones and clips. Take one pose alone with `model(bytes, { clip: "walk", at: 0.5 })`.
 Use a GLB of triangles with embedded PNG pictures and one UV map per material.
 
 ## Placing

@@ -2,7 +2,10 @@ import { read } from "./read.ts";
 import type { Part } from "./glb.ts";
 import type { Shape } from "./shape.ts";
 
-/** The shapes of a GLB in one pose, by node name. Groups, sockets and motion stay in the old file. */
+// The keys remain just the shapes. Only moving, given this same object, needs the file behind them.
+export const saved = new WeakMap<object, Uint8Array>();
+
+/** The shapes of a GLB by node name. Give the result to moving to keep the rest of the file. */
 export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: number } = {}): Record<string, Shape> {
   if (!(file instanceof Uint8Array)) throw new Error("model: give it the bytes of a GLB, as in model(readFileSync(file)).");
   if (at !== undefined && (clip === undefined || !Number.isFinite(at) || at < 0))
@@ -51,7 +54,9 @@ export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: numb
     }
     take(read(file, pose));
     if (!shapes.size) throw new Error("The scene has no shapes. Export a scene with meshes.");
-    return Object.fromEntries(shapes);
+    const parts = Object.fromEntries(shapes);
+    if (clip === undefined) saved.set(parts, new Uint8Array(file));
+    return parts;
   } catch (error) {
     const why = error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError ? "The GLB is incomplete. Export it again with the data inside." : (error as Error).message;
     throw new Error(`model: ${why}`);

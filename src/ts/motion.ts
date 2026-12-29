@@ -1,6 +1,8 @@
 import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong } from "./anatomy.ts";
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, type Aim } from "./look.ts";
+import { saved } from "./model.ts";
+import { open, read } from "./read.ts";
 import type { Part, Place } from "./glb.ts";
 import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
@@ -79,6 +81,8 @@ const REST = { move: [0, 0, 0], turn: [0, 0, 0], scale: [1, 1, 1] } as const;
 
 /** A model that moves. */
 export class Moving {
+  /** A finished file keeps its own bind matrices, joint order and animation samplers. */
+  file?: Uint8Array;
   /** The model as it was made, in place. */
   readonly still: Part[];
   /** The same for a file: parts in places of their own, and the bones. */
@@ -185,6 +189,12 @@ export class Moving {
     };
   }
   #pose(clip: string, seconds: number, rigid?: Rigid): Part[] {
+    if (this.file) {
+      const all = this.played(clip);
+      return read(this.file, { together: all.map((c) => ({
+        clip: this.clips.indexOf(c), at: all.length > 1 && c.loop && ends(c) ? seconds % ends(c) : seconds,
+      })) });
+    }
     const now = this.#now(clip, seconds);
     const stands = this.#stands(now);
     const seen = new Map<string, Shape>();
@@ -353,6 +363,27 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
   return { bare, bones, chains, morphs, ...(eye && { eye }) };
 }
 
+/** Keep the original file even for a model with no clips. Games can still turn its joints. */
+function finished(file: Uint8Array): Moving {
+  const { parts, skeletons, clips } = open(file);
+  const out = new Moving(read(file), parts, skeletons, clips, []);
+  out.file = file;
+  const joints = new Set(skeletons.flatMap((s) => s.bones));
+  const paths = new Map<string, string>();
+  const visit = (parts: Part[], above: string) => {
+    for (const p of parts) {
+      const path = above + p.name;
+      paths.set(p.name, path);
+      if (joints.has(p.name)) out.went.set(`\0${p.name}`, path);
+      visit(p.parts, path + ".");
+    }
+  };
+  visit(parts, "");
+  for (const s of skeletons) s.bones = s.bones.map((b) => paths.get(b)!);
+  for (const c of clips) for (const t of c.tracks) t.part = paths.get(t.part)!;
+  return out;
+}
+
 /**
  * Makes a model move: `moving({ body, arm }, { clips: { wave: { loop: true, arm: { 0: {}, 0.4: { turn: [0, 0, 60] }, 0.8: {} } } } })`.
  * A clip says for a part or a bone what it does at each second. With `bones`, parts bend: every point follows the bones near it,
@@ -362,6 +393,8 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
  */
 export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips = {}, unnatural, loose = [] }: { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
+  const original = saved.get(model);
+  if (original && !Object.keys(bones).length && !Object.keys(clips).length) return finished(original);
   const parts: Parts = model instanceof Shape ? { model } : model;
   const joints = skeleton(bones);
   const notes: string[] = [];
