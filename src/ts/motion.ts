@@ -2,7 +2,7 @@ import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong }
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, type Aim } from "./look.ts";
 import { saved, revise, type Changes } from "./model.ts";
-import { open, own, read, said } from "./read.ts";
+import { open, own, playback, said } from "./read.ts";
 import { glb, type Part, type Place } from "./glb.ts";
 import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
@@ -83,6 +83,7 @@ const REST = { move: [0, 0, 0], turn: [0, 0, 0], scale: [1, 1, 1] } as const;
 export class Moving {
   /** A finished file keeps its own bind matrices, joint order and animation samplers. */
   file?: Uint8Array;
+  #play?: ReturnType<typeof playback>;
   /** The model as it was made, in place. */
   readonly still: Part[];
   /** The same for a file: parts in places of their own, and the bones. */
@@ -191,7 +192,7 @@ export class Moving {
   #pose(clip: string, seconds: number, rigid?: Rigid): Part[] {
     if (this.file) {
       const all = this.played(clip);
-      return read(this.file, { together: all.map((c) => ({
+      return (this.#play ??= playback(this.file))({ together: all.map((c) => ({
         clip: this.clips.indexOf(c), at: all.length > 1 && c.loop && ends(c) ? seconds % ends(c) : seconds,
       })) });
     }
@@ -366,7 +367,7 @@ function unpacked(shape: Shape): { bare: Layer[]; bones: Map<string, Float64Arra
 /** Keep the original file even for a model with no clips. Games can still turn its joints. */
 function finished(file: Uint8Array): Moving {
   const { parts, skeletons, clips } = open(file);
-  const out = new Moving(read(file), parts, skeletons, clips, []);
+  const out = new Moving(playback(file)(), parts, skeletons, clips, []);
   out.file = file;
   // File tracks have typed arrays, spherical interpolation for turns and sometimes cubic tangents.
   out.moment = (t, at) => said(t.times as Float64Array, t.values as Float64Array, "curved" in t ? "CUBICSPLINE" : t.hold ? "STEP" : "LINEAR", at, t.what === "turn");

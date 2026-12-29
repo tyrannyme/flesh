@@ -223,3 +223,13 @@ test("curved tracks retain their tangents when a part changes", () => {
   assert.equal(out.places("lift", 0.5).get("lid")![7], 0.75);
   assert.equal(out.at("lift", 0.5)[0]!.shape!.middle[1], 0.75);
 });
+
+test("the poses of a saved clip share the same picture", () => {
+  const image = { name: "mark", png: png({ width: 1, height: 1, rgb: Uint8Array.of(20, 75, 40) }) };
+  const source = moving({ lid: box(1, 1, 1).of(material("lid", "#fff", { image })) },
+    { clips: { lift: { lid: { 0: {}, 1: { move: [0, 1, 0] } } } } });
+  const out = moving(model(glb("lid", source.parts, source).bytes));
+  const picture = (at: number) => out.at("lift", at)[0]!.shape!.materials[0]!.image;
+  assert.ok(picture(0));
+  assert.equal(picture(0), picture(0.5));
+});

@@ -20,6 +20,12 @@ type Pose = Stance | ((document: any) => Stance);
 /** A binary glTF file as parts that stand still. Their shapes hold where they are in the model. */
 export const read = (file: Uint8Array, stance: Pose = {}, edit?: Editing): Part[] => unpack(file, true, stance, edit).parts;
 
+/** Checks sample every clip. Share the pictures of this file across those poses. */
+export function playback(file: Uint8Array) {
+  const pictures = new Map<string, Texture>();
+  return (stance: Stance = {}) => unpack(file, true, stance, undefined, pictures).parts;
+}
+
 interface Editing {
   materials: Map<number, number>;
   nodes: Map<Shape, number>;
@@ -238,10 +244,9 @@ function move(a: Float64Array, i: number, m: Matrix, all = 1, one = 1): void {
 /** The place a node gives itself. */
 export const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
 
-function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Editing): Model {
+function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Editing, kept = new Map<string, Texture>()): Model {
   const { json, view, numbers, roots, stands, holds, morphed, pose: posed, pull: pulled } = opened(file, stance);
   const editing = typeof stance === "function";
-  const kept = new Map<string, Texture>();
   const texture = (t: { index: number } | undefined, what: string): { [k: string]: Texture } => {
     if (!t) return {};
     const { source, sampler } = json.textures[t.index];
