@@ -358,7 +358,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
     }
     if (likes.length) old.extensionsUsed = [...new Set([...(old.extensionsUsed ?? []), ...likes])];
     old.buffers[0].byteLength = size;
-    return { bytes: binary(old, chunks, size), triangles, smaller: [], flat: [] };
+    return { bytes: revised(old, chunks, size), triangles, smaller: [], flat: [] };
   }
   const json = {
     asset: { version: "2.0", ...(!unsigned && { generator: "flesh" }) },
@@ -377,6 +377,57 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
     buffers: [{ byteLength: size }],
   };
   return { bytes: binary(json, chunks, size), triangles, smaller: [...smaller], flat: [...flat] };
+}
+
+/** A second repair should not keep a second copy of the mesh or of a replaced clip. Trace the
+ * glTF references in file order. An unfamiliar extension might hold indices of its own. */
+function revised(doc: any, chunks: Uint8Array[], size: number): Uint8Array {
+  if (doc.extensionsUsed?.some((key: string) => !key.startsWith("KHR_materials_") && key !== "KHR_mesh_quantization"))
+    return binary(doc, chunks, size);
+  type Ref = [object: any, key: string];
+  function keep(table: any[], refs: Ref[]) {
+    // Several primitives can have the very same attributes object.
+    const indices = refs.map(([object, key]) => object[key]);
+    const used = new Set(indices);
+    const remap = new Map<number, number>();
+    const kept = table.filter((_, i) => {
+      if (!used.has(i)) return false;
+      remap.set(i, remap.size);
+      return true;
+    });
+    refs.forEach(([object, key], i) => { object[key] = remap.get(indices[i]); });
+    return kept;
+  }
+  const meshes: Ref[] = [], accessors: Ref[] = [], views: Ref[] = [];
+  for (const node of doc.nodes) if (node.mesh !== undefined) meshes.push([node, "mesh"]);
+  doc.meshes = keep(doc.meshes, meshes);
+  for (const mesh of doc.meshes) for (const p of mesh.primitives) {
+    if (p.indices !== undefined) accessors.push([p, "indices"]);
+    for (const a of [p.attributes, ...(p.targets ?? [])]) for (const key of Object.keys(a)) accessors.push([a, key]);
+  }
+  for (const s of doc.skins ?? []) if (s.inverseBindMatrices !== undefined) accessors.push([s, "inverseBindMatrices"]);
+  for (const a of doc.animations ?? []) for (const s of a.samplers) accessors.push([s, "input"], [s, "output"]);
+  doc.accessors = keep(doc.accessors, accessors);
+  for (const a of doc.accessors) {
+    if (a.bufferView !== undefined) views.push([a, "bufferView"]);
+    if (a.sparse) views.push([a.sparse.indices, "bufferView"], [a.sparse.values, "bufferView"]);
+  }
+  for (const image of doc.images ?? []) views.push([image, "bufferView"]);
+  doc.bufferViews = keep(doc.bufferViews, views);
+  const data = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) data.set(chunk, offset), offset += chunk.length;
+  const kept: Uint8Array[] = [];
+  offset = 0;
+  for (const view of doc.bufferViews) {
+    const start = view.byteOffset ?? 0;
+    if (start + view.byteLength > size) throw new Error("moving: a buffer view runs past the end of the GLB. Export the file again.");
+    kept.push(data.subarray(start, start + view.byteLength), new Uint8Array(-view.byteLength & 3));
+    view.byteOffset = offset;
+    offset += (view.byteLength + 3) & ~3;
+  }
+  doc.buffers[0].byteLength = offset;
+  return binary(doc, kept, offset);
 }
 
 function binary(json: object, chunks: Uint8Array[], size: number): Uint8Array {

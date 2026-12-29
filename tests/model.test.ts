@@ -192,3 +192,18 @@ test("clips on old bones can be added, replaced or left out by name", () => {
   assert.throws(() => moving(old, { clips: { missing: null } }), /missing/);
   assert.throws(() => moving(old, { clips: { nod: { absent: { 0: {} } } } }), /absent.*chest/);
 });
+
+test("repeated repairs keep one copy of a skin and its animation samplers", () => {
+  let file = coat(true);
+  const counts: number[][] = [];
+  for (let k = 0; k < 3; k++) {
+    const old = model(file);
+    file = moving(old, { parts: { coat: old.coat!.right(0.1) },
+      clips: { nod: { chest: { 0: {}, 1: { turn: [k + 1, 0, 0] } } } } }).file!;
+    const { json } = surfaces(file);
+    assert.equal(json.meshes.length, 1);
+    counts.push([json.accessors.length, json.bufferViews.length, json.buffers[0].byteLength]);
+    assert.ok(model(file, { clip: "sigh", at: 0.5 }).coat!.points.every((p) => p.every(Number.isFinite)));
+  }
+  assert.deepEqual(counts[0], counts[2]);
+});
