@@ -259,3 +259,60 @@ test("a repair reports vertex alpha and rejects edits it cannot keep", () => {
   old.lid = lid;
   assert.throws(() => moving(old), /changed in place.*moving/);
 });
+
+test("new morphs on a finished skin keep old poses, defaults and followers with different forms", () => {
+  for (const packed of [false, true]) {
+    const file = changed(coat(packed), (d) => { d.nodes.find((n: any) => n.skin === 0).weights = [0.4]; });
+    const old = model(file), skin = old.coat!;
+    const added = skin.morph("up", skin.up(0.2)).morph("out", ([x, y, z]) => [x, y, z * 2]);
+    const badge = box(0.02, 0.02, 0.02).at(...skin.bounds.high).follow(skin);
+    const next = moving(old, { parts: { coat: added, badge }, clips: {
+      lift: { coat: { 0: {}, 1: { up: 1, out: 1, wide: 0.4 } } },
+    } });
+    const { json } = surfaces(next.file!);
+    const node = json.nodes.find((n: any) => n.name === "coat");
+    assert.deepEqual(node.weights, [0.4, 0, 0]);
+    assert.deepEqual(json.meshes[node.mesh].weights, [0.25, 0, 0]);
+    assert.deepEqual(json.meshes[node.mesh].extras.targetNames, ["wide", "up", "out"]);
+    for (const at of [0, 0.4, 1]) {
+      const pose = { clip: "sigh", at };
+      const end = model(next.file!, pose);
+      const before = model(file, pose).coat!;
+      for (const p of before.points) assert.ok(end.coat!.points.some((q) => p.every((x, a) => Math.abs(x - q[a]!) < 1e-6)));
+      assert.ok(end.badge!.points.some((q) => before.points.some((p) => Math.hypot(...p.map((x, a) => x - q[a]!)) < 0.05)));
+    }
+    const up = model(next.file!, { clip: "lift", at: 1 }).coat!;
+    assert.ok(Math.abs(up.middle[1] - skin.middle[1] - 0.2) < 1e-6);
+    assert.ok(Math.abs(up.size[2] - skin.size[2] * 2) < 1e-6);
+    assert.throws(() => moving(old, { parts: { coat: skin.morph("wide", skin.up(1)) } }), /coat.*wide.*another name/);
+  }
+});
+
+test("the first morph of one rigid instance leaves the other alone", () => {
+  const lid = { name: "lid", shape: box(1, 1, 1), parts: [] };
+  const file = changed(glb("pair", [lid, lid]).bytes, (d) => { d.nodes[1].mesh = d.nodes[0].mesh; });
+  const old = model(file);
+  const next = moving(old, { parts: { lid: old.lid!.morph("dent", old.lid!.scale(1, 0.5, 1)) },
+    clips: { crush: { lid: { 0: {}, 1: { dent: 1 } } } } });
+  const end = model(next.file!, { clip: "crush", at: 1 });
+  assert.equal(end.lid!.size[1], 0.5);
+  assert.equal(end["lid 2"]!.size[1], 1);
+});
+
+test("adding a form pads both tangents of a cubic morph track and leaves its other instance alone", () => {
+  const boxy = box(1, 1, 1);
+  const lid = boxy.morph("lift", boxy.up(1));
+  const source = moving({ lid, copy: lid }, { clips: { open: { ease: false, seconds: 5,
+    lid: [{}, {}, { lift: 2 }, {}, { lift: 1 }, {}] } } });
+  const file = changed(glb("pair", source.parts, source).bytes, (d) => {
+    const clip = d.animations[0], sampler = clip.samplers[0];
+    sampler.interpolation = "CUBICSPLINE";
+    Object.assign(d.accessors[sampler.input], { count: 2, max: [1] });
+    clip.channels.push({ sampler: 0, target: { path: "weights", node: 1 } });
+  });
+  const old = model(file);
+  const next = moving(old, { parts: { lid: old.lid!.morph("slide", old.lid!.right(1)) } });
+  const pose = model(next.file!, { clip: "open", at: 0.5 });
+  assert.deepEqual(pose.lid!.middle, [0, 0.75, 0]);
+  assert.deepEqual(pose.copy!.middle, [0, 0.75, 0]);
+});

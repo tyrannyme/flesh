@@ -436,7 +436,11 @@ function additions(edit: ReturnType<typeof revise>, changes: Record<string, Move
     }
     for (const [part, source] of edit.followers) {
       const track = clip.tracks.find((t) => t.part === source && t.what === "morphs");
-      if (track && !clip.tracks.some((t) => t.part === part && t.what === "morphs")) clip.tracks.push({ ...track, part });
+      if (!track || clip.tracks.some((t) => t.part === part && t.what === "morphs")) continue;
+      const from = things.get(source)!.morphs, to = things.get(part)!.morphs;
+      const columns = to.map((name) => from.indexOf(name));
+      const values = Array.from(track.times).flatMap((_, i) => columns.map((k) => k < 0 ? 0 : track.values[i * from.length + k]!));
+      clip.tracks.push({ ...track, part, values });
     }
     clips.push(clip);
   }

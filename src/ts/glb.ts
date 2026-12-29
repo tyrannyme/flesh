@@ -70,7 +70,7 @@ export interface Revision {
   data: Uint8Array;
   nodes: Map<string, { at: number; mesh?: number; part: Part }>;
   materials: Map<number, number>;
-  shifted: { sampler: { output: number }; values: Float64Array }[];
+  shifted: { sampler: { output: number }; values: Float64Array; scalar?: boolean }[];
 }
 
 /** The finished model as a binary glTF file. `smaller` says which widths were halved, and `flat` which materials lost their bumps. */
@@ -234,7 +234,7 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
       if (before) {
         if (before.name !== undefined) after.name = before.name;
         if (before.extras) after.extras = { ...before.extras, ...after.extras };
-        if (before.weights) after.weights = before.weights;
+        if (before.weights) after.weights.splice(0, before.weights.length, ...before.weights);
       }
       target.mesh = made["mesh"];
       return at;
@@ -252,8 +252,8 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
   };
   const roots = parts.map((p) => node(p, NOWHERE, ""));
   const floats = (from: ArrayLike<number>) => new Uint8Array(Float32Array.from(from).buffer);
-  for (const { sampler, values } of revision?.shifted ?? [])
-    sampler.output = accessor(floats(values), { componentType: 5126, count: values.length / 3, type: "VEC3" });
+  for (const { sampler, values, scalar } of revision?.shifted ?? [])
+    sampler.output = accessor(floats(values), { componentType: 5126, count: scalar ? values.length : values.length / 3, type: scalar ? "SCALAR" : "VEC3" });
   const skins = revision ? [] : skeletons.map(({ name: skeleton, bones }) => {
     const who = `Skeleton "${skeleton}"`;
     if (!bones.length) throw new Error(`${who} has no bones.`);

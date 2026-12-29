@@ -98,6 +98,9 @@ export default moving(cart, {
 A cut or a round carries the weights along. Points without weights take them from the nearest surface. At most four bones move each point of a changed mesh.
 `parts: { wheel: null }` takes a part out. If something hangs on it or a clip moves it, the error names it.
 
+Add a form beside the ones in the file with `parts: { lid: cart.lid!.morph("dent", ([x, y, z]) => [x, y - 0.03 * Math.max(0, 1 - 20 * Math.abs(x)), z]) }`.
+Give it a fresh name. Old clips leave it off. A new one turns it on with `lid: { 0: {}, 1: { dent: 1 } }`.
+
 A clip can move an old bone by name. The same name replaces a clip. `clips: { spin: null }` takes it out.
 In a job with `change`, write `import cart from "model"` in place of reading the file.
 Export the shapes alone to leave out movement. Take one pose with `model(bytes, { clip: "walk", at: 0.5 })`.

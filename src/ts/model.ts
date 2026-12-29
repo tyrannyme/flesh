@@ -175,6 +175,7 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
     const mesh = json.meshes[json.nodes[at].mesh];
     return Array.from({ length: mesh?.primitives[0].targets?.length ?? 0 }, (_, i) => mesh.extras?.targetNames?.[i] ?? `Morph ${i}`);
   };
+  const wider = new Map<number, { old: number; width: number }>();
   const followers = new Map<string, string>();
   const meshes: Part[] = [];
   const notes: string[] = [];
@@ -272,16 +273,21 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
       throw new Error(`moving: "${name}" follows another mesh. Use the skin of "${name}" itself.`);
     const bare = shape.mesh.layers.filter((l) => !["bone", "chain", "morph"].includes(carried(l.id)?.kind ?? ""));
     if (skin !== undefined) bare.push(weightsOf(name, shape, before?.shape, json.skins[skin].joints.length, notes));
-    if (carriedBy.some((c) => c.kind === "morph" && !c.name.startsWith("\0")))
-      throw new Error(`moving: "${name}" has new morphs. Keep its old morphs or build a new model with moving.`);
+    const added = carriedBy.filter((c) => c.kind === "morph" && !c.name.startsWith("\0"));
+    const previous = keys.length;
+    for (const c of added) {
+      if (keys.includes(c.name)) throw new Error(`moving: "${name}" already has the morph "${c.name}". Give the new morph another name.`);
+      keys.push(c.name);
+    }
     let co = shape.mesh.co;
     if (keys.length) {
       const width = keys.length * 3;
       const data = new Float64Array(co.length * keys.length);
-      const weights = morphed(source!);
+      const weights = previous ? morphed(source!) : [];
+      weights.push(...added.map(() => 0));
       co = co.slice();
       for (let k = 0; k < keys.length; k++) {
-        const c = carriedBy.find((c) => c.kind === "morph" && c.name === `\0${source}:${k}`);
+        const c = added[k - previous] ?? carriedBy.find((c) => c.kind === "morph" && c.name === `\0${source}:${k}`);
         if (!c) {
           notes.push(`The morph "${keys[k]}" moves no points of "${name}" after this change.`);
           continue;
@@ -292,7 +298,11 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
         });
       }
       bare.push({ id: MORPH, on: 0, width, mixes: true, data });
-      if (!before) {
+      if (added.length) {
+        if (n.weights) n.weights = weights;
+        if (previous) wider.set(node, { old: previous, width: keys.length });
+      }
+      if (!before && previous) {
         n.weights = weights;
         const from = [...old.parts].find(([, p]) => (holds.get(p.at) ?? p.at) === source);
         if (from) followers.set(name, from[0]);
@@ -307,6 +317,20 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
     const part: Part = { name, shape: local, parts: [], morphs: keys, ...(skin === undefined ? { place: {} } : { skeleton: String(skin) }) };
     meshes.push(part);
     revision.nodes.set(name, { at: node, part });
+  }
+  // A sampler can also move an unchanged node or a new follower. Split it only after all followers exist.
+  // In a cubic clip each tangent is another row of the same width.
+  for (const a of json.animations ?? []) for (const c of a.channels) {
+    const change = wider.get(c.target.node);
+    if (!change || c.target.path !== "weights") continue;
+    if (a.channels.some((other: any) => other !== c && other.sampler === c.sampler))
+      c.sampler = a.samplers.push({ ...a.samplers[c.sampler] }) - 1;
+    const sampler = a.samplers[c.sampler];
+    const from = numbers(sampler.output);
+    const values = new Float64Array(from.length / change.old * change.width);
+    for (let i = 0; i < from.length; i += change.old)
+      values.set(from.subarray(i, i + change.old), i / change.old * change.width);
+    revision.shifted.push({ sampler, values, scalar: true });
   }
   if (![...old.parts.values()].some(({ at }) => !removed.has(at)) && !meshes.length)
     throw new Error("moving: the model has no shapes left. Keep or add a part.");
