@@ -233,3 +233,17 @@ test("the poses of a saved clip share the same picture", () => {
   assert.ok(picture(0));
   assert.equal(picture(0), picture(0.5));
 });
+
+test("a new hinge keeps the travel of a rigid part and leaves a shared track alone", () => {
+  const source = moving({ lid: box(2, 1, 1).right(1), handle: box(1, 1, 1).right(1) }, {
+    clips: { lift: { lid: { 0: {}, 1: { turn: [0, 0, 90], move: [0, 1, 0] } } } },
+  });
+  const file = changed(glb("lid", source.parts, source).bytes, (d) => {
+    const channels = d.animations[0].channels;
+    channels.push({ sampler: channels.find((c: any) => c.target.path === "translation").sampler, target: { path: "translation", node: 1 } });
+  });
+  const edit = moving(model(file), { pivots: { lid: [0, 0, 0] } });
+  const end = model(edit.file!, { clip: "lift", at: 1 });
+  assert.ok(Math.abs(end.lid!.middle[1] - 2) < 1e-6);
+  assert.deepEqual(end.handle!.middle, [1, 1, 0]);
+});

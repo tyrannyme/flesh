@@ -136,7 +136,7 @@ function differences(name: string, mesh: any): string[] {
 }
 
 export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: Record<string, unknown>) {
-  const { json, data, roots, stands, holds, pose, morphed } = opened(old.file);
+  const { json, data, roots, stands, holds, pose, morphed, numbers } = opened(old.file);
   if (json.scenes.length !== 1 || json.buffers.length !== 1 || json.buffers[0].uri)
     throw new Error("moving: editing needs one scene and one embedded buffer. Export just that scene in a GLB.");
   for (const [name, moves] of Object.entries(clips)) {
@@ -146,7 +146,7 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
     if (found.length) json.animations.splice(json.animations.indexOf(found[0]), 1);
   }
   if (!json.animations?.length) delete json.animations;
-  const revision: Revision = { json, data, nodes: new Map(), materials: old.materials };
+  const revision: Revision = { json, data, nodes: new Map(), materials: old.materials, shifted: [] };
   const parents = new Map<number, number>();
   const names = new Map<string, number>();
   const named = (at: number): string => json.nodes[at].name ?? `Part ${at}`;
@@ -193,9 +193,25 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
     if (at === undefined || removed.has(at) || json.nodes[at].skin !== undefined || !Array.isArray(point) || point.length !== 3 || !point.every(Number.isFinite))
       throw new Error(`moving: give a rigid part a pivot in metres, as in pivots: { lid: [0, 1, 0] }. Check "${name}".`);
     const n = json.nodes[at];
-    if (n.matrix || n.children?.some((c: number) => c !== holds.get(at)) || tracks(at, "translation").length)
-      throw new Error(`moving: "${name}" has a matrix, children or moving translation. Keep its pivot or replace its translation clip first.`);
-    n.translation = place(inverse(parent(at), name), point);
+    const child = n.children?.find((c: number) => c !== holds.get(at) && !removed.has(c));
+    if (child !== undefined || joints.has(at))
+      throw new Error(`moving: "${name}" ${child !== undefined ? `carries "${named(child)}"` : "is a joint"}. Keep its pivot to keep the rest in place.`);
+    const to = place(inverse(parent(at), name), point);
+    const offset = to.map((x, i) => x - (n.translation?.[i] ?? 0));
+    if (n.matrix) n.matrix.splice(12, 3, ...to);
+    else n.translation = to;
+    // A translation key replaces the rest translation. Move it too, keeping cubic tangents and shared tracks intact.
+    for (const clip of tracks(at, "translation")) {
+      const channel = clip.channels.find((c: any) => c.target.node === at && c.target.path === "translation");
+      if (clip.channels.some((c: any) => c !== channel && c.sampler === channel.sampler))
+        channel.sampler = clip.samplers.push({ ...clip.samplers[channel.sampler] }) - 1;
+      const sampler = clip.samplers[channel.sampler];
+      const values = numbers(sampler.output);
+      const curved = sampler.interpolation === "CUBICSPLINE";
+      for (let i = curved ? 3 : 0; i < values.length; i += curved ? 9 : 3)
+        for (let a = 0; a < 3; a++) values[i + a]! += offset[a]!;
+      revision.shifted.push({ sampler, values });
+    }
     const move = (m: Matrix) => m.map((x, k) => k % 4 === 3 ? x + point[k >> 2]! - stands[at]![k]! : x);
     const held = holds.get(at);
     if (held !== undefined) stands[held] = move(stands[held]!);
