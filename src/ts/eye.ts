@@ -120,14 +120,15 @@ export function eye(radius: number, options: Eye = {}): Shape {
           const [x, y] = [r * sin(a), r * cos(a) * sin(d * RAD)];
           return [x * c - y * s, x * s + y * c, r * cos(a) * cos(d * RAD)];
         };
-        // The edge is round. What lies on the ball and behind it nobody sees.
+        // The edge is round, and the far end goes into the ball.
         return [...steps.map((d, k) => at(k ? out : out - THICK * 0.4, d)), at(0.6, to), at(out - THICK, from + Math.sign(to - from) * 4)];
       });
       return loft(rings).smooth(75).color(lid!).skin();
     };
     const [over, under] = [top + (SHUT - 4 - top) * shut + 8 * lift, low + (SHUT - low) * shut + 8 * lift];
     // Shut, the upper one lies over the lower.
-    return [skin(over, 165, LID), skin(under, -165, LID - 0.025)];
+    // Behind, they overlap too: an eye that hangs in the open is seen from there.
+    return [skin(over, 184, LID), skin(under, -176, LID - 0.025)];
   }
 
   if (!apart) return one(1);

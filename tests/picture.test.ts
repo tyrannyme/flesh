@@ -5,6 +5,7 @@ import { night, picture, type Camera } from "../src/ts/picture.ts";
 import { png } from "../src/ts/png.ts";
 import * as shapes from "../src/ts/shape.ts";
 import { box, join, material, Shape, store } from "../src/ts/shape.ts";
+import { eye } from "../src/ts/eye.ts";
 
 const SIZE = 64;
 const front: Camera = { at: [0, 0, 10], to: [0, 0, 0], wide: 0.4 };
@@ -186,4 +187,17 @@ test("a line lies around every triangle, on grey clay whatever the model is made
   }
   // The outer edge has one too, half of it over the ground.
   assert.ok([15, 16, 17].some((x) => at(x, 90)[0]! < 130));
+});
+
+test("the lids of an eye that hangs in the open close behind it", () => {
+  const it = eye(0.1, { lid: "#00ff00", open: 1 });
+  for (const at of [[0, 0, -10], [2, 0, -9], [-2, 5, -8], [0, 4, -9], [2, -5, -8]] as const) {
+    const { rgb } = picture([{ name: "it", shape: it, parts: [] }], { size: 120, cameras: [{ at, to: [0, 0, 0], wide: 0.03 }], bare: true, ground: "#000000" });
+    let green = 0;
+    for (let k = 0; k < rgb.length; k += 3) {
+      assert.ok(rgb[k]! <= rgb[k + 1]! / 2 + 4, `nothing but lid from ${at}, not ${rgb.subarray(k, k + 3)}`);
+      green += +(rgb[k + 1]! > 20);
+    }
+    assert.ok(green > 3000, `the lid shows from ${at}: ${green}`);
+  }
 });
