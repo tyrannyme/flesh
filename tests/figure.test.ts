@@ -188,3 +188,16 @@ test("a body with a thousand scales in two parts, over two bones, is looked thro
   // It takes about a second. When it listed which piece may lie across which, it never came to an end.
   assert.ok(process.cpuUsage().user - from < 10e6);
 });
+
+test("turning an eye in its socket is allowed, sliding it out while looking is still reported", () => {
+  const body = ball(0.2, 32).scale(1, 1, 0.85).up(0.3).follow(([, y]) => y > 0.24 ? { Head: 1 } : { Body: 1 });
+  const pupil = eye(0.07, { size: 0.92 }).at(0, 0.32, 0.12).follow("Head");
+  const look: Point = [0.8, 0.4, 1];
+  const figure = moving({ body, pupil }, {
+    bones: { Body: { from: [0, 0, 0], to: [0, 0.22, 0] }, Head: { on: "Body", from: [0, 0.22, 0], to: [0, 0.4, 0] } },
+    clips: { glance: { seconds: 1, look }, loose: { look, pupil: { 0: {}, 1: { move: [0, 0, 0.06] } } } },
+  });
+  const warnings = strays(figure).filter((s) => s.includes("out through"));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /clip loose, pupil comes .* out through body/);
+});

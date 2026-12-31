@@ -1,6 +1,6 @@
 import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong } from "./anatomy.ts";
 import { along, slopes } from "./ease.ts";
-import { aimed, aims, eyesOf, type Aim } from "./look.ts";
+import { aimed, aims, eyesOf, GAZE, type Aim } from "./look.ts";
 import { saved, rebind, revise, type Changes } from "./model.ts";
 import { clipsOf, open, own, playback, said } from "./read.ts";
 import { glb, type Part, type Place } from "./glb.ts";
@@ -16,7 +16,7 @@ import { handsIn, type Hand } from "./hand.ts";
 const acos = maths("acos");
 
 /** A run of read-only checks may keep the last transform of each rigid part. */
-export let sampling: (model: Moving) => Moving["at"];
+export let sampling: (model: Moving, eyesAhead?: boolean) => Moving["at"];
 type Rigid = Map<Part, { matrix: Matrix; shape: Shape }>;
 
 /** A bone goes from one place to another and turns around the first. `on` is the bone it hangs on. */
@@ -187,12 +187,12 @@ export class Moving {
     return this.#pose(clip, seconds);
   }
   static {
-    sampling = (model) => {
+    sampling = (model, eyesAhead) => {
       const rigid: Rigid = new Map();
-      return (clip, seconds) => model.#pose(clip, seconds, rigid);
+      return (clip, seconds) => model.#pose(clip, seconds, rigid, eyesAhead);
     };
   }
-  #pose(clip: string, seconds: number, rigid?: Rigid): Part[] {
+  #pose(clip: string, seconds: number, rigid?: Rigid, eyesAhead = false): Part[] {
     if (this.file) {
       const all = this.played(clip);
       return (this.#play ??= playback(this.file))({ together: all.map((c) => ({
@@ -207,7 +207,11 @@ export class Moving {
       const here = stands.get(path)!;
       if (part.skeleton) bent.push({ part, path });
       else if (part.shape) {
-        const weights = now.get(path)?.morphs;
+        let weights = now.get(path)?.morphs;
+        if (eyesAhead && weights && part.morphs && part.shape.mesh.layers.some((l) => carried(l.id)?.kind === "eye")) {
+          const names = part.morphs;
+          weights = weights.map((w, i) => GAZE.includes(names[i]!) ? 0 : w);
+        }
         const last = weights ? undefined : rigid?.get(part);
         if (last && here.every((x, k) => Object.is(x, last.matrix[k]))) seen.set(path, last.shape);
         else {

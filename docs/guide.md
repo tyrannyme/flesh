@@ -815,6 +815,15 @@ near wing stand clear of a bag or a folded cloak. Set a pale face against a dark
 colour for the iris or beak. Try a slight tilt of the head so the gaze has a direction. Compare the folded pose
 and the top of the wing beat from the same three-quarter view.
 
+**Fold and spread the same wing.** Hang the forearm on the upper arm and the long outer feathers on the
+forearm. Put each feather's pivot at its root. Build the open fan first, then turn the forearm back alongside
+the body and close the gaps between the feathers. Keep a little space between their planes when folded.
+For a beat, let the shoulder drive down first. In a one-second loop try
+`const beat = timing([[0, 1], [0.42, -1], [1, 1]], { loop: true })`. Turn the upper arm by `45 * beat(t)`
+degrees and the forearm by `30 * (beat(t - 0.08) - beat(t))` relative to it. The wrist trails the shoulder
+through each change of direction. Fan the tips on the push and draw them closer on the way up.
+Check the outline from above as well as from the side.
+
 Feathers lie like tiles, in rows from the bottom up, each row half a feather on. The root sinks in and the tip stands off, so every one throws a shadow on the next. Large
 and few on the back and the wings, small toward the neck, in two or three tones close together, and none on the face:
 

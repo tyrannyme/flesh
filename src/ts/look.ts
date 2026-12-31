@@ -10,7 +10,7 @@ export type Aim = string | Point;
 /** Eyes don't glide, they jump: so long before a key they leave what they looked at, in seconds. */
 const JUMP = 0.12;
 const RATE = 30;
-const FORMS = ["lookLeft", "lookRight", "lookUp", "lookDown"];
+export const GAZE = ["lookLeft", "lookRight", "lookUp", "lookDown"];
 
 /** One part with eyes in it: the back of the ball and its front, and how far the front goes in each of the four forms. */
 export interface Eyes { path: string; node: string; morphs: string[]; from: Point; front: Point; ways: Point[] }
@@ -30,7 +30,7 @@ export function eyesOf(path: string, node: string, shape: Shape, morphs: string[
     path, node, morphs,
     from: plus(plus([0, 0, 0], middle(1, at), 0.5), middle(2, at), 0.5),
     front: middle(2, at),
-    ways: FORMS.map((name) => {
+    ways: GAZE.map((name) => {
       const k = morphs.indexOf(name) * 3;
       return middle(2, (v) => [layer.data[v * layer.width + k]!, layer.data[v * layer.width + k + 1]!, layer.data[v * layer.width + k + 2]!]);
     }),
@@ -125,7 +125,7 @@ export function aimed(motion: Moving, clip: string, look: [number, Aim][], secon
       while (i + 1 < moments.length && moments[i + 1]! <= t) i++;
       const j = Math.min(i + 1, moments.length - 1);
       const far = j > i ? (t - moments[i]!) / (moments[j]! - moments[i]!) : 0;
-      FORMS.forEach((name, k) => (row[e.morphs.indexOf(name)]! += now[i]![n]![k]! * (1 - far) + now[j]![n]![k]! * far));
+      GAZE.forEach((name, k) => (row[e.morphs.indexOf(name)]! += now[i]![n]![k]! * (1 - far) + now[j]![n]![k]! * far));
       return row;
     });
     const track: Track = { part: e.node, what: "morphs", times: at, values, ...(still && { hold: true }) };

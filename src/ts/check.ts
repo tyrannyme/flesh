@@ -578,7 +578,16 @@ export function strays(motion: Moving): string[] {
     if (lasting.length) still ??= new Set(lain(rest).map(pair));
     for (const p of lasting.filter((p) => !still!.has(pair(p))).slice(0, 3))
       said.push(`In the clip ${name}, ${piecesOf(p).replace(/^Two pieces of /, "two pieces of ")} press into one plane in two colours or materials, around ${p.at.map((x) => metres(x, size)).join(", ")}, which flickers in a game. Lay them further apart, or let both follow one bone.`);
-    const deep = through(moments, tucks);
+    let deep = through(moments, tucks);
+    // A point on a turning eyeball can pass the edge of its socket. Check those exits
+    // with the gaze held still, keeping the actual head, lids and any movement of the eye itself.
+    const eyeExit = (d: (typeof deep)[number]) =>
+      d.out && moments[d.k]!.some(({ name, shape }) => name === d.a && onEye(shape, d.at));
+    if (deep.some(eyeExit)) {
+      const ahead = sampling(motion, true);
+      const fixed = through(moments.map((_, k) => bound(forms(ahead(name, (long * k) / LOOKS)))), tucks);
+      deep = deep.flatMap((d) => eyeExit(d) ? fixed.filter((f) => f.out && f.a === d.a && f.b === d.b) : [d]).sort((a, b) => b.by - a.by);
+    }
     const idle = tucks.filter((t) => !deep.some((d) => d.tucked === t));
     if (idle.length) said.push(`In the clip ${name}, tucks names ${list(idle)}, and ${idle.length > 1 ? "they go" : "it goes"} into nothing. Leave ${idle.length > 1 ? "them" : "it"} out.`);
     const when = (k: number) => +((long * k) / LOOKS).toFixed(2);
