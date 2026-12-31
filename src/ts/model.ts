@@ -10,9 +10,41 @@ import { MORPH, WEIGHT } from "./kernel.ts";
 interface Saved {
   file: Uint8Array;
   parts: Map<string, { at: number; shape: Shape }>;
+  aliases: Map<string, string>;
   materials: Map<number, number>;
 }
 export const saved = new WeakMap<object, Saved>();
+
+/** Questions list paths, edits list node names. Either spelling finds the same shape without
+ * adding another part when a script spreads the model. Reserve literal names before assigning paths. */
+export function namedShapes(tree: Part[], listPaths = false) {
+  const shapes = new Map<string, Shape>();
+  const paths = new Map<string, string>();
+  function take(parts: Part[], above: string): void {
+    for (const { name, shape, parts: children } of parts) {
+      const path = above + name;
+      if (shape) {
+        let key = name;
+        for (let n = 2; shapes.has(key); n++) key = `${name} ${n}`;
+        shapes.set(key, shape);
+        paths.set(key, path);
+      }
+      take(children, path + ".");
+    }
+  }
+  take(tree, "");
+  const parts: Record<string, Shape> = {};
+  const aliases = new Map<string, string>();
+  for (const [key, shape] of shapes) {
+    const base = paths.get(key)!;
+    let path = base;
+    for (let n = 2; path !== key && (shapes.has(path) || aliases.has(path)); n++) path = `${base} ${n}`;
+    if (path !== key) aliases.set(path, key);
+    Object.defineProperty(parts, key, { value: shape, enumerable: !listPaths || key === path, writable: true, configurable: true });
+    if (path !== key) Object.defineProperty(parts, path, { value: shape, enumerable: listPaths });
+  }
+  return { parts, shapes, aliases };
+}
 
 /** The shapes of a GLB by node name. Give the result to moving to keep the rest of the file. */
 export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: number } = {}): Record<string, Shape> {
@@ -40,26 +72,16 @@ export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: numb
   };
   try {
     file = prepareGlb(file);
-    const shapes = new Map<string, Shape>();
     const edit = { nodes: new Map<Shape, number>(), materials: new Map<number, number>() };
-    function take(parts: Part[]): void {
-      for (const { name, shape, parts: children } of parts) {
-        if (shape) {
-          const { co, corners, layers } = shape.mesh;
-          if (!corners.length || corners.some((v) => v < 0 || 3 * v >= co.length) || !co.every(Number.isFinite) || layers.some((l) => !l.data.every(Number.isFinite)))
-            throw new Error(`Part "${name}" has missing triangles or invalid points. Repair its mesh before exporting.`);
-          let key = name;
-          for (let n = 2; shapes.has(key); n++) key = `${name} ${n}`;
-          shapes.set(key, shape);
-        }
-        take(children);
-      }
+    const { parts, shapes, aliases } = namedShapes(read(file, pose, clip === undefined ? edit : undefined));
+    for (const [name, shape] of shapes) {
+      const { co, corners, layers } = shape.mesh;
+      if (!corners.length || corners.some((v) => v < 0 || 3 * v >= co.length) || !co.every(Number.isFinite) || layers.some((l) => !l.data.every(Number.isFinite)))
+        throw new Error(`Part "${name}" has missing triangles or invalid points. Repair its mesh before exporting.`);
     }
-    take(read(file, pose, clip === undefined ? edit : undefined));
     if (!shapes.size) throw new Error("The scene has no shapes. Export a scene with meshes.");
-    const parts = Object.fromEntries(shapes);
     if (clip === undefined) saved.set(parts, {
-      file: new Uint8Array(file), materials: edit.materials,
+      file: new Uint8Array(file), materials: edit.materials, aliases,
       parts: new Map([...shapes].map(([name, shape]) => [name, { at: edit.nodes.get(shape)!, shape }])),
     });
     return parts;
@@ -75,6 +97,18 @@ export interface Changes {
   pivots?: Record<string, Point>;
   /** Rigid parts and sockets to carry on the new bones. */
   attach?: Record<string, string>;
+}
+
+/** A path used as a replacement key edits the original node rather than adding a second mesh. */
+export function byNode<T>(old: Saved, entries: Record<string, T> | undefined) {
+  if (!entries || !old.aliases.size) return entries;
+  const result: Record<string, T> = Object.create(null);
+  for (const [name, value] of Object.entries(entries)) {
+    const key = old.aliases.get(name) ?? name;
+    if (Object.hasOwn(result, key)) throw new Error(`moving: "${key}" has two changes. Give it once, by name or by path.`);
+    result[key] = value;
+  }
+  return result;
 }
 
 /** A replacement skeleton starts from the visible rest pose. Layers from a GLB refer to a node and a

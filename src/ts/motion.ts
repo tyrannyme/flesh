@@ -1,7 +1,7 @@
 import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong } from "./anatomy.ts";
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, GAZE, type Aim } from "./look.ts";
-import { saved, rebind, revise, type Changes } from "./model.ts";
+import { byNode, saved, rebind, revise, type Changes } from "./model.ts";
 import { clipsOf, open, own, playback, said } from "./read.ts";
 import { glb, type Part, type Place } from "./glb.ts";
 import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
@@ -487,6 +487,11 @@ function additions(edit: ReturnType<typeof revise>, changes: Record<string, Move
 export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: requested = {}, unnatural, loose = [], parts: changes, pivots, attach }: Changes & { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves | null }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
   const original = saved.get(model);
+  if (original) {
+    changes = byNode(original, changes);
+    pivots = byNode(original, pivots);
+    attach = byNode(original, attach);
+  }
   const binding = !!original && Object.keys(bones).length > 0;
   if (attach && !binding) throw new Error("moving: use attach with a finished model and new bones. On a new shape, write .follow(bone).");
   if (original && (Object.keys(model).length !== original.parts.size || Object.entries(model).some(([key, value]) => value !== original.parts.get(key)?.shape)))

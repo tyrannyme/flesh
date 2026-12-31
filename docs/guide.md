@@ -133,7 +133,10 @@ Add a form beside the ones in the file with `parts: { lid: cart.lid!.morph("dent
 Give it a fresh name. Old clips leave it off. A new one turns it on with `lid: { 0: {}, 1: { dent: 1 } }`.
 
 A clip can move an old bone by name. The same name replaces a clip. `clips: { spin: null }` takes it out.
-In a job with `change`, write `import cart from "model"` in place of reading the file.
+In a job with `change` or a question about a saved model, write `import cart from "model"` in place of reading the file.
+For a wheel inside a frame, `cart.wheel` and `cart["frame.wheel"]` give the same shape. A question lists paths and an edit lists
+node names, each shape once. Either spelling works for `parts` and `pivots` in an edit. Literal node names take precedence
+over paths. A repeated path gets a number just like a repeated name.
 Export the shapes alone to leave out movement. Take one pose with `model(bytes, { clip: "walk", at: 0.5 })`.
 Use a GLB with one scene of triangles. Leave out `--web` and `--packed` when keeping movement.
 

@@ -148,3 +148,20 @@ test("a job saves its exported grids with the GLB and leaves a note if they cann
     assert.match(big.report!.notes.join(" "), why);
   }
 });
+
+test("questions and edits find a jointed part by path or node name and only list it once", () => {
+  const old = run({ script: `import { box, moving } from "flesh";
+export default moving({ cart: { wheel: box(1, 1, 1) } }, { clips: { roll: { "cart.wheel": { 0: {}, 1: { turn: [0, 0, 45] } } } } });` });
+  assert.ok(old.glb, old.wrong);
+  const ask = `import model, { clips } from "model";
+console.log(Object.keys({ ...model }), model.wheel === model["cart.wheel"], model.wheel.size[0], clips[0].name);`;
+  const before = run({ model: old.glb, script: ask });
+  assert.equal(before.printed, "[ 'cart.wheel' ] true 1 roll", before.wrong);
+  const made = run({ change: old.glb, script: `${ask}
+import { moving } from "flesh";
+export default moving(model, { parts: { "cart.wheel": model["cart.wheel"].scale(2) } });` });
+  assert.ok(made.glb, made.wrong);
+  assert.equal(made.printed, "[ 'wheel' ] true 1 roll");
+  const after = run({ model: made.glb, script: ask });
+  assert.equal(after.printed, "[ 'cart.wheel' ] true 2 roll", after.wrong);
+});

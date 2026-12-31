@@ -114,8 +114,14 @@ export function eye(radius: number, options: Eye = {}): Shape {
     const [s, c] = [sin(turn), cos(turn)];
     const skin = (from: number, to: number, out: number) => {
       const steps = [0, 0.03, 0.14, 0.3, 0.5, 0.74, 1].map((t) => from + (to - from) * t);
-      const rings = Array.from({ length: 13 }, (_, i) => {
-        const a = (-90 + (180 * i) / 12) * RAD;
+      // Keep a full section just inside each corner, then meet at a single point.
+      // At 90 degrees a full section would put every point on the same line.
+      const rings = [-90, -87, -75, -60, -45, -30, -15, 0, 15, 30, 45, 60, 75, 87, 90].map((degrees) => {
+        if (Math.abs(degrees) === 90) {
+          const x = Math.sign(degrees) * out;
+          return Array<Point>(steps.length + 2).fill([x * c, x * s, 0]);
+        }
+        const a = degrees * RAD;
         const at = (r: number, d: number): Point => {
           const [x, y] = [r * sin(a), r * cos(a) * sin(d * RAD)];
           return [x * c - y * s, x * s + y * c, r * cos(a) * cos(d * RAD)];

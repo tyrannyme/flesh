@@ -3,7 +3,7 @@ import { format, inspect } from "node:util";
 import { check, sunkOf, sockets, flat, metres, strays, type Report } from "./check.ts";
 import { glb, type Part } from "./glb.ts";
 import { explain } from "./help.ts";
-import { model as shapesOf } from "./model.ts";
+import { model as shapesOf, namedShapes } from "./model.ts";
 import { Moving } from "./motion.ts";
 import { unpng } from "./png.ts";
 import { open, read } from "./read.ts";
@@ -168,13 +168,13 @@ function shut(): void {
 }
 
 /** Every shape of a finished model by the name of its part, and what is in the file besides. */
-function asked(file: Uint8Array): Record<string, unknown> {
+function asked(file: Uint8Array, change = false): Record<string, unknown> {
   const parts = read(file);
   const { clips, skeletons, parts: tree } = open(file);
   const bones = skeletons.flatMap((s) => s.bones);
   const long = (c: (typeof clips)[number]) => Math.max(0, ...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0));
   return {
-    default: Object.fromEntries(flat(parts).map((p) => [p.name, p.shape])),
+    default: change ? shapesOf(file) : namedShapes(parts, true).parts,
     parts: check(parts).parts,
     clips: clips.map((c) => ({ name: c.name, loop: c.loop, ...(c.speed !== undefined && { speed: c.speed }), ...(c.layer !== undefined && { layer: c.layer }), seconds: +long(c).toFixed(4), moves: [...new Set(c.tracks.map((t) => t.part))] })),
     bones,
@@ -239,7 +239,7 @@ export async function job(what: Job): Promise<Done> {
     references: named("references", "picture", Object.fromEntries(Object.entries(references).map(([name, file]) => [name, new Picture(file)]))),
   };
   if (model) given.model = asked(model);
-  if (change) given.model = { ...asked(change), default: shapesOf(change) };
+  if (change) given.model = asked(change, true);
   beside(undefined);
   steady();
   now = what;

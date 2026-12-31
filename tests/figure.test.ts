@@ -3,6 +3,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import fs from "node:fs";
+import { glb } from "../src/ts/glb.ts";
+import { read } from "../src/ts/read.ts";
 import { load } from "../src/ts/kernel.ts";
 import { check, strays } from "../src/ts/check.ts";
 import { ball, blend, box, eye, join, moving, person, rod, tube, type Point, type Shape } from "../src/ts/index.ts";
@@ -200,4 +202,23 @@ test("turning an eye in its socket is allowed, sliding it out while looking is s
   const warnings = strays(figure).filter((s) => s.includes("out through"));
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /clip loose, pupil comes .* out through body/);
+});
+
+test("a lid closes at the corners without flat triangles throughout a blink in a GLB", () => {
+  for (const options of [{}, { open: 1, lean: 35 }, { open: 0, lean: -20 }]) {
+    const shape = eye(0.05, { lid: "#bc8256", ...options });
+    assert.equal(shape.measure().openEdges, 0);
+    const motion = moving({ eye: shape }, { clips: { blink: { eye: { 0: {}, 1: { blink: 1 } } } } });
+    const { bytes } = glb("test", motion.parts, motion);
+    for (const at of [0, 0.5, 1]) {
+      const { points, mesh: { corners } } = read(bytes, { clip: 0, at })[0]!.shape!;
+      for (let i = 0; i < corners.length; i += 3) {
+        const a = points[corners[i]!]!, b = points[corners[i + 1]!]!, c = points[corners[i + 2]!]!;
+        const [x, y, z] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const [u, v, w] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const area = Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u) / 2;
+        assert.ok(area >= 1e-12, `triangle ${i / 3} at ${at} s has area ${area}`);
+      }
+    }
+  }
 });

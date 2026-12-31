@@ -12,6 +12,8 @@ test("model takes placed parts by name and keeps their pictures through a change
   const file = glb("door", [{ name: "frame", parts: [child, child], place: { at: [0, 2, 0] } }]).bytes;
   const parts = model(file);
   assert.deepEqual(Object.keys(parts), ["board", "board 2"]);
+  assert.equal(parts["frame.board"], parts.board);
+  assert.equal(parts["frame.board 2"], parts["board 2"]);
   assert.deepEqual(parts.board!.origin, [1, 2, 0]);
   assert.deepEqual(parts.board!.middle, [1, 2, 0]);
   const next = glb("door", [{ name: "panel", shape: parts.board!.up(3), parts: [] }]).bytes;
@@ -353,4 +355,17 @@ test("a replacement skeleton discards old joint indices and carries expressions,
     assert.throws(() => moving(saved, { bones, attach: { missing: "tip" } }), /missing.*attach/);
     assert.deepEqual(glb("figure", moving(saved).parts, moving(saved)).bytes, file);
   }
+});
+
+test("paths distinguish repeated node names and cannot hide literal names", () => {
+  const wheel = { name: "wheel", shape: box(1, 1, 1), parts: [] };
+  const file = glb("cart", [
+    { name: "left", parts: [wheel] }, { name: "right", parts: [wheel] }, { ...wheel, name: "left.wheel" },
+  ]).bytes;
+  const cart = model(file);
+  assert.deepEqual(Object.keys(cart), ["wheel", "wheel 2", "left.wheel"]);
+  assert.notEqual(cart["left.wheel"], cart.wheel);
+  assert.equal(cart["left.wheel 2"], cart.wheel);
+  assert.equal(cart["right.wheel"], cart["wheel 2"]);
+  assert.throws(() => moving(cart, { parts: { "right.wheel": null, "wheel 2": null } }), /two changes/);
 });
