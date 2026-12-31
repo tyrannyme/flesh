@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MATERIAL, UV } from "../src/ts/kernel.ts";
-import { night, picture, type Camera } from "../src/ts/picture.ts";
+import { MATERIAL, SHARP, UV } from "../src/ts/kernel.ts";
+import { moments, night, picture, type Camera, type Wireframe } from "../src/ts/picture.ts";
+import { glb } from "../src/ts/glb.ts";
+import { read } from "../src/ts/read.ts";
 import { png } from "../src/ts/png.ts";
 import * as shapes from "../src/ts/shape.ts";
 import { box, join, material, Shape, store } from "../src/ts/shape.ts";
@@ -187,6 +189,48 @@ test("a line lies around every triangle, on grey clay whatever the model is made
   }
   // The outer edge has one too, half of it over the ground.
   assert.ok([15, 16, 17].some((x) => at(x, 90)[0]! < 130));
+});
+
+test("face edges keep the join between two quads, hard edges keep only a crease, and neither shows through clay", () => {
+  const sheet = (z: number) => shapes.mesh([[-1, -1, z], [0, -1, 0], [1, -1, z], [-1, 1, z], [0, 1, 0], [1, 1, z]], [[0, 1, 4, 3], [1, 2, 5, 4]]);
+  const flat = sheet(0);
+  const bent = sheet(-0.6);
+  const parts = (shape: Shape) => [{ name: "sheet", shape, parts: [] }];
+  const options = { size: 512, cameras: [front], bare: true };
+  const line = (shape: Shape, wireframe: Wireframe, x = 255) => picture(parts(shape), { ...options, wireframe }).rgb[(256 * 512 + x) * 3]! < 120;
+  assert.ok(line(flat, "triangles", 191) && !line(flat, "faces", 191));
+  assert.ok(line(flat, "faces") && !line(flat, "hard"));
+  assert.ok(line(flat, "hard", 128), "open border");
+  assert.ok(line(bent, "hard") && !line(bent.smooth(), "hard"));
+  const marked = new Shape({ ...flat.mesh, layers: [{ id: SHARP, on: 2, width: 1, mixes: false, data: Float64Array.of(0, 1, 0, 0, 0, 0, 0, 0) }] });
+  assert.ok(line(marked, "hard", 256), "a mark on the left also draws the right half");
+  const hidden = join(bent, box(0.5, 0.5, 0.3).at(0, 0, 1));
+  assert.ok(!line(hidden, "faces") && !line(hidden, "hard"));
+  const fromFile = read(glb("sheet", parts(bent)).bytes);
+  const draw = (wireframe: Wireframe) => picture(fromFile, { ...options, wireframe }).rgb;
+  assert.deepEqual(draw("faces"), draw("triangles"));
+  assert.deepEqual(draw("triangles"), picture(fromFile, { ...options, triangles: true }).rgb);
+  assert.ok(draw("hard")[(256 * 512 + 255) * 3]! < 120);
+  const smooth = read(glb("sheet", parts(bent.smooth())).bytes);
+  assert.ok(picture(smooth, { ...options, wireframe: "hard" }).rgb[(256 * 512 + 255) * 3]! > 140);
+});
+
+test("one concave face has a line around its notch and none across its middle", () => {
+  const ell = shapes.mesh([[-1, -1, 0], [1, -1, 0], [1, 0, 0], [0, 0, 0], [0, 1, 0], [-1, 1, 0]], [[0, 1, 2, 3, 4, 5]]);
+  const { rgb } = four(ell, { cameras: [front], bare: true, wireframe: "faces" });
+  const dark = (x: number, y: number) => rgb[(y * 240 + x) * 3]! < 120;
+  assert.ok(dark(119, 90) && dark(150, 120));
+  for (let y = 62; y < 178; y++) for (let x = 62; x < 178; x++) if (x < 118 || y > 121) assert.ok(!dark(x, y));
+});
+
+test("moments draws the chosen edges in every pose", () => {
+  const one = [{ name: "it", shape: shapes.drum(1, 1, 16), parts: [] }];
+  const strip = (wireframe: Wireframe) => moments([one, one], 0, 96, { ...night(2), wireframe }).rgb;
+  const faces = strip("faces");
+  const hard = strip("hard");
+  const darker = [0, 0];
+  for (let i = 0; i < faces.length; i += 3) if (faces[i]! + 50 < hard[i]!) darker[Math.floor(i / (96 * 3)) % 2]!++;
+  assert.ok(darker[0]! > 50 && darker[0] === darker[1]);
 });
 
 test("the lids of an eye that hangs in the open close behind it", () => {

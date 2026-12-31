@@ -50,18 +50,24 @@ export const night = (big: number) => ({
     { from: [-0.9, 0.42, 0], color: "#ff3fa8", strength: 1.5, wide: big * 0.0029, gap: big * 0.015 }] } satisfies Show,
 });
 
-/** What a model is made of where only its triangles matter. The kernel knows its colour. */
+export type Wireframe = "triangles" | "faces" | "hard";
+interface Review { wireframe?: Wireframe; triangles?: boolean }
+
+/** What a model is made of when looking at edges. The kernel knows its colour. */
 const CLAY: Material = { name: "", base: [1, 1, 1], rough: 1, metal: 0, glow: [0, 0, 0], glass: 0, double: false };
 
 /** The model drawn from each direction, side by side. With a `frame`, that box fills the pictures instead of the whole model. With
  * `cameras`, each picture is what one of them sees. `bare` leaves out the floor, `floor` has it at that height instead of under the
  * lowest point, and `sides` what a game doesn't draw: the back of faces
- * whose material has one side. `triangles` draws the model in grey clay, with a dark line around every triangle of it. */
-export function picture(parts: Part[], options: { size?: number; from?: Point[]; ground?: string; fitted?: boolean; frame?: { low: Point; high: Point }; cameras?: Camera[]; bare?: boolean; floor?: number; sides?: boolean; show?: Show; whole?: boolean; triangles?: boolean } = {}): { width: number; height: number; rgb: Uint8Array } {
+ * whose material has one side. `wireframe` draws dark edges on grey clay. `triangles: true` still draws every triangle. */
+export function picture(parts: Part[], options: Review & { size?: number; from?: Point[]; ground?: string; fitted?: boolean; frame?: { low: Point; high: Point }; cameras?: Camera[]; bare?: boolean; floor?: number; sides?: boolean; show?: Show; whole?: boolean } = {}): { width: number; height: number; rgb: Uint8Array } {
   const size = options.size ?? 480;
   const { cameras } = options;
   const from = cameras ? cameras.map(({ at, to }) => [0, 1, 2].map((k) => at[k]! - to[k]!) as unknown as Point) : options.from ?? FOUR;
-  if (options.triangles) options = { ...options, show: undefined };
+  const wire = options.wireframe ?? (options.triangles ? "triangles" : undefined);
+  const lines = [undefined, "triangles", "faces", "hard"].indexOf(wire);
+  if (lines < 0) throw new Error('For wireframe, write "triangles", "faces" or "hard".');
+  if (lines) options = { ...options, show: undefined };
   if (options.show && !options.whole) return lampLit(parts, options, from, size);
   const whole = join(...everything(parts));
   // Only the textures this model shows, however many others were made.
@@ -79,7 +85,7 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
     return textures.get(t)!;
   };
   const looks = shown.map((k) => {
-    const m: Material = options.triangles ? { ...CLAY, double: materials[k]!.double, line: materials[k]!.line } : materials[k]!;
+    const m: Material = lines ? { ...CLAY, double: materials[k]!.double, line: materials[k]!.line } : materials[k]!;
     // Only a picture with clear pixels cuts anything out.
     const cut = m.cut && m.image && clear(m.image);
     if (cut) cuts.add(m.image!);
@@ -91,7 +97,7 @@ export function picture(parts: Part[], options: { size?: number; from?: Point[];
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
   const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0) + (options.triangles ? 8 : 0), looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line && !cut) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.size, most];
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0) + lines * 8, looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line && !cut) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.size, most];
   const drawn = [...textures.keys()].flatMap((t) => pixels(t, cuts.has(t), most));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
@@ -141,7 +147,7 @@ function showing({ key, edge = 0.1, soft = 0.04, shade = ["#a878a8", "#8888c0"],
 
 /** Moments of a movement side by side, all from one side, the front three-quarter view if none is said, at one scale and over one floor: the
  * lowest any of them reaches, or the height the model stands on. `close` gives each moment a frame of its own instead. */
-export function moments(each: Part[][], floor?: number, size = 480, light: Partial<ReturnType<typeof night>> & { triangles?: boolean } = {}, from: Point = FOUR[0]!, close?: { low: Point; high: Point }[]): { width: number; height: number; rgb: Uint8Array } {
+export function moments(each: Part[][], floor?: number, size = 480, light: Partial<ReturnType<typeof night>> & Review = {}, from: Point = FOUR[0]!, close?: { low: Point; high: Point }[]): { width: number; height: number; rgb: Uint8Array } {
   const all = each.map((parts) => join(...everything(parts)).bounds);
   const far = (end: "low" | "high", pick: (...x: number[]) => number) => [0, 1, 2].map((a) => pick(...all.map((b) => b[end][a]!))) as unknown as Point;
   const frame = { low: far("low", Math.min), high: far("high", Math.max) };

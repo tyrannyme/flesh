@@ -22,6 +22,12 @@ Mend each `!` unless it is meant. Even a sound model needs a look.
 Repeat `--close` for more views. `--only legs,seat` isolates those parts. `--from front,left,30` picks the views.
 `--triangles` draws the extra picture in grey clay with a line around every triangle, to see where they are spent.
 
+In the renderer, `picture(parts, { size: 512, wireframe: "faces" })` shows the edges of each polygon, leaving out the
+diagonals added to draw it. A GLB has only triangles, so `"faces"` and `"triangles"` give the same picture there.
+Use `"hard"` for open borders, marked sharp edges and edges where the shading normals split. All three draw only visible
+edges on grey clay. `triangles: true` still means `wireframe: "triangles"`.
+For a strip of poses, use `moments(poses, undefined, 512, { wireframe: "hard" })`.
+
 ## How it thinks
 
 - Metres. Y is up, the front faces +Z, and +X is on the right in the front view. The model stands on y = 0.

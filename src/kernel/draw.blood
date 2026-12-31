@@ -306,7 +306,7 @@ priv fn level_or(pictures: [Picture], k: u64, l: u64, none: Vec<u8>) -> view Vec
 const NUMBERS: u64 = 40
 
 /// `kin` is the same for triangles that go on into each other without an edge, and `shut` tells which are part of something closed.
-struct Drawn { n: u64, tri: Vec<u32>, look: Vec<u32>, kin: Vec<u32>, shut: Vec<bool>, v: Vec<f32> }
+struct Drawn { n: u64, tri: Vec<u32>, look: Vec<u32>, kin: Vec<u32>, shut: Vec<bool>, edges: Vec<u8>, v: Vec<f32> }
 
 /// Finds the first of what is joined to `k`.
 @overflow(wrap) @inline(always) priv fn first_of(mut up: [u32], k: u32) -> u32 {
@@ -325,9 +325,10 @@ struct Drawn { n: u64, tri: Vec<u32>, look: Vec<u32>, kin: Vec<u32>, shut: Vec<b
 
 /// Which faces are part of something closed that is not inside out, and has nothing cut out of it: the far side of that is never seen, and
 /// can't shade what its near side doesn't. And which faces go on into each other: by the first of them, for each.
-@overflow(wrap) priv fn joined_faces(m: Mesh, owner: [u64], normals: [V3], uv: [f32], color: [V3], of: [u32], looks: [Look], mid: V3) -> (Vec<bool>, Vec<u32>) {
+@overflow(wrap) priv fn joined_faces(m: Mesh, owner: [u64], normals: [V3], uv: [f32], color: [V3], of: [u32], looks: [Look], mid: V3, mut hard: [bool]) -> (Vec<bool>, Vec<u32>) {
     let n = m.faces()
     let twin = m.twins()
+    let sharp = m.find(SHARP)
     let whole = [k.to_u32() for k in 0..n]
     let kin = [k.to_u32() for k in 0..n]
     let shut = [!looks[of[f].to_u64()].cut for f in 0..n]
@@ -341,8 +342,15 @@ struct Drawn { n: u64, tri: Vec<u32>, look: Vec<u32>, kin: Vec<u32>, shut: Vec<b
         if t < c { continue }
         let g = owner[t]
         join_up(mut whole, f.to_u32(), g.to_u32())
-        if of[f] != of[g] { continue }
         let (d, s) = (after(m, owner, c), after(m, owner, t))
+        // Compare both ends before looking at materials or UV seams. A GLB carries its splits in the normals.
+        if hard.len() > 0 {
+            let split = normals[c].sub(normals[s]).length() > 1.0e-5 || normals[d].sub(normals[t]).length() > 1.0e-5
+            if sharp is .Some(l) { if m.layers[l].data[c] != 0.0 || m.layers[l].data[t] != 0.0 { split = true } }
+            hard[c] = split
+            hard[t] = split
+        }
+        if of[f] != of[g] { continue }
         if goes_on(c, s, normals, uv, color) && goes_on(d, t, normals, uv, color) { join_up(mut kin, f.to_u32(), g.to_u32()) }
     }
     let volume = Vec.filled<f64>(n, 0.0)
@@ -362,7 +370,23 @@ struct Drawn { n: u64, tri: Vec<u32>, look: Vec<u32>, kin: Vec<u32>, shut: Vec<b
     by.x.abs() + by.y.abs() + by.z.abs() < 0.01
 }
 
-priv fn Drawn.of(m: Mesh, looks: [Look], mid: V3) -> Drawn {
+/// One bit per side, AB, BC, CA. A diagonal skips a corner of the original face.
+@overflow(wrap) priv fn wire_edges(m: Mesh, owner: [u64], corners: [u64], hard: [bool], wire: i32) -> Vec<u8> {
+    if wire == 0 { return [] }
+    let edges = Vec.filled<u8>(corners.len() / 3, 7u8)
+    if wire == 1 { return edges }
+    for t in 0..edges.len() {
+        let mask = 0u8
+        for k in 0..3u64 {
+            let c = corners[t * 3 + k]
+            if after(m, owner, c) == corners[t * 3 + (k + 1) % 3] && (wire == 2 || hard[c]) { mask = mask | (1u8 << k.to_u8()) }
+        }
+        edges[t] = mask
+    }
+    edges
+}
+
+priv fn Drawn.of(m: Mesh, looks: [Look], mid: V3, wire: i32) -> Drawn {
     let normals = m.corner_normals()
     let owner = m.owners()
     let corners = m.triangles()
@@ -383,9 +407,11 @@ priv fn Drawn.of(m: Mesh, looks: [Look], mid: V3) -> Drawn {
     }
     let of = Vec.filled<u32>(m.faces(), 0u32)
     if m.find(MATERIAL) is .Some(l) { for f in 0..m.faces() { of[f] = std.num.min(m.layers[l].data[f].to_u64(), looks.len() - 1).to_u32() } }
-    let (shut, kin) = joined_faces(m, owner, normals, uv, paint, of, looks, mid)
+    let hard = Vec.filled<bool>(if wire == 3 { m.corners.len() } else { 0 }, true)
+    let (shut, kin) = joined_faces(m, owner, normals, uv, paint, of, looks, mid, mut hard)
+    let edges = wire_edges(m, owner, corners, hard, wire)
     let n = corners.len() / 3
-    let s = Drawn { n: n, tri: [m.corners[c].to_u32() for c in corners], look: Vec.with_capacity<u32>(n), kin: Vec.with_capacity<u32>(n), shut: Vec.with_capacity<bool>(n), v: Vec.filled<f32>(n * NUMBERS, 0.0f32) }
+    let s = Drawn { n: n, edges: move edges, tri: [m.corners[c].to_u32() for c in corners], look: Vec.with_capacity<u32>(n), kin: Vec.with_capacity<u32>(n), shut: Vec.with_capacity<bool>(n), v: Vec.filled<f32>(n * NUMBERS, 0.0f32) }
     for t in 0..n {
         let f = owner[corners[t * 3]]
         s.look.push(of[f])
@@ -838,9 +864,7 @@ priv fn Batch.new() -> Batch {
 }
 
 /// The view being coloured, and what it takes.
-struct Shot { size: u64, view: View, skin: Drawn, looks: Vec<Look>, pictures: Vec<Picture>, cloths: Vec<Cloth>, glows: bool, light: Light, tones: Vec<u8>,
-    /// Whether every triangle has a dark line around it.
-    lines: bool }
+struct Shot { size: u64, view: View, skin: Drawn, looks: Vec<Look>, pictures: Vec<Picture>, cloths: Vec<Cloth>, glows: bool, light: Light, tones: Vec<u8> }
 
 /// How a triangle lies in the picture: how much of its second and third corner is at a pixel, before the distance counts.
 @derive(Copy)
@@ -865,18 +889,21 @@ struct Lie { x: f32, y: f32, ux: f32, uy: f32, vx: f32, vy: f32, wa: f32, wb: f3
     Lie { x: ax, y: ay, ux: cy * k, uy: 0.0f32 - cx * k, vx: 0.0f32 - by * k, vy: bx * k, wa: seen.w[a], wb: seen.w[b], wc: seen.w[c], side: if area > 0.0f32 { -1.0f32 } else { 1.0f32 }, across: (v[3] / seen.w[a]).to_f64() / f.view.zoom }
 }
 
-/// What a model is made of where its triangles are looked at, and half the width of the lines between them, in pixels.
+/// Grey clay and half the width of an edge in pixels.
 const CLAY: f64 = 0.4
 const LINE: f32 = 0.7f32
 
 /// How much of a pixel is a line along a side of this triangle. The triangle on the other side draws the other half of it. A share of a corner,
 /// divided by how fast it grows across the picture, is how many pixels away the side across from that corner is.
-@overflow(wrap) priv fn Lie.line(l: Lie, x: f32, y: f32) -> f64 {
-    if l.wa <= 0.0f32 { return 0.0 }
+@overflow(wrap) priv fn Lie.line(l: Lie, x: f32, y: f32, edges: u8) -> f64 {
+    if edges == 0u8 || l.wa <= 0.0f32 { return 0.0 }
     let (px, py) = (x - l.x, y - l.y)
     let (q, r) = (px * l.ux + py * l.uy, px * l.vx + py * l.vy)
     let (sx, sy) = (l.ux + l.vx, l.uy + l.vy)
-    let near = std.num.min(q / long_of(l.ux, l.uy), std.num.min(r / long_of(l.vx, l.vy), (1.0f32 - q - r) / long_of(sx, sy)))
+    let near = LINE + 0.5f32
+    if edges & 1u8 != 0u8 { near = std.num.min(near, r / long_of(l.vx, l.vy)) }
+    if edges & 2u8 != 0u8 { near = std.num.min(near, (1.0f32 - q - r) / long_of(sx, sy)) }
+    if edges & 4u8 != 0u8 { near = std.num.min(near, q / long_of(l.ux, l.uy)) }
     std.f64.clamp((LINE + 0.5f32 - near).to_f64(), 0.0, 1.0)
 }
 @inline(always) priv fn long_of(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) + 1.0e-20f32 }
@@ -950,7 +977,7 @@ priv fn Shot.met(f: Shot, t: u64, px: f64, py: f64) -> (f32, f32) {
         // The back of a face that shows is lit as its own side.
         std.simd.f32x4.store_slice(n * std.simd.f32x4.splat(lie.side), mut b.normal, k * 4)
         std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(from, 36), mut b.along, k * 4)
-        let tint = if f.lines { all4(CLAY * (1.0 - 0.96 * lie.line(b.x[k], b.y[k]))) } else { c }
+        let tint = if f.skin.edges.len() > 0 { all4(CLAY * (1.0 - 0.96 * lie.line(b.x[k], b.y[k], f.skin.edges[t]))) } else { c }
         std.simd.f32x4.store_slice(if look.own { all4(0.0) } else { tint }, mut b.color, k * 4)
         let got = if f.cloths[cloth].levels.len() > 0 { f.cloths[cloth].at(level, su, sv) } else { apart_at(f.cloths[cloth].of, f.pictures, lie.across, su, sv) }
         if look.own { got = got.as_glow() }
@@ -1542,7 +1569,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     // metre away it is wide.
     let framing = r.int()
     // 0 puts the floor under the lowest point, 1 leaves it out, and 2 has it at a height said last.
-    // With 4 more, a drawing's light falls on it, which is said last. With 8 more, it is clay with a line around every triangle.
+    // With 4 more, a drawing's light falls on it, which is said last. Add 8, 16 or 24 for triangles, faces or hard edges on clay.
     let kind = r.int()
     let ground_kind = kind % 4
     let bare = ground_kind == 1
@@ -1598,7 +1625,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     // What stands off its floor is shown with the floor below it.
     if framing == 1 && ground_kind == 2 && floor < low.y { frame.push(v3(mid.x, floor, mid.z)) }
 
-    let skin = Drawn.of(m, looks, mid)
+    let skin = Drawn.of(m, looks, mid, kind / 8 % 4)
     let light = lit_by(m, skin, looks, pictures, mid, reach, bare, framing >= 2 || size > 640, move show)
     let ground = Floor { at: floor, pool: [], wide: 160, span: reach * 3.2, ink: [] }
     if !bare { ground.lit(m, skin, looks, pictures, light, back) }
@@ -1617,7 +1644,7 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     let batch = Batch.new()
     let glows = false
     for l in looks { if l.glow.length() > 0.0 { glows = true } }
-    let shot = Shot { size: size, view: View { eye: mid, x: mid, y: mid, z: mid, zoom: 1.0, mx: 0.0, my: 0.0, c0: 0.0 }, skin: move skin, looks: move looks, pictures: move pictures, cloths: move cloths, glows: glows, light: move light, tones: tones(), lines: kind >= 8 }
+    let shot = Shot { size: size, view: View { eye: mid, x: mid, y: mid, z: mid, zoom: 1.0, mx: 0.0, my: 0.0, c0: 0.0 }, skin: move skin, looks: move looks, pictures: move pictures, cloths: move cloths, glows: glows, light: move light, tones: tones() }
     for nth in 0..views {
         shot.view = if framing == 3 { pointed(cameras[nth], size) } else { view_of(m, eyes[nth], mid, reach, frame, framing, size) }
         let near = reach * 1.0e-4
