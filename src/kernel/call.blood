@@ -127,6 +127,7 @@ const HULL: i32 = 67
 const COMIC: i32 = 68
 const RIDE: i32 = 69
 const TEXTURE_UV: i32 = 74
+const EXPRESSION: i32 = 77
 const BIND: i32 = 79
 const FIT_PERSON: i32 = 80
 
@@ -429,6 +430,11 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             out.mesh(hull(m, wide, both, skip))
         }
         COMIC => comic(mut r, mut out)
+        EXPRESSION => {
+            let (x, y, wide, high) = (r.num(), r.num(), r.num(), r.num())
+            let (shut, bend, lift) = (r.num(), r.num(), r.num())
+            expression(r.mesh(), x, y, wide, high, shut, bend, lift, mut out)
+        }
         TEXTURE_UV => {
             // KHR_texture_transform: scale, rotate about the top left, then translate in glTF coordinates.
             let (x, y) = (r.num(), r.num())

@@ -1,0 +1,65 @@
+namespace flesh
+
+/// A picture on the front of a head. Sample both forms on the same grid so that the corners keep their places in the picture.
+/// The tips of the shut line are 'bend' above its middle. In between, a morph travels straight through a curved forehead,
+/// so allow for the rise of the skin halfway along each point's path.
+@overflow(wrap) pub fn expression(head: Mesh, x: f64, y: f64, wide: f64, high: f64, shut: f64, bend: f64, out: f64, mut reply: Block) {
+    let n = 6u64
+    let row = n + 1
+    let places = Vec.new<f64>()
+    for j in 0..row {
+        let dy = high * (j.to_f64() / n.to_f64() - 0.5)
+        for i in 0..row {
+            let across = 2.0 * i.to_f64() / n.to_f64() - 1.0
+            let low = dy * shut + bend * across * across
+            for height in [dy, (dy + low) * 0.5, low] {
+                places.append_copy([x + wide * 0.5 * across, y + height, 0.0])
+            }
+        }
+    }
+    let found = Vec.new<f64>()
+    if feet(head, places, true, 0.0, mut found) < places.len() / 3 {
+        reply.i.push(0)
+        return
+    }
+    let m = Mesh.empty()
+    let closed = Vec.new<f64>()
+    for v in 0..(row * row) {
+        let k = v * 9
+        let lift = out + greater(0.0, found[k + 5] - (found[k + 2] + found[k + 8]) * 0.5)
+        m.vert(v3(found[k], found[k + 1], found[k + 2] + lift))
+        closed.append_copy([found[k + 6], found[k + 7], found[k + 8] + lift])
+    }
+    let uv = Vec.new<f64>()
+    for j in 0..n {
+        for i in 0..n {
+            let a = j * row + i
+            let ring = [a, a + 1, a + row + 1, a + row]
+            m.face(ring)
+            for v in ring { uv.append_copy([(v % row).to_f64() / n.to_f64(), (v / row).to_f64() / n.to_f64()]) }
+        }
+    }
+    m.layers.push(Layer { id: UV, on: ON_CORNER, width: 2, mixes: true, data: move uv })
+    reply.i.push(1)
+    reply.mesh(m)
+    reply.f.append_copy(closed)
+}
+
+test "a painted lid clears the cheek halfway and refuses a place off the face" {
+    let head = ico(1.0, 16)
+    let reply = Block.new()
+    expression(head, 0.25, 0.0, 0.4, 0.5, 0.1, -0.04, 0.005, mut reply)
+    assert reply.i[0] == 1
+    let r = Reader { f: reply.f.view_of(), i: reply.i.view_of(), fat: 0, iat: 1 }
+    let m = r.mesh()
+    assert m.find(UV) is .Some(_)
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        let q = r.point()
+        assert (p.x - q.x).abs() < 1.0e-10
+        assert p.add(q).mul(0.5).length() > 1.0
+    }
+    let miss = Block.new()
+    expression(head, 0.9, 0.0, 0.4, 0.5, 0.1, 0.0, 0.005, mut miss)
+    assert miss.i[0] == 0
+}

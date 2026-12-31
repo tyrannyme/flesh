@@ -1,3 +1,4 @@
+export { expression } from "./expression.ts";
 export { eye } from "./eye.ts";
 export { fur } from "./fur.ts";
 export { hair, lock } from "./hair.ts";

@@ -534,6 +534,25 @@ export default moving({ body, head, eyes, armR: arm.subdivide(3, 1), armL: arm.f
 - Look at the six moments as someone who doesn't know the clip's name: would they say what happens? A sneeze opens the mouth, and a face and hands act along
   with the body. In a machine follow the force: whatever drives something is joined to it, at every moment.
 
+### Painted expressions
+
+```ts
+import { ball, expression, moving } from "flesh";
+const head = ball(1, 48).color("#ffc571");
+const image = ball(1).color("#291d32");
+const eyes = expression(head, "blink", { image, at: [0.35, 0.1], size: [0.2, 0.3] }).mirror();
+const mouth = expression(head, "mouth", { image, at: [0, -0.2], size: [0.3, 0.25], opens: true, bend: 0.05 });
+export default moving({ head, eyes, mouth }, {
+  clips: { laugh: { mood: { 0: {}, 0.2: { blink: 1, mouth: 1 }, 0.5: {} } } },
+});
+```
+
+`expression` gives just the patch. `image` is a cutout PNG as `{ name, png }` or a shape drawn from the front as a card.
+Give its centre and open size in metres as seen from +Z. At 1 it shuts to a line (`shut: 0.12` of its height).
+`opens: true` reverses that. `bend` lifts the ends of the line in metres. Keep the whole picture on a smooth part of the head.
+If skin shows through, raise `out`, which starts at 1% of the longer side. To turn with the head, add `.follow("head")`.
+For a head from `model(bytes)`, use its shape in a new model as above. The new model starts with its own clips.
+
 ### People, and clips many figures share
 
 `person(1.7)` gives the 22 bones of a figure that tall, named as game engines name them, so one figure's clips play on another. Make the figure with
