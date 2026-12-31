@@ -625,6 +625,34 @@ export default moving({ body, head, eyes, armR: arm.subdivide(3, 1), armL: arm.f
 - Look at the six moments as someone who doesn't know the clip's name: would they say what happens? A sneeze opens the mouth, and a face and hands act along
   with the body. In a machine follow the force: whatever drives something is joined to it, at every moment.
 
+### Give a movement weight
+
+Shift the hips over the foot that will carry the body **before** the other heel lifts. Keep that foot where it was with
+`reach` through the whole step. Bend the knees to gather weight, push up quickly, then hold the high pose long enough
+to read it. On landing let the knees take the impact while the chest and hands are still coming down.
+
+`timing` gives you one eased value to share. Each pair is a time and a value. This antenna pulls back, flicks forward,
+passes its mark and settles. Its tip follows a little later.
+
+```ts
+import { box, moving, timing } from "flesh";
+const flick = timing([[0, 0], [0.32, -8], [0.5, 34], [0.63, 26], [0.8, 28]]);
+const base = box(0.4, 0.1, 0.4).stand();
+const stem = box(0.04, 0.4, 0.04).up(0.3).pivot(0, 0.1, 0);
+const tip = box(0.04, 0.3, 0.04).up(0.65).pivot(0, 0.5, 0).follow("stem");
+export default moving({ base, stem, tip }, {
+  clips: { signal: { seconds: 1, pose: t => ({
+    stem: { turn: [0, 0, flick(t)] },
+    tip: { turn: [0, 0, flick(t - 0.07) - flick(t)] },
+  }) } },
+});
+```
+
+Here one second makes `t` the time in seconds. For a two-second clip sample at `2 * t`. Outside its keys the curve holds
+the nearest end. With `timing(keys, { loop: true })`, finish on the starting value. A delayed hand or tail then draws
+on the end of the previous cycle, even at the first frame. Check the loop at full speed, then step through takeoff and
+landing with the camera still. Watch the sole against its shadow.
+
 ### Painted expressions
 
 ```ts

@@ -1,3 +1,4 @@
+export { timing } from "./ease.ts";
 export { expression } from "./expression.ts";
 export { eye } from "./eye.ts";
 export { fur } from "./fur.ts";
