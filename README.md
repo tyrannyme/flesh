@@ -141,7 +141,7 @@ Blender is under the GPL. Flesh has none of its code: its source was never read 
 
 ## Build it yourself
 
-The engine is written in [Blood](https://github.com/anomalyco/blood), a language in early pre-alpha, and compiled to one WebAssembly file. You need Blood 0.0.25, Node 24 and pnpm.
+The engine is written in [Blood](https://github.com/anomalyco/blood), a language in early pre-alpha, and compiled to one WebAssembly file. You need Blood 0.0.28, Node 24 and pnpm.
 
 ```sh
 git clone https://github.com/tyrannyme/flesh.git

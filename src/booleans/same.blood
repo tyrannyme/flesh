@@ -1,4 +1,4 @@
-namespace fuzz.same
+namespace booleans.same
 
 /// Prints booleans for `same.ts` to try on WebAssembly: `COUNT FIRST_SEED`. A line for each: the whole numbers of the
 /// request, its real numbers as bits, and a checksum of the answer.

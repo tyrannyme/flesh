@@ -1,4 +1,4 @@
-namespace fuzz.pace
+namespace booleans.pace
 
 fn best(shapes: [flesh.Mesh], how: i32, runs: u64) -> (u64, u64) {
     let least = std.u64.MAX

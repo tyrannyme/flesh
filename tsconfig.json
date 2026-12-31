@@ -4,5 +4,5 @@
     "module": "nodenext", "target": "esnext", "lib": ["esnext", "dom", "dom.iterable"], "allowImportingTsExtensions": true,
     "skipLibCheck": true, "types": ["node"], "paths": { "flesh": ["./src/ts/index.ts"] }
   },
-  "include": ["src/ts", "src/fuzz", "tools", "tests", "examples"]
+  "include": ["src/ts", "src/booleans", "tools", "tests", "examples"]
 }

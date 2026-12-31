@@ -1,5 +1,5 @@
 // Gives the engine's WebAssembly the booleans that the native build printed, and compares the answers bit by bit:
-// `same COUNT FIRST_SEED | node src/fuzz/same.ts`
+// `same COUNT FIRST_SEED | node src/booleans/same.ts`
 import { createInterface } from "node:readline";
 import { call, op } from "../ts/kernel.ts";
 

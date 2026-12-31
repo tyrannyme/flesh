@@ -15,12 +15,12 @@ A window, a viewer, sculpting, simulation and rendering for film are out of scop
 
 ## Setup
 
-You need Node 24, pnpm, Clang 16 or newer, and Blood 0.0.25. `.github/install-blood.sh` installs that version of Blood with its own installer. `blood guide` explains the language; read `blood guide traps` and `blood guide perf` before you change the kernel.
+You need Node 24, pnpm, Clang 16 or newer, and Blood 0.0.28. `.github/install-blood.sh` installs that version of Blood with its own installer. `blood guide` explains the language; read `blood guide traps` and `blood guide perf` before you change the kernel.
 
 - `src/kernel`: geometry, GLB packing and pictures, in Blood. `call.blood` lists the operations.
 - `src/door`: turns the kernel into one WebAssembly file.
 - `src/ts`: what scripts see: words, types and errors. No geometry.
-- `src/fuzz`: random cases for the kernel, and what judges them. `src/rounds` and `src/cases` run many of them.
+- `src/fuzz`: random cases for the kernel, and what judges them. `src/booleans`, `src/rounds` and `src/cases` run many of them.
 - `tests`: tests of the words and the command, in TypeScript. The kernel's own tests are beside its code.
 - `tools`: for development. `pack.ts` makes the folder that a release gives away, and `install.ts` installs your last commit.
 
@@ -42,7 +42,7 @@ BLOOD_TEST_TIMEOUT_MS=240000 blood test
 Build before `pnpm test`, which uses `flesh.wasm`. After a change to booleans or bevels, also run some random cases, a hundred thousand or so:
 
 ```sh
-blood build fuzz.main --release -o out/fuzz && out/fuzz 100000 1
+blood build booleans.main --release -o out/booleans && out/booleans 100000 1
 blood build rounds.main --release -o out/rounds && out/rounds 100000 1
 ```
 

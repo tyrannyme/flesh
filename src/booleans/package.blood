@@ -1,0 +1,6 @@
+Package {
+    name: "booleans"
+    version: "0.1.0"
+    entry: "booleans.main"
+    deps: [Dep { name: "fuzz" }, Dep { name: "flesh" }]
+}

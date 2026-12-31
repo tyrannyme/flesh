@@ -13,13 +13,13 @@
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@12.4.1",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "check": "tsc -p .",
     "test": "node --test tests/*.test.ts"
   },
   "devDependencies": {
-    "@types/node": "26.6.3",
-    "typescript": "7.0.2"
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
   }
 }
