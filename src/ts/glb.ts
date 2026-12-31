@@ -1,4 +1,4 @@
-import { call, MATERIAL, MORPH, op } from "./kernel.ts";
+import { call, MAPS, MATERIAL, MORPH, op } from "./kernel.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton } from "./rig.ts";
 import { lined, materials, type Point, type Shape, type Texture } from "./shape.ts";
 import { halved, shows, type Web } from "./web.ts";
@@ -180,6 +180,8 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
       const attributes: Record<string, number> = { POSITION: places(), NORMAL: ways(!!grid) };
       if (colors) attributes["COLOR_0"] = points(take(verts * 8), { componentType: 5123, normalized: true, type: "VEC4" });
       if (uvs) attributes["TEXCOORD_0"] = uvs === 2 ? points(take(verts * 4), { componentType: 5123, normalized: true, type: "VEC2" }) : points(take(verts * 8), { componentType: 5126, type: "VEC2" });
+      const extra = (shape.mesh.layers.find((l) => l.id === MAPS)?.width ?? 0) / 2;
+      for (let k = 1; k <= extra; k++) attributes[`TEXCOORD_${k}`] = points(take(verts * 8), { componentType: 5126, type: "VEC2" });
       const primitives: object[] = [];
       for (let m = 0; m < runs; m++) {
         const count = r.int();
@@ -190,10 +192,6 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
         const indices = small ? new Uint8Array(Uint16Array.from(new Uint32Array(wide.slice().buffer)).buffer) : wide;
         const kept = revision?.materials.get(m);
         if (kept === undefined && !used.has(m)) used.set(m, (old?.materials?.length ?? 0) + used.size);
-        const material = old?.materials?.[kept!];
-        const pbr = material?.pbrMetallicRoughness;
-        const uv = (pbr?.baseColorTexture ?? material?.normalTexture ?? pbr?.metallicRoughnessTexture ?? material?.emissiveTexture)?.texCoord;
-        if (uv && attributes["TEXCOORD_0"] !== undefined) attributes[`TEXCOORD_${uv}`] = attributes["TEXCOORD_0"];
         primitives.push({
           attributes,
           indices: accessor(indices, { componentType: small ? 5123 : 5125, count, type: "SCALAR" }, 34963),
@@ -323,9 +321,13 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
   const flat = new Set<string>();
   const looks = [...used.keys()].map((k) => {
     const m = materials[k]!;
+    const mapped = (t: Texture, what: 0 | 1 | 2) => {
+      const set = m.separate?.[what === 0 ? 2 : what - 1];
+      return { ...texture(t, what), ...(set && { texCoord: set }) };
+    };
     const lit = m.glow.some((x) => x > 0);
     const strength = Math.max(1, ...m.glow);
-    const base = [...m.base, 1 - m.glass].map(round);
+    const base = [...m.base, m.alpha ?? (1 - m.glass)].map(round);
     const called = m.name || (m.glass ? "Glass" : lit ? "Glow" : m.metal && !m.finish ? "Metal" : "Paint");
     const bumps = m.bumps && (!web || (web.bumps ?? shows(m.bumps)));
     if (m.bumps && !bumps) flat.add(called);
@@ -336,12 +338,12 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
         ...(m.image ? { baseColorTexture: texture(m.image, 0) } : {}),
         metallicFactor: m.metal,
         roughnessFactor: round(m.rough),
-        ...(m.finish ? { metallicRoughnessTexture: texture(m.finish, 1) } : {}),
+        ...(m.finish ? { metallicRoughnessTexture: mapped(m.finish, 1) } : {}),
       },
-      ...(bumps ? { normalTexture: texture(m.bumps!, 2) } : {}),
-      ...(m.finish && m.shaded ? { occlusionTexture: texture(m.finish, 1) } : {}),
-      ...(m.shine ? { emissiveTexture: texture(m.shine, 0) } : {}),
-      ...(m.glass || m.pane ? { alphaMode: "BLEND" } : m.cut ? { alphaMode: "MASK", alphaCutoff: 0.5 } : {}),
+      ...(bumps ? { normalTexture: { ...mapped(m.bumps!, 2), scale: m.bumpScale } } : {}),
+      ...(m.finish && m.shaded ? { occlusionTexture: mapped(m.finish, 1) } : {}),
+      ...(m.shine ? { emissiveTexture: mapped(m.shine, 0) } : {}),
+      ...(m.glass || m.pane ? { alphaMode: "BLEND" } : m.cut ? { alphaMode: "MASK", alphaCutoff: m.cutoff ?? 0.5 } : {}),
       ...(m.double ? { doubleSided: true } : {}),
       ...(lit ? { emissiveFactor: m.glow.map((x) => round(x / strength)) } : {}),
       ...(strength > 1 || m.unlit ? { extensions: { ...(strength > 1 && { KHR_materials_emissive_strength: { emissiveStrength: round(strength) } }), ...(m.unlit && { KHR_materials_unlit: {} }) } } : {}),
@@ -434,7 +436,7 @@ function revised(doc: any, chunks: Uint8Array[], size: number): Uint8Array {
   return binary(doc, kept, offset);
 }
 
-function binary(json: object, chunks: Uint8Array[], size: number): Uint8Array {
+export function binary(json: object, chunks: Uint8Array[], size: number): Uint8Array {
   const text = new TextEncoder().encode(JSON.stringify(json));
   const textSize = (text.length + 3) & ~3;
   const out = new Uint8Array(12 + 8 + textSize + 8 + size);

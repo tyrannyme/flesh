@@ -1,5 +1,5 @@
 import type { Part, Place } from "./glb.ts";
-import { COLOR, MATERIAL, maths, MORPH, NORMAL, UV, WEIGHT, type Layer } from "./kernel.ts";
+import { call, op, COLOR, MAPS, MATERIAL, maths, MORPH, NORMAL, UV, WEIGHT, type Layer } from "./kernel.ts";
 import { back, NOWHERE, placed, times, type Clip, type Matrix, type Skeleton, type Track } from "./rig.ts";
 import { Shape, store, type Point, type Texture } from "./shape.ts";
 
@@ -244,6 +244,77 @@ function move(a: Float64Array, i: number, m: Matrix, all = 1, one = 1): void {
 /** The place a node gives itself. */
 export const own = (n: any): Place => (n.matrix ? apart(turned(n.matrix)) : { ...(n.translation && { at: n.translation }), ...(n.rotation && { turn: n.rotation }), ...(n.scale && { scale: n.scale }) });
 
+/** Each distinct mapping gets one UV set, in order of first use. */
+export function textureMaps(m: any) {
+  const p = m?.pbrMetallicRoughness;
+  const slots = [p?.baseColorTexture, p?.metallicRoughnessTexture, m?.normalTexture, m?.emissiveTexture, m?.occlusionTexture];
+  const unique: any[] = [];
+  const keys: string[] = [];
+  const sets = slots.map((t) => {
+    if (!t) return 0;
+    const key = mapping(t).key;
+    const at = keys.indexOf(key);
+    if (at >= 0) return at;
+    keys.push(key);
+    return unique.push(t) - 1;
+  });
+  return { slots, sets, unique };
+}
+
+export function mapping(t: any) {
+  const change = t?.extensions?.KHR_texture_transform;
+  const set = change?.texCoord ?? t?.texCoord ?? 0;
+  const values = [change?.offset?.[0] ?? 0, change?.offset?.[1] ?? 0, change?.scale?.[0] ?? 1, change?.scale?.[1] ?? 1, change?.rotation ?? 0];
+  if (!Number.isSafeInteger(set) || set < 0 || !values.every(Number.isFinite))
+    throw new Error(`Texture ${t.index} has invalid UV coordinates. Export a whole set number and finite offsets, scales and rotation.`);
+  const identity = values[0] === 0 && values[1] === 0 && values[2] === 1 && values[3] === 1 && values[4] === 0;
+  return { set, values, identity, key: [set, ...values].join() };
+}
+
+export function transformed(uv: Float64Array, map: ReturnType<typeof mapping>): Uint8Array {
+  return call(op.textureUV, map.values, [uv.length / 2], [], [uv]).bytes;
+}
+
+function coordinates(numbers: Opened["numbers"], attributes: any, texture: any) {
+  const map = mapping(texture);
+  const at = attributes[`TEXCOORD_${map.set}`];
+  if (at === undefined) return undefined;
+  const uv = numbers(at);
+  return map.identity ? uv : new Float32Array(transformed(uv, map).buffer);
+}
+
+/** glTF 2.0 primitive modes. Alternate the winding in strips. */
+function triangles(order: Float64Array, mode: number) {
+  if (mode === 4) return order;
+  if (mode !== 5 && mode !== 6) return new Float64Array();
+  const out = new Float64Array(Math.max(0, order.length - 2) * 3);
+  for (let t = 0; t + 2 < order.length; t++) {
+    out[3 * t] = order[mode === 6 ? 0 : t + t % 2]!;
+    out[3 * t + 1] = order[mode === 6 ? t + 1 : t + 1 - t % 2]!;
+    out[3 * t + 2] = order[t + 2]!;
+  }
+  return out;
+}
+
+/** A picture in the binary chunk or a data URI. Never follow a path outside the file. */
+export function embedded(image: any, bytes: (view: number) => Uint8Array) {
+  if (image?.bufferView !== undefined) return { mimeType: image.mimeType as string, bytes: bytes(image.bufferView) };
+  const match = typeof image?.uri === "string" && /^data:(image\/(?:png|jpeg|webp));base64,/i.exec(image.uri);
+  if (match) {
+    const raw = atob(image.uri.slice(match[0].length));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return { mimeType: match[1]!.toLowerCase(), bytes };
+  }
+  throw new Error(`Picture "${image?.name ?? image?.mimeType ?? "texture"}" needs to be inside the GLB. Embed the pictures when exporting.`);
+}
+
+export function imageOf(image: any, bytes: (view: number) => Uint8Array): Uint8Array {
+  const data = embedded(image, bytes);
+  if (data.mimeType === "image/png") return data.bytes;
+  throw new Error(`Picture "${image.name ?? data.mimeType}" needs a PNG. Use prepareGlb(bytes, { decode }) before reading this GLB.`);
+}
+
 function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Editing, kept = new Map<string, Texture>()): Model {
   const { json, view, numbers, roots, stands, holds, morphed, pose: posed, pull: pulled } = opened(file, stance);
   const editing = typeof stance === "function";
@@ -252,15 +323,17 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
     const { source, sampler } = json.textures[t.index];
     const { magFilter, wrapS = 10497, wrapT = 10497 } = json.samplers?.[sampler] ?? {};
     const hard = magFilter === 9728;
-    const wrap = editing && (wrapS !== 10497 || wrapT !== 10497) ? [wrapS, wrapT] as const : undefined;
+    const wrap = (wrapS !== 10497 || wrapT !== 10497) ? [wrapS, wrapT] as const : undefined;
     const key = `${source} ${hard} ${wrap}`;
-    if (!kept.has(key)) kept.set(key, { name: json.images[source].name ?? `Image ${source}`, png: view(json.images[source].bufferView).bytes.slice(), hard, ...(wrap && { wrap }) });
+    if (!kept.has(key)) {
+      const image = json.images?.[source];
+      const png = imageOf(image, (at) => view(at).bytes.slice());
+      kept.set(key, { name: image.name ?? `Image ${source}`, png, hard, ...(wrap && { wrap }) });
+    }
     return { [what]: kept.get(key)! };
   };
-  // A shape has one set of UVs: the one its material's pictures use, and the first where none does.
-  const sets: number[] = (json.materials ?? []).map((m: any) =>
-    (m.pbrMetallicRoughness?.baseColorTexture ?? m.normalTexture ?? m.pbrMetallicRoughness?.metallicRoughnessTexture ?? m.emissiveTexture)?.texCoord ?? 0);
-  const looks: number[] = (json.materials ?? []).map((m: any) => {
+  const maps: ReturnType<typeof textureMaps>[] = (json.materials ?? []).map(textureMaps);
+  const looks: number[] = (json.materials ?? []).map((m: any, k: number) => {
     const pbr = m.pbrMetallicRoughness ?? {};
     const strength = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1;
     const base = pbr.baseColorFactor ?? [1, 1, 1, 1];
@@ -273,12 +346,14 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
       glow: (m.emissiveFactor ?? [0, 0, 0]).map((x: number) => x * strength) as [number, number, number],
       glass: m.alphaMode === "BLEND" ? 1 - base[3] : 0,
       double: m.doubleSided ?? false,
-      ...(m.alphaMode === "MASK" ? { cut: true } : m.alphaMode === "BLEND" && pbr.baseColorTexture ? { pane: true } : {}),
+      ...(m.alphaMode === "MASK" ? { cut: true, cutoff: m.alphaCutoff ?? 0.5, alpha: base[3] } : m.alphaMode === "BLEND" ? { pane: true } : {}),
+      ...(maps[k]!.unique.length > 1 && { separate: [maps[k]!.sets[1]!, maps[k]!.sets[2]!, maps[k]!.sets[3]!] as const }),
       ...texture(pbr.baseColorTexture, "image"),
       ...texture(m.normalTexture, "bumps"),
+      ...(m.normalTexture?.scale !== undefined && { bumpScale: m.normalTexture.scale }),
       ...texture(pbr.metallicRoughnessTexture, "finish"),
       // How open each place is lies in the same picture, in red, or it is left out.
-      ...(open && open.index === pbr.metallicRoughnessTexture?.index && (open.strength ?? 1) === 1 ? { shaded: true } : {}),
+      ...(open && open.index === pbr.metallicRoughnessTexture?.index && maps[k]!.sets[4] === maps[k]!.sets[1] && (open.strength ?? 1) === 1 ? { shaded: true } : {}),
       ...texture(m.emissiveTexture, "shine"),
       ...(m.extensions?.KHR_materials_unlit ? { unlit: true } : {}),
       ...(m.extras?.line === "outline" ? { line: true } : {}),
@@ -286,12 +361,16 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
   });
 
   looks.forEach((id, k) => edit?.materials.set(id, k));
+  // The glTF default material leaves vertex colours untinted.
+  let plain: number | undefined;
   const shape = (at: number, skin?: any, on: number[] = []): Shape => {
     const co: number[] = [];
     const corners: number[] = [];
     const colors: number[] = [];
     const normals: number[] = [];
     const uvs: number[] = [];
+    const others: number[] = [];
+    const extra = json.meshes[at].primitives.reduce((n: number, p: any) => Math.max(n, (maps[p.material]?.unique.length ?? 0) - 1), 0);
     const mats: number[] = [];
     let bent = true;
     let painted = false;
@@ -302,15 +381,16 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
     const pose = posed(skin);
     const seen = new Map<string, number>();
     for (const p of json.meshes[at].primitives) {
-      if ((p.mode ?? 4) !== 4) continue;
+      if ((p.mode ?? 4) < 4) continue;
       const pos = numbers(p.attributes.POSITION);
       const nor = p.attributes.NORMAL === undefined ? undefined : numbers(p.attributes.NORMAL);
       const col = p.attributes.COLOR_0 === undefined ? undefined : numbers(p.attributes.COLOR_0);
       const cw = col ? col.length / (pos.length / 3) : 0;
-      const places = p.attributes[`TEXCOORD_${sets[p.material ?? -1] ?? 0}`] ?? p.attributes.TEXCOORD_0;
-      const uv = places === undefined ? undefined : numbers(places);
-      const order = p.indices === undefined ? Float64Array.from({ length: pos.length / 3 }, (_, i) => i) : numbers(p.indices);
-      const look = looks[p.material ?? -1] ?? 0;
+      const map = maps[p.material];
+      const uv = coordinates(numbers, p.attributes, map?.unique[0]);
+      const more = map?.unique.slice(1).map((t) => coordinates(numbers, p.attributes, t)) ?? [];
+      const order = triangles(p.indices === undefined ? Float64Array.from({ length: pos.length / 3 }, (_, i) => i) : numbers(p.indices), p.mode ?? 4);
+      const look = looks[p.material ?? -1] ?? (plain ??= store({ name: "", base: [1, 1, 1], rough: 1, metal: 1, glow: [0, 0, 0], glass: 0, double: false }));
       if (col) painted = true;
       if (uv) mapped = true;
       if (!nor) bent = false;
@@ -363,8 +443,9 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
           corners.push(place[i]!);
           if (nor) normals.push(nor[i * 3]!, nor[i * 3 + 1]!, nor[i * 3 + 2]!);
           uvs.push(uv?.[i * 2] ?? 0, 1 - (uv?.[i * 2 + 1] ?? 0));
+          for (let j = 0; j < extra; j++) others.push(more[j]?.[i * 2] ?? 0, 1 - (more[j]?.[i * 2 + 1] ?? 0));
           for (let k = 0; k < 3; k++) colors.push(col ? col[i * cw + k]! : 1);
-          colors.push(1);
+          colors.push(col && cw === 4 ? col[i * cw + 3]! : 1);
         }
       }
     }
@@ -373,7 +454,7 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
       co: Float64Array.from(co),
       starts: Int32Array.from({ length: mats.length + 1 }, (_, i) => i * 3),
       corners: Int32Array.from(corners),
-      layers: [...(painted ? [layer(COLOR, 2, 4, true, colors)] : []), ...(mapped ? [layer(UV, 2, 2, true, uvs)] : []), layer(MATERIAL, 1, 1, false, mats), ...(bent ? [layer(NORMAL, 2, 3, true, normals)] : []), ...(skin && (!still || edit) ? [layer(WEIGHT, 0, pose.length, true, weights)] : []), ...(morphs && (!still || edit) ? [layer(MORPH, 0, morphs * 3, true, moves)] : [])],
+      layers: [...(painted ? [layer(COLOR, 2, 4, true, colors)] : []), ...(mapped ? [layer(UV, 2, 2, true, uvs)] : []), ...(extra ? [layer(MAPS, 2, extra * 2, true, others)] : []), layer(MATERIAL, 1, 1, false, mats), ...(bent ? [layer(NORMAL, 2, 3, true, normals)] : []), ...(skin && (!still || edit) ? [layer(WEIGHT, 0, pose.length, true, weights)] : []), ...(morphs && (!still || edit) ? [layer(MORPH, 0, morphs * 3, true, moves)] : [])],
     });
   };
 
@@ -549,18 +630,14 @@ export function surfaces(file: Uint8Array): { objects: Surface[]; empties: strin
           move(pos, k, m, all);
         }
         const color = json.materials?.[p.material]?.pbrMetallicRoughness?.baseColorTexture;
-        const set = p.attributes[`TEXCOORD_${color?.extensions?.KHR_texture_transform?.texCoord ?? color?.texCoord ?? 0}`];
-        const uv = set === undefined ? undefined : numbers(set);
+        const uv = coordinates(numbers, p.attributes, color);
         const painted = p.attributes.COLOR_0 === undefined ? undefined : numbers(p.attributes.COLOR_0);
         const wide = painted ? painted.length / points : 0;
         const tint: number[] = json.materials?.[p.material]?.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1];
         if ((painted || (color && tint.slice(0, 3).some((x) => x !== 1))) && !out.colors) out.colors = Array.from({ length: out.corners.length * 4 }, (_, k) => (k % 4 < 3 ? 1 : 0));
-        const order = p.indices === undefined ? Float64Array.from({ length: points }, (_, k) => k) : numbers(p.indices);
-        // Strips and fans become triangles. Lines and points have no surface.
-        const mode = p.mode ?? 4;
-        const count = mode === 4 ? Math.floor(order.length / 3) : mode === 5 || mode === 6 ? order.length - 2 : 0;
-        for (let t = 0; t < count; t++) {
-          const three = mode === 4 ? [t * 3, t * 3 + 1, t * 3 + 2] : mode === 6 ? [0, t + 1, t + 2] : t % 2 ? [t + 1, t, t + 2] : [t, t + 1, t + 2];
+        const order = triangles(p.indices === undefined ? Float64Array.from({ length: points }, (_, k) => k) : numbers(p.indices), p.mode ?? 4);
+        for (let t = 0; t + 2 < order.length; t += 3) {
+          const three = [t, t + 1, t + 2];
           if (mirrored) three.reverse();
           for (const k of three.map((k) => order[k]!)) {
             out.corners.push(from + k);

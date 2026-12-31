@@ -126,6 +126,7 @@ const LINES: i32 = 66
 const HULL: i32 = 67
 const COMIC: i32 = 68
 const RIDE: i32 = 69
+const TEXTURE_UV: i32 = 74
 const BIND: i32 = 79
 const FIT_PERSON: i32 = 80
 
@@ -428,6 +429,17 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             out.mesh(hull(m, wide, both, skip))
         }
         COMIC => comic(mut r, mut out)
+        TEXTURE_UV => {
+            // KHR_texture_transform: scale, rotate about the top left, then translate in glTF coordinates.
+            let (x, y) = (r.num(), r.num())
+            let (sx, sy) = (r.num(), r.num())
+            let (sin, cos) = std.f64.sin_cos(r.num())
+            for _k in 0..r.count() {
+                let (u, v) = (r.num() * sx, r.num() * sy)
+                out.b.push_u32_le((x + cos * u - sin * v).to_f32().to_bits())
+                out.b.push_u32_le((y + sin * u + cos * v).to_f32().to_bits())
+            }
+        }
         RIDE => {
             let n = r.count()
             let at = r.nums(n * 3)

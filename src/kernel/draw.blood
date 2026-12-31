@@ -24,13 +24,13 @@ struct Look { cloth: u64, rough: f64, metal: f64, glow: V3, base: V3, clear: f64
     /// Whether it stands in the way of light. A line drawn around a shape doesn't.
     casts: bool,
     /// Whether it shows its own colour whatever light falls on it.
-    own: bool }
+    own: bool, separate: bool, sets: [u64; 3], blend: bool, hidden: bool, cutoff: f64, strength: f32 }
 
 // 1. Textures
 
 /// A texture: four bytes for each pixel, of which three count, and the same at half the size, again and again.
 struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<u8>>,
-    /// At the size the picture came in. Empty unless it cuts something out.
+    /// At the size the picture came in. Empty unless alpha affects the surface.
     solid: Solid }
 
 /// Reads the bytes of a picture, and halves it until it is at most `most` wide, unless its pixels are hard.
@@ -39,13 +39,13 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<u8>>,
     let high = r.count()
     // Numbers for each pixel, of which three count.
     let each = r.count()
-    // 1 for hard pixels, and 4 more when its fourth number cuts things out.
+    // 1 for hard pixels, 4 for opacity, then two bits per axis for the wrap modes.
     let kind = r.int()
     let hard = kind % 2 != 0
     let raw = r.bytes(wide * high * each)
     let solid = Vec.new<u8>()
     let solid_wide = wide
-    if kind >= 4 && each == 4 {
+    if kind / 4 % 2 != 0 && each == 4 {
         solid = Vec.with_capacity<u8>(wide * high)
         for k in 0..(wide * high) { solid.push(raw[k * 4 + 3]) }
     }
@@ -77,7 +77,7 @@ struct Picture { wide: u64, high: u64, hard: bool, levels: Vec<Vec<u8>>,
         w = w / 2
         h = h / 2
     }
-    Picture { wide: wide, high: high, hard: hard, levels: levels, solid: Solid { wide: solid_wide, hard: hard, much: move solid } }
+    Picture { wide: wide, high: high, hard: hard, levels: levels, solid: Solid { wrap: kind.to_u64() / 8, cutoff: 127.5, wide: solid_wide, hard: hard, much: move solid } }
 }
 
 /// How many times narrower a picture gets, 1, 2, 4 or more, until it is at most `most` wide and high. What can't be halved stays.
@@ -202,7 +202,7 @@ priv fn Cloth.of(of: [u64; 4], pictures: [Picture]) -> Cloth {
         if k == 0 { continue }
         let p = pictures[k - 1]
         if one == NONE { one = k - 1 }
-        if p.wide != pictures[one].wide || p.high != pictures[one].high || p.hard != pictures[one].hard { return none }
+        if p.solid.wrap != 0 || p.wide != pictures[one].wide || p.high != pictures[one].high || p.hard != pictures[one].hard { return none }
     }
     if one == NONE { return none }
     let (wide, high) = (pictures[one].wide, pictures[one].high)
@@ -259,12 +259,18 @@ priv fn level_or(pictures: [Picture], k: u64, l: u64, none: Vec<u8>) -> view Vec
 }
 
 /// The same from pictures that are apart.
-@overflow(wrap) @inline(never) priv fn apart_at(of: [u64; 4], pictures: [Picture], across: f64, u: f32, v: f32) -> Fours {
+@overflow(wrap) @inline(never) priv fn apart_at(of: [u64; 4], pictures: [Picture], across: f64, u: f32, v: f32, maps: [f32], a: f32, b: f32) -> Fours {
     let (x, y, z): ([f32; 4], [f32; 4], [f32; 4]) = ([1.0f32, 1.0f32, 0.501960784f32, 1.0f32], [1.0f32, 1.0f32, 0.501960784f32, 1.0f32], [1.0f32; 4])
     for q in 0..4u64 {
         if of[q] == 0 { continue }
         let p = pictures[of[q] - 1]
-        let c = p.at(p.level(across), u, v)
+        let (su, sv) = (u, v)
+        if q > 0 && maps.len() > 0 {
+            let k = (q - 1) * 2
+            su = maps[k] + (maps[k + 6] - maps[k]) * a + (maps[k + 12] - maps[k]) * b
+            sv = maps[k + 1] + (maps[k + 7] - maps[k + 1]) * a + (maps[k + 13] - maps[k + 1]) * b
+        }
+        let c = p.at(p.level(across), su, sv)
         x[q] = c.x.to_f32()
         y[q] = c.y.to_f32()
         z[q] = c.z.to_f32()
@@ -276,6 +282,8 @@ priv fn level_or(pictures: [Picture], k: u64, l: u64, none: Vec<u8>) -> view Vec
 @overflow(wrap) priv fn Picture.at(p: Picture, level: u64, u: f32, v: f32) -> V3 {
     let (w, h) = (p.wide >> level, p.high >> level)
     let from = p.levels[level].view_of()
+    let u = sampler_axis(u.to_f64(), w, p.solid.wrap % 4).to_f32()
+    let v = (1.0 - sampler_axis(1.0 - v.to_f64(), h, p.solid.wrap / 4)).to_f32()
     if p.hard && level == 0 { return pixel(from, around(1.0 - v.to_f64(), h) * w + around(u.to_f64(), w)) }
     let (i, fx) = placed(u * w.to_f64().to_f32() - 0.5f32, w)
     let (j, fy) = placed((1.0f32 - v) * h.to_f64().to_f32() - 0.5f32, h)
@@ -306,7 +314,7 @@ priv fn level_or(pictures: [Picture], k: u64, l: u64, none: Vec<u8>) -> view Vec
 const NUMBERS: u64 = 40
 
 /// `kin` is the same for triangles that go on into each other without an edge, and `shut` tells which are part of something closed.
-struct Drawn { n: u64, tri: Vec<u32>, look: Vec<u32>, kin: Vec<u32>, shut: Vec<bool>, edges: Vec<u8>, v: Vec<f32> }
+struct Drawn { n: u64, edges: Vec<u8>, tri: Vec<u32>, look: Vec<u32>, kin: Vec<u32>, shut: Vec<bool>, v: Vec<f32>, maps: Vec<f32>, alpha: Vec<f32> }
 
 /// Finds the first of what is joined to `k`.
 @overflow(wrap) @inline(always) priv fn first_of(mut up: [u32], k: u32) -> u32 {
@@ -331,7 +339,7 @@ struct Drawn { n: u64, tri: Vec<u32>, look: Vec<u32>, kin: Vec<u32>, shut: Vec<b
     let sharp = m.find(SHARP)
     let whole = [k.to_u32() for k in 0..n]
     let kin = [k.to_u32() for k in 0..n]
-    let shut = [!looks[of[f].to_u64()].cut for f in 0..n]
+    let shut = [!looks[of[f].to_u64()].cut && !looks[of[f].to_u64()].hidden && !looks[of[f].to_u64()].blend for f in 0..n]
     for c in 0..twin.len() {
         let t = twin[c]
         let f = owner[c]
@@ -411,13 +419,35 @@ priv fn Drawn.of(m: Mesh, looks: [Look], mid: V3, wire: i32) -> Drawn {
     let (shut, kin) = joined_faces(m, owner, normals, uv, paint, of, looks, mid, mut hard)
     let edges = wire_edges(m, owner, corners, hard, wire)
     let n = corners.len() / 3
-    let s = Drawn { n: n, edges: move edges, tri: [m.corners[c].to_u32() for c in corners], look: Vec.with_capacity<u32>(n), kin: Vec.with_capacity<u32>(n), shut: Vec.with_capacity<bool>(n), v: Vec.filled<f32>(n * NUMBERS, 0.0f32) }
+    let s = Drawn { n: n, edges: move edges, tri: [m.corners[c].to_u32() for c in corners], look: Vec.with_capacity<u32>(n), kin: Vec.with_capacity<u32>(n), shut: Vec.with_capacity<bool>(n), v: Vec.filled<f32>(n * NUMBERS, 0.0f32), maps: [], alpha: [] }
+    if m.find(COLOR) is .Some(l) {
+        if m.layers[l].width == 4 && looks.any(|look| look.cut || look.blend) {
+            s.alpha = [m.layers[l].data[spot(m, l, c, owner) + 3].to_f32() for c in corners]
+        }
+    }
+    if m.find(MAPS) is .Some(l) {
+        s.maps.reserve(n * 18)
+        for c in corners {
+            let at = spot(m, l, c, owner)
+            for set in looks[of[owner[c]].to_u64()].sets {
+                if set == 0 || set * 2 > m.layers[l].width {
+                    s.maps.push(uv[c * 2])
+                    s.maps.push(uv[c * 2 + 1])
+                } else {
+                    s.maps.push(m.layers[l].data[at + set * 2 - 2].to_f32())
+                    s.maps.push(m.layers[l].data[at + set * 2 - 1].to_f32())
+                }
+            }
+        }
+    }
     for t in 0..n {
         let f = owner[corners[t * 3]]
         s.look.push(of[f])
         s.kin.push(kin[f])
         s.shut.push(shut[f])
-        numbers_of(m, corners[t * 3], corners[t * 3 + 1], corners[t * 3 + 2], mid, normals, uv, paint, looks[of[f].to_u64()].base, mut s.v[(t * NUMBERS)..((t + 1) * NUMBERS)])
+        let look = looks[of[f].to_u64()]
+        let maps = if look.separate && look.bumps > 0 && s.maps.len() > 0 { s.maps[(t * 18)..(t * 18 + 18)] } else { s.maps[0..0] }
+        numbers_of(m, corners[t * 3], corners[t * 3 + 1], corners[t * 3 + 2], mid, normals, uv, paint, look.base, maps, mut s.v[(t * NUMBERS)..((t + 1) * NUMBERS)])
     }
     s
 }
@@ -429,7 +459,7 @@ priv fn Drawn.of(m: Mesh, looks: [Look], mid: V3, wire: i32) -> Drawn {
     to[at + 3] = w.to_f32()
 }
 
-@overflow(wrap) @inline(never) priv fn numbers_of(m: Mesh, a: u64, b: u64, c: u64, mid: V3, normals: [V3], uv: [f32], paint: [V3], base: V3, mut to: [f32]) {
+@overflow(wrap) @inline(never) priv fn numbers_of(m: Mesh, a: u64, b: u64, c: u64, mid: V3, normals: [V3], uv: [f32], paint: [V3], base: V3, maps: [f32], mut to: [f32]) {
     let p = m.corner(a)
     let (ab, ac) = (m.corner(b).sub(p), m.corner(c).sub(p))
     let (u, v) = (uv[a * 2].to_f64(), uv[a * 2 + 1].to_f64())
@@ -448,6 +478,12 @@ priv fn Drawn.of(m: Mesh, looks: [Look], mid: V3, wire: i32) -> Drawn {
     put4(mut to, 24, tint, v)
     put4(mut to, 28, paint[b].times(base).sub(tint), v1)
     put4(mut to, 32, paint[c].times(base).sub(tint), v2)
+    // The tangent follows the normal map, even when the colour uses another UV set.
+    if maps.len() > 0 {
+        v1 = (maps[9] - maps[3]).to_f64()
+        v2 = (maps[15] - maps[3]).to_f64()
+        on = (maps[8] - maps[2]).to_f64() * v2 - (maps[14] - maps[2]).to_f64() * v1
+    }
     let turn = if on < 0.0 { -1.0 } else { 1.0 }
     put4(mut to, 36, ab.mul(v2 * turn).sub(ac.mul(v1 * turn)).unit(), turn)
 }
@@ -597,6 +633,48 @@ struct Seen { x: Vec<i32>, y: Vec<i32>, w: Vec<f32>, behind: Vec<bool> }
 /// How near the nearest thing is at each of the four samples of every pixel, where nearer is larger and nothing is 0, and which triangle that
 /// is, counted from 1. That says nothing where the first is 0.
 struct Stage { size: u64, depth: Vec<f32>, id: Vec<u32> }
+
+/// Transparent fragments at a pixel, nearest first until resolved. A clear patch can reveal another pane.
+@derive(Copy)
+struct Film { id: u32, depth: f32, next: u32, alpha: [f32; 4], cover: f32 }
+struct Films { first: Vec<u32>, all: Vec<Film> }
+
+@overflow(wrap) priv fn Films.add(mut films: Films, pixel: u64, id: u32, depth: f32, alpha: [f32; 4]) {
+    let at = films.all.len().to_u32() + 1u32
+    let next = films.first[pixel]
+    let prev = 0u32
+    while next > 0u32 && films.all[next.to_u64() - 1].depth >= depth {
+        prev = next
+        next = films.all[next.to_u64() - 1].next
+    }
+    films.all.push(Film { id: id, depth: depth, next: next, alpha: alpha, cover: 0.0f32 })
+    if prev == 0u32 { films.first[pixel] = at } else { films.all[prev.to_u64() - 1].next = at }
+}
+
+/// Keep the four samples separate until we know how much of each face shows through those in front.
+/// Two triangles sharing a pixel along an edge cover different samples. Averaging them first leaves a seam.
+/// Reverse the list to paint from the back, with each face's share of the light still to come.
+@overflow(wrap) priv fn Films.resolve(mut films: Films, pixel: u64) -> u32 {
+    let remaining = [1.0f32; 4]
+    let total = 4.0f32
+    let next = films.first[pixel]
+    let back = 0u32
+    while next > 0u32 && total > 0.0f32 {
+        let at = next.to_u64() - 1
+        let after = 0.0f32
+        for k in 0..4u64 {
+            remaining[k] = remaining[k] * (1.0f32 - films.all[at].alpha[k])
+            after = after + remaining[k]
+        }
+        let id = next
+        next = films.all[at].next
+        films.all[at].cover = 1.0f32 - after / total
+        films.all[at].next = back
+        back = id
+        total = after
+    }
+    back
+}
 
 pub fn Stage.new(size: u64) -> Stage { Stage { size: size, depth: Vec.filled<f32>(size * size * 4, 0.0f32), id: Vec.filled<u32>(size * size * 4, 0u32) } }
 
@@ -773,7 +851,7 @@ const SMALL: i32 = 22000
 }
 
 /// The same for a triangle whose picture cuts it out, one sample at a time.
-@overflow(wrap) @inline(never) pub fn Stage.mark_cut(mut s: Stage, a: Pin, b: Pin, c: Pin, id: u32, u: [f32; 3], v: [f32; 3], p: Solid) {
+@overflow(wrap) @inline(never) priv fn Stage.mark_cut(mut s: Stage, a: Pin, b: Pin, c: Pin, id: u32, u: [f32; 3], v: [f32; 3], tint: [f32; 3], pictures: [Picture], look: Look, mut films: Films) {
     let (ax, ay, bx, by, cx, cy) = (a.x.to_f64(), a.y.to_f64(), b.x.to_f64(), b.y.to_f64(), c.x.to_f64(), c.y.to_f64())
     let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
     if area == 0.0 { return }
@@ -784,6 +862,7 @@ const SMALL: i32 = 22000
     let y1 = std.f64.clamp(std.f64.ceil(greater(ay, greater(by, cy)) / PARTS), 0.0, edge).to_u64()
     for y in y0..y1 {
         for x in x0..x1 {
+            let (opacity, front) = ([0.0f32; 4], 0.0f64)
             for k in 0..4u64 {
                 let px = x.to_f64() * PARTS + DX[k].to_f64() - ax
                 let py = y.to_f64() * PARTS + DY[k].to_f64() - ay
@@ -796,39 +875,60 @@ const SMALL: i32 = 22000
                 // How much of each corner there is on the triangle itself, not on the picture of it.
                 let (wb, wc) = (q * b.w.to_f64() / near, r * c.w.to_f64() / near)
                 let wa = 1.0 - wb - wc
-                if !p.there(u[0].to_f64() * wa + u[1].to_f64() * wb + u[2].to_f64() * wc, v[0].to_f64() * wa + v[1].to_f64() * wb + v[2].to_f64() * wc) { continue }
-                s.depth[at] = near.to_f32()
-                s.id[at] = id
+                let alpha = tint[0].to_f64() * wa + tint[1].to_f64() * wb + tint[2].to_f64() * wc
+                let alpha = alpha * if look.picture == 0 { 255.0 } else { pictures[look.picture - 1].solid.opacity(u[0].to_f64() * wa + u[1].to_f64() * wb + u[2].to_f64() * wc, v[0].to_f64() * wa + v[1].to_f64() * wb + v[2].to_f64() * wc) }
+                if look.blend {
+                    if alpha <= 0.0 { continue }
+                    opacity[k] = (alpha * (1.0 - look.clear) / 255.0).to_f32()
+                    front = greater(front, near)
+                } else if alpha >= look.cutoff {
+                    s.depth[at] = near.to_f32()
+                    s.id[at] = id
+                }
             }
+            if front > 0.0 { films.add(y * s.size + x, id, front.to_f32(), opacity) }
         }
     }
 }
 
 /// The part of a triangle, seen from the camera, that lies further along `z` than `near`.
-priv fn before_camera(t: [V3; 3], z: V3, near: f64) -> Vec<V3> {
-    let ring = Vec.with_capacity<V3>(4)
+priv fn before_camera(t: [V3; 3], z: V3, near: f64, v: [f32], tint: [f32; 3]) -> Vec<(V3, f32, f32, f32)> {
+    let ring = Vec.with_capacity<(V3, f32, f32, f32)>(4)
+    let u = [v[15], v[15] + v[19], v[15] + v[23]]
+    let w = [v[27], v[27] + v[31], v[27] + v[35]]
     for k in 0..3u64 {
         let (a, b) = (t[k], t[(k + 1) % 3])
         let (da, db) = (a.dot(z) - near, b.dot(z) - near)
-        if da >= 0.0 { ring.push(a) }
-        if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) { ring.push(a.add(b.sub(a).mul(da / (da - db)))) }
+        if da >= 0.0 { ring.push((a, u[k], w[k], tint[k])) }
+        if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+            let q = da / (da - db)
+            let j = (k + 1) % 3
+            ring.push((a.add(b.sub(a).mul(q)), u[k] + q.to_f32() * (u[j] - u[k]), w[k] + q.to_f32() * (w[j] - w[k]), tint[k] + q.to_f32() * (tint[j] - tint[k])))
+        }
     }
     ring
 }
 
 /// Every triangle on the stage, or on that of the glass.
-@overflow(wrap) @inline(never) priv fn all_marked(m: Mesh, skin: Drawn, looks: [Look], pictures: [Picture], view: View, near: f64, seen: Seen, mut stage: Stage, mut pane: Stage) {
+@overflow(wrap) @inline(never) priv fn all_marked(m: Mesh, skin: Drawn, looks: [Look], pictures: [Picture], view: View, near: f64, seen: Seen, mut stage: Stage, mut pane: Stage, mut films: Films, transparent: bool) {
     for t in 0..skin.n {
         let (a, b, c) = (skin.tri[t * 3].to_u64(), skin.tri[t * 3 + 1].to_u64(), skin.tri[t * 3 + 2].to_u64())
         let id = (t + 1).to_u32()
         let look = looks[skin.look[t].to_u64()]
+        if look.hidden || look.blend != transparent { continue }
+        let tint = if skin.alpha.len() > 0 { [skin.alpha[t * 3], skin.alpha[t * 3 + 1], skin.alpha[t * 3 + 2]] } else { [1.0f32; 3] }
         let one_side = skin.shut[t] || !look.both
         if seen.behind[a] || seen.behind[b] || seen.behind[c] {
             let (pa, pb, pc) = (m.at(a).sub(view.eye), m.at(b).sub(view.eye), m.at(c).sub(view.eye))
             if one_side && pb.sub(pa).cross(pc.sub(pa)).dot(pa) >= 0.0 { continue }
             // Only what lies before the camera is seen.
-            let flat = [Pin { x: in_parts(view.c0 + (p.dot(view.x) / p.dot(view.z) - view.mx) * view.zoom), y: in_parts(view.c0 - (p.dot(view.y) / p.dot(view.z) - view.my) * view.zoom), w: (1.0 / p.dot(view.z)).to_f32() } for p in before_camera([pa, pb, pc], view.z, near)]
-            for q in 2..flat.len() { if look.clear > 0.0 { pane.mark(flat[0], flat[q - 1], flat[q], id) } else { stage.mark(flat[0], flat[q - 1], flat[q], id) } }
+            let ring = before_camera([pa, pb, pc], view.z, near, skin.v[(t * NUMBERS)..((t + 1) * NUMBERS)], tint)
+            let flat = [Pin { x: in_parts(view.c0 + (p.0.dot(view.x) / p.0.dot(view.z) - view.mx) * view.zoom), y: in_parts(view.c0 - (p.0.dot(view.y) / p.0.dot(view.z) - view.my) * view.zoom), w: (1.0 / p.0.dot(view.z)).to_f32() } for p in ring]
+            for q in 2..flat.len() {
+                if look.cut || look.blend {
+                    stage.mark_cut(flat[0], flat[q - 1], flat[q], id, [ring[0].1, ring[q - 1].1, ring[q].1], [ring[0].2, ring[q - 1].2, ring[q].2], [ring[0].3, ring[q - 1].3, ring[q].3], pictures, look, mut films)
+                } else if look.clear > 0.0 { pane.mark(flat[0], flat[q - 1], flat[q], id) } else { stage.mark(flat[0], flat[q - 1], flat[q], id) }
+            }
             continue
         }
         let p = Pin { x: seen.x[a], y: seen.y[a], w: seen.w[a] }
@@ -839,9 +939,9 @@ priv fn before_camera(t: [V3; 3], z: V3, near: f64) -> Vec<V3> {
             let turn = (q.x - p.x).to_f64() * (r.y - p.y).to_f64() - (q.y - p.y).to_f64() * (r.x - p.x).to_f64()
             if turn >= 0.0 { continue }
         }
-        if look.cut {
+        if look.cut || look.blend {
             let v = skin.v[(t * NUMBERS)..((t + 1) * NUMBERS)]
-            stage.mark_cut(p, q, r, id, [v[15], v[15] + v[19], v[15] + v[23]], [v[27], v[27] + v[31], v[27] + v[35]], pictures[look.picture - 1].solid)
+            stage.mark_cut(p, q, r, id, [v[15], v[15] + v[19], v[15] + v[23]], [v[27], v[27] + v[31], v[27] + v[35]], tint, pictures, look, mut films)
         } else if look.clear > 0.0 { pane.mark(p, q, r, id) } else { stage.mark(p, q, r, id) }
     }
 }
@@ -852,13 +952,13 @@ priv fn before_camera(t: [V3; 3], z: V3, near: f64) -> Vec<V3> {
 /// what is known of each, four numbers at a time: where it is; its normal; its colour; the way `u` grows on it; the red, the green and the blue of
 /// its four pictures, with how rough and how much metal its material is worked in; and its own glow. And how much sky it gets.
 /// The second red is how open its finish says it is, and below 0 where it doesn't say so.
-struct Batch { n: u64, id: Vec<u32>, x: Vec<f32>, y: Vec<f32>, much: Vec<u32>, to: Vec<u32>, place: Vec<f32>, normal: Vec<f32>, color: Vec<f32>, along: Vec<f32>, red: Vec<f32>, green: Vec<f32>, blue: Vec<f32>, glow: Vec<f32>, sky: Vec<f32>, rim: Vec<f32> }
+struct Batch { n: u64, cover: Vec<f32>, id: Vec<u32>, x: Vec<f32>, y: Vec<f32>, much: Vec<u32>, to: Vec<u32>, place: Vec<f32>, normal: Vec<f32>, color: Vec<f32>, along: Vec<f32>, red: Vec<f32>, green: Vec<f32>, blue: Vec<f32>, glow: Vec<f32>, sky: Vec<f32>, rim: Vec<f32> }
 
 const BATCH: u64 = 512
 
 priv fn Batch.new() -> Batch {
     let room = BATCH * 4
-    Batch { n: 0, id: Vec.filled<u32>(BATCH, 0u32), x: Vec.filled<f32>(BATCH, 0.0f32), y: Vec.filled<f32>(BATCH, 0.0f32), much: Vec.filled<u32>(BATCH, 0u32), to: Vec.filled<u32>(BATCH, 0u32),
+    Batch { n: 0, cover: Vec.filled<f32>(BATCH, 0.0f32), id: Vec.filled<u32>(BATCH, 0u32), x: Vec.filled<f32>(BATCH, 0.0f32), y: Vec.filled<f32>(BATCH, 0.0f32), much: Vec.filled<u32>(BATCH, 0u32), to: Vec.filled<u32>(BATCH, 0u32),
         place: Vec.filled<f32>(room, 0.0f32), normal: Vec.filled<f32>(room, 0.0f32), color: Vec.filled<f32>(room, 0.0f32), along: Vec.filled<f32>(room, 0.0f32),
         red: Vec.filled<f32>(room, 0.0f32), green: Vec.filled<f32>(room, 0.0f32), blue: Vec.filled<f32>(room, 0.0f32), glow: Vec.filled<f32>(room, 0.0f32), sky: Vec.filled<f32>(BATCH, 0.0f32), rim: Vec.filled<f32>(room, 0.0f32) }
 }
@@ -979,11 +1079,20 @@ priv fn Shot.met(f: Shot, t: u64, px: f64, py: f64) -> (f32, f32) {
         std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(from, 36), mut b.along, k * 4)
         let tint = if f.skin.edges.len() > 0 { all4(CLAY * (1.0 - 0.96 * lie.line(b.x[k], b.y[k], f.skin.edges[t]))) } else { c }
         std.simd.f32x4.store_slice(if look.own { all4(0.0) } else { tint }, mut b.color, k * 4)
-        let got = if f.cloths[cloth].levels.len() > 0 { f.cloths[cloth].at(level, su, sv) } else { apart_at(f.cloths[cloth].of, f.pictures, lie.across, su, sv) }
+        let got = if look.separate && f.skin.maps.len() > 0 {
+            apart_at(f.cloths[cloth].of, f.pictures, lie.across, su, sv, f.skin.maps[(t * 18)..(t * 18 + 18)], u, v)
+        } else if f.cloths[cloth].levels.len() > 0 { f.cloths[cloth].at(level, su, sv) }
+        else { apart_at(f.cloths[cloth].of, f.pictures, lie.across, su, sv, f.skin.maps[0..0], u, v) }
         if look.own { got = got.as_glow() }
         std.simd.f32x4.store_slice(got.x * open + say, mut b.red, k * 4)
         std.simd.f32x4.store_slice(got.y * rough, mut b.green, k * 4)
         std.simd.f32x4.store_slice(got.z * metal, mut b.blue, k * 4)
+        // glTF normalTexture.scale multiplies the signed tangent components before normalization.
+        if look.strength != 1.0f32 && !look.own {
+            let at = k * 4 + 2
+            b.red[at] = 0.5f32 + (b.red[at] - 0.5f32) * look.strength
+            b.green[at] = 0.5f32 + (b.green[at] - 0.5f32) * look.strength
+        }
         if f.glows { std.simd.f32x4.store_slice(if look.own { glow * c } else { glow }, mut b.glow, k * 4) }
     }
 }
@@ -1143,8 +1252,8 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
             // Glass mirrors more and shows less of what is behind it the flatter it is seen.
             let thick = std.simd.f32x4.to_array(all4(0.6) * away * away * away)
             for q in 0..last {
-                let clear = f.looks[f.skin.look[(b.id[k + q] - 1u32).to_u64()].to_u64()].clear
-                let cover = b.much[k + q].to_f64() * 0.25 * lesser(1.0 - clear + thick[q].to_f64(), 1.0)
+                let look = f.looks[f.skin.look[(b.id[k + q] - 1u32).to_u64()].to_u64()]
+                let cover = if look.blend { b.cover[k + q].to_f64() } else { b.much[k + q].to_f64() * 0.25 * lesser(1.0 - look.clear + thick[q].to_f64(), 1.0) }
                 let to = b.to[k + q].to_u64() * 3
                 let ink: [u32; 3] = [red[q], green[q], blue[q]]
                 for w in 0..3u64 { image[to + w] = (image[to + w].to_f64() * (1.0 - cover) + f.tones[ink[w].to_u64()].to_f64() * cover + 0.5).to_u8() }
@@ -1305,20 +1414,34 @@ priv fn Shot.onto(f: Shot, seen: Seen, t: u64, px: f32, py: f32) -> (f32, f32) {
     for q in 0..3u64 { image[to * 3 + q] = if behind > 0u32 { part_of(image[to * 3 + q], behind) } else { 0u8 } }
 }
 
-/// Colours the nearest glass, over what was drawn behind it.
-@overflow(wrap) @inline(never) priv fn Shot.panes(f: Shot, seen: Seen, lattice: Lattice, stage: Stage, pane: Stage, box: [u64; 4], mut b: Batch, mut image: [u8]) {
+/// Merge the nearest glass with the layers of textured transparency behind and in front of it.
+@overflow(wrap) @inline(never) priv fn Shot.panes(f: Shot, seen: Seen, lattice: Lattice, stage: Stage, pane: Stage, mut films: Films, box: [u64; 4], mut b: Batch, mut image: [u8]) {
     for y in box[2]..box[3] {
         for x in box[0]..box[1] {
             let k = (y * f.size + x) * 4
             let (id, much) = (0u32, 0u32)
-            for q in k..k + 4 {
+            let depth = 0.0f32
+            for q in k..(if pane.size == 0 { k } else { k + 4 }) {
                 if pane.depth[q] == 0.0f32 || pane.depth[q] <= stage.depth[q] { continue }
                 id = pane.id[q]
+                depth = pane.depth[q]
                 much += 1u32
             }
-            if id == 0u32 { continue }
-            b.add(id, x.to_f64().to_f32() + 0.5f32, y.to_f64().to_f32() + 0.5f32, much, y * f.size + x)
-            if b.n + 4 > BATCH { f.flush(seen, stage, lattice, mut b, true, mut image) }
+            let pixel = y * f.size + x
+            let next = if films.first.len() > 0 { films.resolve(pixel) } else { 0u32 }
+            while next > 0u32 || id > 0u32 {
+                let (px, py) = (x.to_f32() + 0.5f32, y.to_f32() + 0.5f32)
+                if next > 0u32 && (id == 0u32 || films.all[next.to_u64() - 1].depth < depth) {
+                    let film = films.all[next.to_u64() - 1]
+                    b.cover[b.n] = film.cover
+                    b.add(film.id, px, py, 4u32, pixel)
+                    next = film.next
+                } else {
+                    b.add(id, px, py, much, pixel)
+                    id = 0u32
+                }
+                if b.n + 4 > BATCH { f.flush(seen, stage, lattice, mut b, true, mut image) }
+            }
         }
     }
     f.flush(seen, stage, lattice, mut b, true, mut image)
@@ -1585,7 +1708,10 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
         let finish = r.num().to_u64()
         let bumps = r.num().to_u64()
         let sides = r.int()
-        looks.push(Look { cloth: 0, rough: rough, metal: metal, glow: glow, base: base, clear: clear, picture: picture, shine: shine, finish: finish, bumps: bumps, both: sides % 2 != 0, cut: sides / 2 % 2 != 0, open: sides / 4 % 2 != 0 && finish > 0, casts: sides / 8 % 2 == 0, own: sides / 16 % 2 != 0 })
+        looks.push(Look { cloth: 0, rough: rough, metal: metal, glow: glow, base: base, clear: clear, picture: picture, shine: shine, finish: finish, bumps: bumps, both: sides % 2 != 0, cut: sides / 2 % 2 != 0, open: sides / 4 % 2 != 0 && finish > 0, casts: sides / 8 % 2 == 0, own: sides / 16 % 2 != 0, separate: sides / 32 % 2 != 0, blend: sides / 64 % 2 != 0, hidden: sides / 128 % 2 != 0,
+            cutoff: if sides / 2 % 2 != 0 { r.num() * 255.0 } else { 127.5 },
+            strength: if sides / 256 % 2 != 0 { r.num().to_f32() } else { 1.0f32 },
+            sets: if sides / 32 % 2 != 0 { [r.num().to_u64(), r.num().to_u64(), r.num().to_u64()] } else { [0u64; 3] } })
     }
     let textures = r.count()
     let most = r.count()
@@ -1595,6 +1721,12 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     let known = Map.new<ClothKey, u64>()
     for k in 0..looks.len() {
         let of: [u64; 4] = [looks[k].picture, looks[k].finish, looks[k].bumps, looks[k].shine]
+        // Pictures with independent UVs cannot use the combined lookup.
+        if looks[k].separate {
+            looks[k].cloth = cloths.len()
+            cloths.push(Cloth { of: of, wide: 0, high: 0, hard: false, levels: [] })
+            continue
+        }
         let key = ClothKey { image: of[0], finish: of[1], bumps: of[2], shine: of[3] }
         if known.lookup(key) is .Some(at) { looks[k].cloth = at } else {
             looks[k].cloth = cloths.len()
@@ -1636,7 +1768,9 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
     let line = [blank[k % 3] for k in 0..(size * 3)]
     for y in 0..(views * size) { std.slice.copy_from(mut image[(y * size * 3)..((y + 1) * size * 3)], line) }
     let glass = false
-    for t in skin.look { if looks[t.to_u64()].clear > 0.0 { glass = true } }
+    for t in skin.look { if !looks[t.to_u64()].blend && looks[t.to_u64()].clear > 0.0 { glass = true } }
+    let blend = false
+    for l in looks { blend = blend || l.blend }
     let stage = Stage.new(size)
     let pane = Stage.new(if glass { size } else { 0 })
     let n = m.verts()
@@ -1654,12 +1788,14 @@ priv fn sloped(ways: [V3; 3], eye: V3, way: V3, scale: f64, more: f64, drop: f64
             emptied(mut stage.depth)
             emptied(mut pane.depth)
         }
-        all_marked(m, shot.skin, shot.looks, shot.pictures, shot.view, near, seen, mut stage, mut pane)
+        let films = Films { first: Vec.filled<u32>(if blend { size * size } else { 0 }, 0u32), all: [] }
+        all_marked(m, shot.skin, shot.looks, shot.pictures, shot.view, near, seen, mut stage, mut pane, mut films, false)
+        if blend { all_marked(m, shot.skin, shot.looks, shot.pictures, shot.view, near, seen, mut stage, mut pane, mut films, true) }
         let page = nth * size * size * 3
         if !bare { ground.painted(shot.light, shot.view, stage, mut image[page..(page + size * size * 3)]) }
         let lattice = shot.lattice(seen, stage, mut batch)
         shot.model(seen, lattice, stage, box, mut batch, mut image[page..(page + size * size * 3)])
-        if glass { shot.panes(seen, lattice, stage, pane, box, mut batch, mut image[page..(page + size * size * 3)]) }
+        if glass || blend { shot.panes(seen, lattice, stage, pane, mut films, box, mut batch, mut image[page..(page + size * size * 3)]) }
     }
     out.b.push_bytes(image)
 }
@@ -1764,10 +1900,16 @@ priv fn holes_of(skin: Drawn, looks: [Look], pictures: [Picture]) -> Holes {
     let cuts = false
     for l in looks { cuts = cuts || l.cut }
     if !cuts { return holes }
-    for p in pictures { holes.pictures.push(Solid { wide: p.solid.wide, hard: p.solid.hard, much: p.solid.much.clone() }) }
+    // Two materials can cut the same picture at different thresholds.
+    let slot = Vec.filled<u64>(looks.len(), NONE)
+    for k in 0..looks.len() {
+        if !looks[k].cut || looks[k].picture == 0 { continue }
+        let p = pictures[looks[k].picture - 1]
+        slot[k] = holes.pictures.len()
+        holes.pictures.push(Solid { wrap: p.solid.wrap, cutoff: looks[k].cutoff, wide: p.solid.wide, hard: p.solid.hard, much: p.solid.much.clone() })
+    }
     for t in 0..skin.n {
-        let look = looks[skin.look[t].to_u64()]
-        holes.of.push(if look.cut { look.picture - 1 } else { NONE })
+        holes.of.push(slot[skin.look[t].to_u64()])
         let v = skin.v[(t * NUMBERS)..((t + 1) * NUMBERS)]
         holes.uv.push([v[15].to_f64(), v[27].to_f64(), (v[15] + v[19]).to_f64(), (v[27] + v[31]).to_f64(), (v[15] + v[23]).to_f64(), (v[27] + v[35]).to_f64()])
     }
@@ -1780,7 +1922,7 @@ priv fn casts_of(skin: Drawn, looks: [Look]) -> Vec<u8> {
     let out = Vec.with_capacity<u8>(skin.n)
     for t in 0..skin.n {
         let look = looks[skin.look[t].to_u64()]
-        out.push(if look.clear > 0.0 || !look.casts { 0u8 } else if look.cut { 3u8 } else if skin.shut[t] { 2u8 } else { 1u8 })
+        out.push(if look.hidden || look.blend || look.clear > 0.0 || !look.casts { 0u8 } else if look.cut && look.picture > 0 { 3u8 } else if skin.shut[t] { 2u8 } else { 1u8 })
     }
     out
 }

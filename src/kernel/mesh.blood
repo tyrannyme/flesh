@@ -18,6 +18,8 @@ pub const ON_CORNER: i32 = 2
 // The layers the kernel itself reads.
 pub const COLOR: i32 = 1
 pub const UV: i32 = 2
+/// Separate UVs for the finish, normal and glow of an imported material.
+pub const MAPS: i32 = 11
 /// On faces: an edge is smooth when it turns by fewer degrees than both its faces allow.
 pub const CREASE: i32 = 3
 pub const MATERIAL: i32 = 4

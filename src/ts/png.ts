@@ -1,5 +1,11 @@
 import { call, op, withBytes } from "./kernel.ts";
 
+/** glTF repeat, clamp to edge and mirrored repeat, two bits for each axis. */
+export function wrapping([s, t]: readonly number[] = []): number {
+  const axis = (mode?: number) => mode === 33071 ? 1 : mode === 33648 ? 2 : 0;
+  return axis(s) + 4 * axis(t);
+}
+
 export interface Pixels {
   width: number;
   height: number;
@@ -55,7 +61,7 @@ export function pixelsOf(file: Uint8Array, most = Infinity): { width: number; he
   return { width, height, each: 4, data: rgba };
 }
 
-/** The pixels of a PNG, 8 or 16 bits deep. */
+/** The pixels of a PNG, including packed samples and Adam7 passes. */
 export function unpng(file: Uint8Array): Pixels {
   const known = written.get(file);
   if (known) {
@@ -66,7 +72,6 @@ export function unpng(file: Uint8Array): Pixels {
   const r = call(op.unpng, [], withBytes([file.length], file));
   const trouble = r.int();
   if (trouble === 1) throw new Error("This picture is not a PNG.");
-  if (trouble === 2 || trouble === 3) throw new Error(`This PNG is ${trouble === 2 ? "interlaced" : `${r.int()} bits deep`}, which can't be read yet. Save it with 8 bits and not interlaced.`);
   if (trouble) throw new Error("This PNG is damaged or cut short. Save it again.");
   return { width: r.int(), height: r.int(), rgba: r.bytes };
 }

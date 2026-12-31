@@ -246,8 +246,8 @@ priv fn sort_lain(s: Lain, a: Piece, b: Piece, radius: f64, mut apart: Vec<Lain>
         u = u + m.layers[layer].data[(first + k) * 2] * share[k]
         v = v + m.layers[layer].data[(first + k) * 2 + 1] * share[k]
     }
-    let row = t.high - 1 - around(v, t.high)
-    let column = around(u, t.wide)
+    let row = around(sampler_axis(1.0 - v, t.high, t.wrap / 4), t.high)
+    let column = around(sampler_axis(u, t.wide, t.wrap % 4), t.wide)
     let left = t.pixel(row, if column == 0 { 0u64 } else { column - 1 })
     for c in column..std.num.min(column + 2, t.wide) {
         let d = t.pixel(row, c).sub(left)
@@ -259,7 +259,7 @@ priv fn sort_lain(s: Lain, a: Piece, b: Piece, radius: f64, mut apart: Vec<Lain>
 /// A share of light as pictures store it.
 priv fn stored(x: f64) -> f64 { if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 } }
 
-@overflow(wrap) @inline priv fn Paint.byte(t: Paint, k: u64) -> f64 { (t.words[k / 4].to_u32() >> (k % 4 * 8).to_u32() & 255).to_f64() }
+@overflow(wrap) @inline pub fn Paint.byte(t: Paint, k: u64) -> f64 { (t.words[k / 4].to_u32() >> (k % 4 * 8).to_u32() & 255).to_f64() }
 
 @overflow(wrap) @inline priv fn Paint.pixel(t: Paint, row: u64, column: u64) -> V3 {
     let k = (row * t.wide + column) * t.each

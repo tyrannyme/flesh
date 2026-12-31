@@ -7,6 +7,8 @@ import { check } from "../src/ts/check.ts";
 import { facts, round } from "../src/ts/facts.ts";
 import { glb } from "../src/ts/glb.ts";
 import { load } from "../src/ts/kernel.ts";
+import { picture } from "../src/ts/picture.ts";
+import { read, surfaces } from "../src/ts/read.ts";
 import { png } from "../src/ts/png.ts";
 import { box, join, material, type Shape } from "../src/ts/shape.ts";
 
@@ -184,4 +186,46 @@ test("the material on an earlier piece cannot hide a later overlap", () => {
   const leaf = box(0.1, 0.1, 0.1).right(1).of(material("patch", "#fff", { cut: true }));
   const part = join(leaf, leaf.right(1), box(1, 1, 1).color("#e11"), box(0.4, 0.4, 0.4).front(0.3).color("#11e"));
   assert.match(check([{ name: "board", shape: part, parts: [] }]).notes.join(), /board .*flickers/);
+});
+
+test("a transformed second UV set colours the same places in pictures and checks", () => {
+  const image = png({ width: 2, height: 1, rgb: Uint8Array.of(255, 0, 0, 0, 0, 255) });
+  const uv = (x: number, y: number) => ({ type: "VEC2", kind: 5126, data: Array(4).fill([x, y]).flat() });
+  const transform = { texCoord: 1, offset: [1.25, 0], scale: [2, 2], rotation: Math.PI / 2 };
+  const page = { index: 0, extensions: { KHR_texture_transform: transform } };
+  const draw = (mode: number, glow: boolean) => {
+    const attributes = { POSITION: "@p", TEXCOORD_0: "@a", TEXCOORD_1: "@b" };
+    const material = {
+      pbrMetallicRoughness: { baseColorTexture: page, ...(glow && { baseColorFactor: [0, 0, 0, 1] }) },
+      ...(glow ? { emissiveTexture: { index: 0 }, emissiveFactor: [1, 1, 1] } : { extensions: { KHR_materials_unlit: {} } }),
+    };
+    const bytes = file({ ...nodes({ mesh: 0 }), meshes: [{ primitives: [{ mode, attributes, material: 0 }] }], materials: [material] },
+      { p: points([-1, -1, 0, 1, -1, 0, ...(mode === 5 ? [-1, 1, 0, 1, 1, 0] : [1, 1, 0, -1, 1, 0])]), a: uv(0.25, 0.5), b: uv(0.25, 0.25) }, [image]);
+    const surface = surfaces(bytes).objects[0]!;
+    assert.equal(surface.looks.length, 2);
+    assert.ok(Math.abs(surface.uvs[0]! - 0.75) < 1e-6 && Math.abs(surface.uvs[1]! - 0.5) < 1e-6);
+    const { rgb } = picture(read(bytes), { size: 64, bare: true, sides: true, cameras: [{ at: [0, 0, 10], to: [0, 0, 0], wide: 0.4 }] });
+    for (const x of [23, 40]) {
+      const k = (32 * 64 + x) * 3;
+      assert.ok(rgb[k + (glow ? 0 : 2)]! > rgb[k + (glow ? 2 : 0)]! + 120, String(rgb.slice(k, k + 3)));
+    }
+  };
+  draw(5, false);
+  draw(6, true);
+});
+
+test("a picture in a data URI draws and measures like one in the binary chunk", () => {
+  const image = png({ width: 2, height: 1, rgb: Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 0) });
+  const draw = (uri?: string) => file({
+    ...nodes({ mesh: 0 }),
+    meshes: [{ primitives: [{ attributes: { POSITION: "@p", TEXCOORD_0: "@u" }, material: 0 }] }],
+    materials: [{ alphaMode: "MASK", pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+    textures: [{ source: 0 }], images: [{ name: "flag", uri }],
+  }, { p: points([-1, -1, 0, 1, -1, 0, 1, 1, 0]), u: { type: "VEC2", kind: 5126, data: [0, 1, 1, 1, 1, 0] } }, uri ? [] : [image]);
+  const inline = draw(`data:image/png;base64,${Buffer.from(image).toString("base64")}`);
+  assert.deepEqual(facts(inline).cutouts, facts(draw()).cutouts);
+  assert.equal(facts(inline).cutouts?.[0]?.hidden, 0.5);
+  const see = (bytes: Uint8Array) => picture(read(bytes), { size: 64, bare: true }).rgb;
+  assert.deepEqual(see(inline), see(draw()));
+  for (const tryIt of [read, facts]) assert.throws(() => tryIt(draw("flag.png")), /flag.*Embed/);
 });

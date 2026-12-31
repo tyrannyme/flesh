@@ -19,7 +19,7 @@ pub fn Cutters.read(mut r: Reader) -> Cutters {
         let high = r.count()
         c.made.push(r.count())
         let hard = r.int() != 0
-        c.pictures.push(Solid { wide: wide, hard: hard, much: r.bytes(wide * high) })
+        c.pictures.push(Solid { wrap: 0, cutoff: 127.5, wide: wide, hard: hard, much: r.bytes(wide * high) })
     }
     c
 }
@@ -57,7 +57,7 @@ pub fn Cards.sky(c: Cards, m: Mesh, tri: [u64], through: [bool]) -> Sky {
     all.co.append_copy(c.mesh.co)
     for k in more { all.corners.push(c.mesh.corners[k] + n) }
     for t in 0..(all.corners.len() / 3) { all.starts.push(t * 3 + 3) }
-    let holes = Holes { of: Vec.filled<u64>(tri.len() / 3, NONE), uv: Vec.filled<[f64; 6]>(tri.len() / 3, [0.0f64; 6]), pictures: [Solid { wide: p.wide, hard: p.hard, much: p.much.clone() } for p in c.holes.pictures] }
+    let holes = Holes { of: Vec.filled<u64>(tri.len() / 3, NONE), uv: Vec.filled<[f64; 6]>(tri.len() / 3, [0.0f64; 6]), pictures: [Solid { wrap: 0, cutoff: 127.5, wide: p.wide, hard: p.hard, much: p.much.clone() } for p in c.holes.pictures] }
     holes.of.append_copy(c.holes.of)
     holes.uv.append_copy(c.holes.uv)
     let passes = through.to_vec()

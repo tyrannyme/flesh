@@ -1,4 +1,5 @@
-import { apart, opened, read, unbind } from "./read.ts";
+import { prepareGlb } from "./prepare.ts";
+import { apart, opened, read, textureMaps, unbind } from "./read.ts";
 import type { Part, Revision } from "./glb.ts";
 import { Socket } from "./socket.ts";
 import { carried, layerOf, Shape, type Point } from "./shape.ts";
@@ -29,14 +30,6 @@ export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: numb
     }
     const needed = (doc.extensionsRequired ?? []).find((s: string) => !["KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_mesh_quantization"].includes(s));
     if (needed) throw new Error(`The file needs ${needed}. Export a plain GLB without that extension.`);
-    for (const image of doc.images ?? []) if (image.bufferView === undefined || image.mimeType !== "image/png")
-      throw new Error(`Picture "${image.name ?? image.uri ?? image.mimeType}" needs to be a PNG inside the GLB. Embed the pictures when exporting.`);
-    for (const m of doc.materials ?? []) {
-      const p = m.pbrMetallicRoughness;
-      const maps = [p?.baseColorTexture, p?.metallicRoughnessTexture, m.normalTexture, m.emissiveTexture, m.occlusionTexture].filter(Boolean);
-      if (maps.some((t) => t.extensions?.KHR_texture_transform || (t.texCoord ?? 0) !== (maps[0].texCoord ?? 0)))
-        throw new Error(`Material "${m.name ?? ""}" moves a picture or uses several UV maps. Bake its pictures onto one UV map first.`);
-    }
     for (const mesh of doc.meshes ?? []) for (const p of mesh.primitives) {
       const positions = doc.accessors[p.attributes.POSITION];
       const count = p.indices === undefined ? positions?.count : doc.accessors[p.indices]?.count;
@@ -46,6 +39,7 @@ export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: numb
     return { clip: index, at };
   };
   try {
+    file = prepareGlb(file);
     const shapes = new Map<string, Shape>();
     const edit = { nodes: new Map<Shape, number>(), materials: new Map<number, number>() };
     function take(parts: Part[]): void {
@@ -101,7 +95,7 @@ export function rebind(old: Saved, bones: string[], { parts = {}, pivots = {}, a
     const keys: string[] = Array.from({ length: mesh.primitives[0].targets?.length ?? 0 }, (_, i) => mesh.extras?.targetNames?.[i] ?? `Morph ${i}`);
     targets.set(from, keys);
     names.set(from, name);
-    if (parts[name] !== null) notes.push(...differences(name, mesh, file));
+    if (parts[name] !== null) notes.push(...differences(name, mesh, json));
   }
   for (const name of new Set([...old.parts.keys(), ...Object.keys(parts)])) {
     const oldPart = old.parts.get(name);
@@ -209,12 +203,14 @@ function weightsOf(name: string, shape: Shape, before: Shape | undefined, width:
 }
 
 /** Only a changed primitive goes through the mesh writer. Say what it cannot bring along. */
-function differences(name: string, mesh: any, file: ReturnType<typeof opened>): string[] {
+function differences(name: string, mesh: any, json: any): string[] {
   const lost = new Set<string>();
   for (const p of mesh.primitives) {
-    for (const key of Object.keys(p.attributes)) if (!/^(POSITION|NORMAL|COLOR_0|TEXCOORD_0|JOINTS_\d+|WEIGHTS_\d+)$/.test(key)) lost.add(key);
-    const color = p.attributes.COLOR_0;
-    if (file.json.accessors[color]?.type === "VEC4" && file.numbers(color).some((v, k) => k % 4 === 3 && v !== 1)) lost.add("vertex alpha");
+    const maps = textureMaps(json.materials?.[p.material]).unique.length;
+    for (const key of Object.keys(p.attributes)) {
+      if (/^TEXCOORD_\d+$/.test(key) && Number(key.slice(9)) < Math.max(1, maps)) continue;
+      if (!/^(POSITION|NORMAL|COLOR_0|JOINTS_\d+|WEIGHTS_\d+)$/.test(key)) lost.add(key);
+    }
     for (const key of Object.keys(p.extensions ?? {})) lost.add(key);
     if (p.extras) lost.add("primitive extras");
     for (const target of p.targets ?? []) for (const key of Object.keys(target)) if (key !== "POSITION") lost.add(`morph ${key}`);
@@ -350,7 +346,7 @@ export function revise(old: Saved, { parts = {}, pivots = {} }: Changes, clips: 
     }
     const node = holds.get(at) ?? at;
     const n = json.nodes[node];
-    if (before) notes.push(...differences(name, json.meshes[n.mesh], file));
+    if (before) notes.push(...differences(name, json.meshes[n.mesh], json));
     if (skin !== n.skin || (before && source !== node))
       throw new Error(`moving: "${name}" follows another mesh. Use the skin of "${name}" itself.`);
     const bare = shape.mesh.layers.filter((l) => !["bone", "chain", "morph"].includes(carried(l.id)?.kind ?? ""));

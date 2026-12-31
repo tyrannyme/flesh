@@ -96,26 +96,37 @@ pub fn Shade.new(toward: V3, mid: V3, reach: f64, size: u64, room: u64) -> Shade
 }
 
 /// How solid each pixel of a picture that cuts things out is, from 0 to 255.
-pub struct Solid { wide: u64, hard: bool, much: Vec<u8> }
+pub struct Solid { wrap: u64, wide: u64, hard: bool, much: Vec<u8>, cutoff: f64 }
 
 /// Which of the triangles are cut out by a picture: which one for each, or `NONE`, and where its corners lie on it. Without any it
 /// is empty.
 pub struct Holes { of: Vec<u64>, uv: Vec<[f64; 6]>, pictures: Vec<Solid> }
 pub fn Holes.none() -> Holes { Holes { of: [], uv: [], pictures: [] } }
 
-/// Whether the picture has something at a place: at least half.
-@overflow(wrap) @inline(always) pub fn Solid.there(p: Solid, u: f64, v: f64) -> bool {
+/// glTF sampler wrap modes. Clamp to texel centres so filtering never reads across a clamped edge.
+@inline(always) pub fn sampler_axis(x: f64, n: u64, mode: u64) -> f64 {
+    if mode == 0 { return x }
+    let half = 0.5 / n.to_f64()
+    let at = if mode == 2 { 1.0 - (1.0 - (x - 2.0 * std.f64.floor(x * 0.5))).abs() } else { x }
+    std.f64.clamp(at, half, 1.0 - half)
+}
+
+/// Opacity at a place, in the same units as a pixel.
+@overflow(wrap) @inline(always) pub fn Solid.opacity(p: Solid, u: f64, v: f64) -> f64 {
+    if p.much.len() == 0 { return 255.0 }
     let (w, h) = (p.wide, p.much.len() / p.wide)
-    if p.hard { return p.much[around(1.0 - v, h) * w + around(u, w)] >= 128u8 }
+    let u = sampler_axis(u, w, p.wrap % 4)
+    let down = sampler_axis(1.0 - v, h, p.wrap / 4)
+    if p.hard { return p.much[around(down, h) * w + around(u, w)].to_f64() }
     let x = u * w.to_f64() - 0.5
-    let y = (1.0 - v) * h.to_f64() - 0.5
+    let y = down * h.to_f64() - 0.5
     let fx = x - std.f64.floor(x)
     let fy = y - std.f64.floor(y)
     let (i, j) = (step_to(std.f64.floor(x), w), step_to(std.f64.floor(y), h))
     let (i2, j2) = (if i + 1 == w { 0 } else { i + 1 }, if j + 1 == h { 0 } else { j + 1 })
     let up = p.much[j * w + i].to_f64() * (1.0 - fx) + p.much[j * w + i2].to_f64() * fx
     let down = p.much[j2 * w + i].to_f64() * (1.0 - fx) + p.much[j2 * w + i2].to_f64() * fx
-    up * (1.0 - fy) + down * fy >= 127.5
+    up * (1.0 - fy) + down * fy
 }
 
 @inline(always) pub fn around(x: f64, n: u64) -> u64 {
@@ -231,7 +242,7 @@ pub struct Landed { p: V3, x: i32, y: i32 }
             if q < 0.0 || r < 0.0 || q + r > 1.0 { continue }
             let w = 1.0 - q - r
             let near = (a.z * w + b.z * q + c.z * r).to_f32()
-            if near > depth[from + y * size + x] && p.there(uv[0] * w + uv[2] * q + uv[4] * r, uv[1] * w + uv[3] * q + uv[5] * r) { depth[from + y * size + x] = near }
+            if near > depth[from + y * size + x] && p.opacity(uv[0] * w + uv[2] * q + uv[4] * r, uv[1] * w + uv[3] * q + uv[5] * r) >= p.cutoff { depth[from + y * size + x] = near }
         }
     }
 }

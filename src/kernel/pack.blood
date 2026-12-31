@@ -42,6 +42,7 @@ pub fn pack(m: Mesh, grid: Steps, exact: bool, mut out: Block) {
     let owner = m.owners()
     let color = m.find(COLOR)
     let uv = m.find(UV)
+    let maps = m.find(MAPS)
     let n = m.corners.len()
     let place = Vec.filled<u64>(n, NONE)
     let head = Vec.filled<u64>(m.verts(), NONE)
@@ -55,6 +56,7 @@ pub fn pack(m: Mesh, grid: Steps, exact: bool, mut out: Block) {
             let same = normals[c].dot(normals[d]) > 0.999999
             if same { if color is .Some(l) { same = alike(m, l, c, d, owner) } }
             if same { if uv is .Some(l) { same = alike(m, l, c, d, owner) } }
+            if same { if maps is .Some(l) { same = alike(m, l, c, d, owner) } }
             if same { break }
             k = next[k]
         }
@@ -102,6 +104,15 @@ pub fn pack(m: Mesh, grid: Steps, exact: bool, mut out: Block) {
             // GLB counts V down from the top.
             for x in [m.layers[l].data[at], 1.0 - m.layers[l].data[at + 1]] {
                 if within { out.b.push_u16_le((x * 65535.0 + 0.5).to_u16()) } else { out.b.push_u32_le(x.to_f32().to_bits()) }
+            }
+        }
+    }
+    if maps is .Some(l) {
+        for k in 0..(m.layers[l].width / 2) {
+            for c in from {
+                let at = spot(m, l, c, owner) + 2 * k
+                out.b.push_u32_le(m.layers[l].data[at].to_f32().to_bits())
+                out.b.push_u32_le((1.0 - m.layers[l].data[at + 1]).to_f32().to_bits())
             }
         }
     }

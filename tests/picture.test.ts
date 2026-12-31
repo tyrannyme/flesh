@@ -245,3 +245,43 @@ test("the lids of an eye that hangs in the open close behind it", () => {
     assert.ok(green > 3000, `the lid shows from ${at}: ${green}`);
   }
 });
+
+test("two masks can cut the same picture at different thresholds, after the material tint", () => {
+  const image = { name: "red", hard: true, png: png({ width: 2, height: 1, rgb: Uint8Array.of(255, 0, 0, 64, 255, 0, 0, 192) }) };
+  const card = (cutoff: number, alpha: number) => sheet(store({ ...material("mask", "#fff", { image, cut: true }), cutoff, alpha }));
+  const both = join(card(0.2, 1).left(1), card(0.4, 0.5).right(1));
+  assert.ok(seen(both, front, 8)[0]! > 100);
+  assert.ok(nothing(seen(both, front, 56)));
+  assert.ok(seen(card(0, 0), front, 23)[0]! > 100);
+  assert.ok(nothing(seen(card(0.75, 0.6), front, 40)));
+});
+
+test("a clear patch shows a second pane, and a translucent one mixes with it", () => {
+  const pane = (r: number, g: number, left: number, right: number) => {
+    const image = { name: "glass", hard: true, png: png({ width: 2, height: 1, rgb: Uint8Array.of(r, g, 0, left, r, g, 0, right) }) };
+    return sheet(store({ ...material("glass", "#fff", { image, unlit: true }), pane: true }));
+  };
+  const behind = pane(0, 255, 255, 254).back(0.1);
+  const near = pane(255, 0, 0, 128);
+  for (const both of [join(behind, near), join(near, behind)]) {
+    assert.deepEqual(seen(both, front, 22), seen(behind, front, 22));
+    const [r, g] = seen(both, front, 42);
+    assert.ok(r! > 95 && Math.abs(r! - g!) < 5, String([r, g]));
+  }
+});
+
+test("a normal map with zero strength shades a flat sheet like one without bumps", () => {
+  const bumps = { name: "grain", hard: true, png: png({ width: 1, height: 1, rgb: Uint8Array.of(230, 128, 206) }) };
+  const white = material("face", "#fff");
+  const face = (scale: number) => sheet(store({ ...white, bumps, bumpScale: scale }));
+  const flat = seen(sheet(store(white)), front);
+  assert.notDeepEqual(seen(face(1), front), flat);
+  assert.deepEqual(seen(face(0), front), flat);
+});
+
+test("the triangles of a translucent sheet leave no seam down the middle", () => {
+  const image = { name: "glass", hard: true, png: png({ width: 1, height: 1, rgb: Uint8Array.of(255, 0, 0, 128) }) };
+  const pane = sheet(store({ ...material("glass", "#fff", { image, unlit: true }), pane: true }));
+  const beside = seen(pane, front, 23, 30)[0]!;
+  for (const y of [23, 40]) assert.ok(Math.abs(seen(pane, front, 23, y)[0]! - beside) <= 1);
+});

@@ -13,7 +13,7 @@ pub const OBJECT: i32 = 10
 pub struct Matter { double: bool, card: bool, image: u64, clear: bool, base: V3 }
 
 /// A picture of colours, `each` bytes for a pixel, of which three count, four bytes to a word. The first row is the top. Nothing is known of one without pixels.
-pub struct Paint { wide: u64, high: u64, each: u64, words: Vec<i32> }
+pub struct Paint { wrap: u64, wide: u64, high: u64, each: u64, words: Vec<i32> }
 
 /// The faces of one object that hang together. The mesh holds its own points only, with those in one place made one.
 struct Piece {
@@ -63,9 +63,23 @@ pub fn read_facts(mut r: Reader, mut out: Block) {
     for _k in 0..count {
         let kind = r.int()
         let image = r.int()
-        skins.push(Matter { double: kind % 2 != 0, card: kind >= 2, image: if image < 0 { NONE } else { image.to_u64() }, clear: false, base: v3(1.0, 1.0, 1.0) })
+        skins.push(Matter { double: kind % 2 != 0, card: kind / 2 % 2 != 0, image: if image < 0 { NONE } else { image.to_u64() }, clear: kind >= 4, base: v3(1.0, 1.0, 1.0) })
     }
     let paints = r.paints()
+    // The shares hidden and nearly solid or nearly clear, in material order.
+    for _k in 0..r.count() {
+        let paint = paints[r.count()]
+        let (factor, cutoff) = (r.num(), r.num())
+        let (hidden, hard) = (0u64, 0u64)
+        let total = paint.wide * paint.high
+        for k in 0..total {
+            let alpha = factor * (if paint.each == 4 { paint.byte(k * 4 + 3) / 255.0 } else { 1.0 })
+            if alpha < cutoff { hidden += 1 }
+            if alpha <= 0.1 || alpha >= 0.9 { hard += 1 }
+        }
+        out.f.push(hidden.to_f64() / total.to_f64())
+        out.f.push(hard.to_f64() / total.to_f64())
+    }
     facts(r.mesh(), points, Looks { skins: move skins, paints: move paints, whole: false }, mut out)
 }
 
@@ -75,8 +89,9 @@ pub fn Reader.paints(mut r: Reader) -> Vec<Paint> {
     for _k in 0..pictures {
         let wide = r.count()
         let high = r.count()
-        let each = r.count()
-        paints.push(Paint { wide: wide, high: high, each: each, words: r.ints((wide * high * each + 3) / 4) })
+        let how = r.count()
+        let each = how % 8
+        paints.push(Paint { wrap: how / 8, wide: wide, high: high, each: each, words: r.ints((wide * high * each + 3) / 4) })
     }
     paints
 }

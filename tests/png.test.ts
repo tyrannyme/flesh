@@ -8,17 +8,17 @@ const wide = 13;
 const high = 11;
 
 /** A PNG by another hand: each row differs from what is around it in the next of the five ways. */
-function theirs(kind: number, depth: number, line: Uint8Array[], step: number, more: [string, Uint8Array][] = []): Uint8Array {
+function theirs(kind: number, depth: number, line: Uint8Array[], step: number, more: [string, Uint8Array][] = [], adam?: { width: number; height: number; rows: number[] }): Uint8Array {
   const guess = [() => 0, (a: number) => a, (_: number, b: number) => b, (a: number, b: number) => (a + b) >> 1, (a: number, b: number, c: number) => {
     const p = a + b - c;
     const [x, y, z] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
     return x <= y && x <= z ? a : y <= z ? b : c;
   }];
-  const raw = Buffer.concat(line.map((row, y) => Buffer.from([y % 5, ...row.map((v, x) => v - guess[y % 5]!(row[x - step] ?? 0, line[y - 1]?.[x] ?? 0, line[y - 1]?.[x - step] ?? 0))])));
+  const raw = adam ? Buffer.from(adam.rows) : Buffer.concat(line.map((row, y) => Buffer.from([y % 5, ...row.map((v, x) => v - guess[y % 5]!(row[x - step] ?? 0, line[y - 1]?.[x] ?? 0, line[y - 1]?.[x - step] ?? 0))])));
   const head = Buffer.alloc(13);
-  head.writeUInt32BE(wide, 0);
-  head.writeUInt32BE(line.length, 4);
-  head.set([depth, kind], 8);
+  head.writeUInt32BE(adam?.width ?? wide, 0);
+  head.writeUInt32BE(adam?.height ?? line.length, 4);
+  head.set([depth, kind, 0, 0, adam ? 1 : 0], 8);
   const packed = zlib.deflateSync(raw, { level: 9 });
   const chunks: [string, Uint8Array][] = [["IHDR", head], ...more, ["IDAT", packed.subarray(0, 20)], ["IDAT", packed.subarray(20)], ["IEND", Buffer.alloc(0)]];
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ...chunks.map(([name, data]) => {
@@ -45,6 +45,19 @@ test("a PNG of every kind that is read gives its own pixels", () => {
       }).flat());
       assert.deepEqual([...got.rgba], want, `kind ${kind}, ${depth} bits`);
     }
+});
+
+test("PNG passes skip empty rows and restart the filter above packed pixels", () => {
+  // A three by three grey ramp. Passes 2 and 3 miss it entirely.
+  const ramp = theirs(0, 4, [], 1, [["tRNS", Uint8Array.of(0, 3)]], {
+    width: 3, height: 3, rows: [0, 0x00, 2, 0x20, 0, 0x68, 0, 0x10, 2, 0x60, 2, 0x34, 0x50],
+  });
+  const want = Array.from({ length: 9 }, (_, k) => [k * 17, k * 17, k * 17, k === 3 ? 0 : 255]).flat();
+  assert.deepEqual([...unpng(ramp).rgba], want);
+  const bits = theirs(3, 1, [Uint8Array.of(0x55, 0x50)], 1, [["PLTE", Uint8Array.of(0, 0, 0, 20, 30, 40)], ["tRNS", Uint8Array.of(0)]]);
+  assert.deepEqual([...unpng(bits).rgba], Array.from({ length: wide }, (_, x) => x % 2 ? [20, 30, 40, 255] : [0, 0, 0, 0]).flat());
+  const rgb = theirs(2, 8, [new Uint8Array(wide * 3)], 3, [["tRNS", new Uint8Array(6)]]);
+  assert.ok(unpng(rgb).rgba.every((v) => v === 0));
 });
 
 test("another reader finds in our PNG what went in, and a damaged one is refused", () => {

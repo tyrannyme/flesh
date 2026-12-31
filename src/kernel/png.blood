@@ -7,8 +7,6 @@ namespace flesh
 const PACKING: u8 = 3
 /// Why a file can't be read.
 const NOT_PNG: i32 = 1
-const INTERLACED: i32 = 2
-const SHALLOW: i32 = 3
 const TORN: i32 = 4
 
 /// Bytes that came as whole numbers, four in each.
@@ -79,13 +77,10 @@ pub fn unpng(file: [u8], mut out: Block) {
     let high = big(file, 20)
     let depth = file[24].to_u64()
     let kind = file[25].to_u64()
-    if file[28] != 0 {
-        out.i.push(INTERLACED)
-        return
-    }
-    if depth != 8 && depth != 16 {
-        out.i.push(SHALLOW)
-        out.i.push(depth.to_i32())
+    let interlace = file[28]
+    let small = (kind == 0 || kind == 3) && (depth == 1 || depth == 2 || depth == 4)
+    if interlace > 1u8 || (!small && depth != 8 && (depth != 16 || kind == 3)) {
+        out.i.push(TORN)
         return
     }
     // More would not fit in the engine's memory.
@@ -106,32 +101,59 @@ pub fn unpng(file: [u8], mut out: Block) {
         at += long + 12
     }
     let parts = [1u64, 0, 3, 1, 2, 0, 4][kind]
-    let step = parts * depth / 8
-    let line = wide * step
+    let step = std.num.max(1u64, parts * depth / 8)
+    // PNG specification, Adam7. Each pass is filtered as a picture of its own.
+    let passes = Vec.new<[u64; 4]>()
+    if interlace == 0u8 { passes.push([0, 0, 1, 1]) } else {
+        passes = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+    }
+    let total = 0u64
+    for pass in passes {
+        if wide <= pass[0] || high <= pass[1] { continue }
+        let columns = (wide - pass[0] + pass[2] - 1) / pass[2]
+        let rows = (high - pass[1] + pass[3] - 1) / pass[3]
+        total += rows * (1 + (columns * parts * depth + 7) / 8)
+    }
     let raw = Vec.new<u8>()
     let options = std.compress.deflate.Options.default()
-    options.max_out = (line + 1) * high
+    options.max_out = total
     options.max_blocks = std.u64.MAX
     let good = try {
         std.compress.deflate.inflate_zlib_into(packed.view_of(), options, mut raw)?
         true
     } catch { _ => false }
-    if !good || raw.len() != (line + 1) * high {
+    if !good || raw.len() != total {
         out.i.push(TORN)
         return
     }
-    for y in 0..high {
-        let from = y * (line + 1)
-        if raw[from] > 4 {
-            out.i.push(TORN)
-            return
-        }
-        unfilter(mut raw, from, line, step)
-    }
     let rgba = Vec.filled<u8>(wide * high * 4, 255u8)
-    let one = depth / 8
-    for y in 0..high {
-        spell(mut rgba[(y * wide * 4)..((y + 1) * wide * 4)], raw[(y * (line + 1) + 1)..((y + 1) * (line + 1))], kind, step, one, palette, clear)
+    let row = Vec.filled<u8>(wide * 4, 255u8)
+    let start = 0u64
+    for pass in passes {
+        if wide <= pass[0] || high <= pass[1] { continue }
+        let columns = (wide - pass[0] + pass[2] - 1) / pass[2]
+        let rows = (high - pass[1] + pass[3] - 1) / pass[3]
+        let line = (columns * parts * depth + 7) / 8
+        for y in 0..rows {
+            let from = y * (line + 1)
+            if raw[start + from] > 4 {
+                out.i.push(TORN)
+                return
+            }
+            unfilter(mut raw[start..total], from, line, step)
+            let at = start + from + 1
+            let into = (pass[1] + y * pass[3]) * wide * 4
+            if interlace == 0u8 {
+                spell(mut rgba[into..(into + wide * 4)], raw[at..(at + line)], kind, step, depth, palette, clear)
+            } else {
+                spell(mut row[0..(columns * 4)], raw[at..(at + line)], kind, step, depth, palette, clear)
+                for x in 0..columns {
+                    let to = into + (pass[0] + x * pass[2]) * 4
+                    for c in 0..4u64 { rgba[to + c] = row[x * 4 + c] }
+                }
+            }
+        }
+        start += rows * (line + 1)
     }
     out.i.push(0)
     out.i.push(wide.to_i32())
@@ -159,12 +181,19 @@ pub fn unpng(file: [u8], mut out: Block) {
     }
 }
 
-@overflow(wrap) priv fn spell(mut to: [u8], row: [u8], kind: u64, step: u64, one: u64, palette: [u8], clear: [u8]) {
+@overflow(wrap) priv fn spell(mut to: [u8], row: [u8], kind: u64, step: u64, depth: u64, palette: [u8], clear: [u8]) {
+    let one = depth / 8
     for x in 0..(to.len() / 4) {
         let from = x * step
         let at = x * 4
-        if kind == 3 {
-            let k = row[from].to_u64()
+        if depth < 8 || kind == 3 {
+            let mask = (1u64 << depth) - 1
+            let k = (row[x * depth / 8].to_u64() >> (8 - depth - x * depth % 8)) & mask
+            if kind == 0 {
+                for c in 0..3u64 { to[at + c] = (k * 255 / mask).to_u8() }
+                to[at + 3] = if clear.len() == 2 && clear[1].to_u64() == k { 0u8 } else { 255u8 }
+                continue
+            }
             for c in 0u64..3 { to[at + c] = if k * 3 + c < palette.len() { palette[k * 3 + c] } else { 0u8 } }
             to[at + 3] = if k < clear.len() { clear[k] } else { 255u8 }
         } else if kind == 0 || kind == 4 {
@@ -173,6 +202,14 @@ pub fn unpng(file: [u8], mut out: Block) {
         } else {
             for c in 0u64..3 { to[at + c] = row[from + c * one] }
             if kind == 6 { to[at + 3] = row[from + 3 * one] }
+        }
+        if (kind == 0 || kind == 2) && clear.len() == 2 * step / one {
+            let matches = true
+            for c in 0..(step / one) {
+                let high = if one == 2 { row[from + c * one] } else { 0u8 }
+                if high != clear[2 * c] || row[from + (c + 1) * one - 1] != clear[2 * c + 1] { matches = false }
+            }
+            to[at + 3] = if matches { 0u8 } else { 255u8 }
         }
     }
 }

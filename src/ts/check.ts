@@ -5,7 +5,7 @@ import { piercing } from "./pierce.ts";
 import { call, COLOR, MATERIAL, OBJECT, op, UV, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
 import { sampling, type Moving } from "./motion.ts";
-import { pixelsOf } from "./png.ts";
+import { pixelsOf, wrapping } from "./png.ts";
 import { handsIn } from "./hand.ts";
 import { hanging, pace, sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
@@ -240,7 +240,7 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
   for (const { shape } of all) head.push(shape.mesh.co.length / 3, shape.mesh.starts.length - 1, shape.mesh.layers.some((l) => l.id === COLOR) ? 1 : 0);
   head.push(materials.length);
   materials.forEach((m, k) => {
-    head.push(m.glass > 0 ? 1 : 0, m.image && used.has(k) ? image.get(m.image)! : -1);
+    head.push(m.glass > 0 || m.pane ? 1 : 0, m.image && used.has(k) ? image.get(m.image)! : -1);
     tints.push(...m.base);
   });
   head.push(pictures.length);
@@ -282,7 +282,7 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
     const { width, height, each, data } = pixelsOf(t.png);
     const whole = new Uint8Array(Math.ceil(data.length / 4) * 4);
     whole.set(data);
-    return [Int32Array.of(width, height, each), new Int32Array(whole.buffer)];
+    return [Int32Array.of(width, height, each + 8 * wrapping(t.wrap)), new Int32Array(whole.buffer)];
   })));
 }
 

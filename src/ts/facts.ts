@@ -1,6 +1,6 @@
 import { call, COLOR, MATERIAL, maths, type Mesh, OBJECT, op, UV } from "./kernel.ts";
-import { pixelsOf, unpng } from "./png.ts";
-import { surfaces } from "./read.ts";
+import { pixelsOf, wrapping } from "./png.ts";
+import { imageOf, surfaces } from "./read.ts";
 
 type Three = [number, number, number];
 
@@ -77,20 +77,39 @@ export function facts(file: Uint8Array): Facts {
 
   // Triangles without a material get one of their own, at the end.
   const pictures: number[] = [];
+  const cut: Cutout[] = [];
+  const masked: Cutout[] = [];
+  const sample: number[] = [];
+  const factors: number[] = [];
   const looks = [...made, {}].flatMap((m, k) => {
-    const source = json.textures?.[m.pbrMetallicRoughness?.baseColorTexture?.index]?.source;
-    if (source !== undefined && !pictures.includes(source)) pictures.push(source);
-    return [(m.doubleSided ? 1 : 0) + ((names[k] ?? "").startsWith("CatKit cards") ? 2 : 0), source === undefined ? -1 : pictures.indexOf(source)];
+    const texture = m.pbrMetallicRoughness?.baseColorTexture?.index;
+    if (texture !== undefined && !pictures.includes(texture)) pictures.push(texture);
+    const index = pictures.indexOf(texture);
+    if (m.alphaMode === "MASK" || m.alphaMode === "BLEND") {
+      const cutoff = m.alphaCutoff ?? 0.5;
+      const alpha = m.pbrMetallicRoughness?.baseColorFactor?.[3] ?? 1;
+      const one: Cutout = { name: m.name ?? `material ${k}`, alphaMode: m.alphaMode, doubleSided: m.doubleSided === true, cutoff };
+      cut.push(one);
+      if (index === -1) Object.assign(one, { untextured: true, hidden: alpha >= cutoff ? 0 : 1, shown: alpha >= cutoff ? 1 : 0 });
+      else {
+        masked.push(one);
+        sample.push(index);
+        factors.push(alpha, cutoff);
+      }
+    }
+    return [(m.doubleSided ? 1 : 0) + ((names[k] ?? "").startsWith("CatKit cards") ? 2 : 0) + (m.alphaMode === "BLEND" ? 4 : 0), index];
   });
-  const drawn = pictures.flatMap((source) => {
-    const { bufferView, mimeType } = json.images[source];
-    // Only PNG can be read. The kernel knows that the others are there, but not what is on them.
-    if (bufferView === undefined || mimeType !== "image/png") return [Int32Array.of(0, 0, 3)];
-    const { width, height, each, data } = pixelsOf(bytes(bufferView));
+  const images = new Map<number, Uint8Array>();
+  const drawn = pictures.flatMap((texture) => {
+    const { source, sampler } = json.textures[texture];
+    const { wrapS, wrapT } = json.samplers?.[sampler] ?? {};
+    if (!images.has(source)) images.set(source, imageOf(json.images?.[source], bytes));
+    const { width, height, each, data } = pixelsOf(images.get(source)!);
     const whole = new Uint8Array(Math.ceil(data.length / 4) * 4);
     whole.set(data);
-    return [Int32Array.of(width, height, each), new Int32Array(whole.buffer)];
+    return [Int32Array.of(width, height, each + 8 * wrapping([wrapS, wrapT])), new Int32Array(whole.buffer)];
   });
+  drawn.push(Int32Array.of(sample.length, ...sample));
   const head = [objects.length, ...objects.map((o) => o.co.length / 3), made.length + 1, ...looks, pictures.length];
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, head.length));
   ints.set(head);
@@ -132,7 +151,12 @@ export function facts(file: Uint8Array): Facts {
     at += o.looks.length;
     point += o.co.length / 3;
   }
-  const r = call(op.facts, [], ints, [mesh]);
+  const r = call(op.facts, factors, ints, [mesh]);
+  for (const one of masked) {
+    one.hidden = r.num();
+    one.shown = 1 - one.hidden;
+    one.hard = r.num();
+  }
 
   const list = <T>(one: () => T): T[] => Array.from({ length: r.int() }, one);
   const turned = (): Three => {
@@ -174,7 +198,6 @@ export function facts(file: Uint8Array): Facts {
   };
   const used = new Set(objects.flatMap((o) => [...new Set(o.looks)]).filter((l) => l >= 0));
   const materials = [...used].map((k) => names[k]!).sort(byName);
-  const cut = cutouts(json, bytes);
   const rest = () => ({ ...(cut.length ? { cutouts: cut } : {}), ms: Math.round(performance.now() - began) });
   const parts = r.int();
   if (!parts) return { objects: measured, materials, parts, grid, ...rest() };
@@ -260,30 +283,4 @@ export function facts(file: Uint8Array): Facts {
     gaps: [...gaps.values()].map((g) => ({ ...g, width: round(g.width, 4) })),
     inverted: [...inverted.values()], nonManifold: [...crowded.values()], grid, ...rest(),
   };
-}
-
-/** Every material that cuts out or blends, with the shares of its picture that its alpha hides and shows. */
-function cutouts(json: any, bytes: (view: number) => Uint8Array): Cutout[] {
-  return (json.materials ?? []).flatMap((m: any, k: number): Cutout[] => {
-    if (m.alphaMode !== "MASK" && m.alphaMode !== "BLEND") return [];
-    const cutoff: number = m.alphaCutoff ?? 0.5;
-    const alpha: number = m.pbrMetallicRoughness?.baseColorFactor?.[3] ?? 1;
-    const one: Cutout = { name: m.name ?? `material ${k}`, alphaMode: m.alphaMode, doubleSided: m.doubleSided === true, cutoff };
-    const image = json.images?.[json.textures?.[m.pbrMetallicRoughness?.baseColorTexture?.index]?.source];
-    const all = { hidden: alpha >= cutoff ? 0 : 1, shown: alpha >= cutoff ? 1 : 0 };
-    if (!image) return [{ ...one, untextured: true, ...all }];
-    if (image.bufferView === undefined) return [one];
-    // A JPEG has no alpha.
-    if (image.mimeType === "image/jpeg") return [{ ...one, ...all, hard: 1 }];
-    if (image.mimeType !== "image/png") return [one];
-    const { rgba } = unpng(bytes(image.bufferView));
-    let [hidden, hard] = [0, 0];
-    for (let at = 3; at < rgba.length; at += 4) {
-      const a = (rgba[at]! / 255) * alpha;
-      if (a < cutoff) hidden++;
-      if (a <= 0.1 || a >= 0.9) hard++;
-    }
-    const texels = rgba.length / 4;
-    return [{ ...one, hidden: hidden / texels, shown: 1 - hidden / texels, hard: hard / texels }];
-  });
 }

@@ -113,7 +113,14 @@ Give it a fresh name. Old clips leave it off. A new one turns it on with `lid: {
 A clip can move an old bone by name. The same name replaces a clip. `clips: { spin: null }` takes it out.
 In a job with `change`, write `import cart from "model"` in place of reading the file.
 Export the shapes alone to leave out movement. Take one pose with `model(bytes, { clip: "walk", at: 0.5 })`.
-Use a GLB with one scene of triangles, embedded PNG pictures and one UV map per material. Leave out `--web` and `--packed` when keeping movement.
+Use a GLB with one scene of triangles. Leave out `--web` and `--packed` when keeping movement.
+
+`prepareGlb(bytes)` puts each picture’s offset, scale and turn into its UVs. Pictures on one material can use different UVs.
+`model` does this itself for PNGs. For embedded JPEG or WebP, use `model(prepareGlb(bytes, { decode }))`.
+The function `decode(bytes, mimeType)` receives a `Uint8Array` and `"image/jpeg"` or `"image/webp"`.
+Return `{ width, height, pixels }` synchronously. Give `pixels` as a `Uint8Array` of red, green, blue and alpha bytes,
+top row first, with the colours independent of alpha. The result is a GLB with PNGs for pictures, measurements and edits.
+Embed pictures in the binary chunk or as base64 data URIs.
 
 ### A new skeleton
 

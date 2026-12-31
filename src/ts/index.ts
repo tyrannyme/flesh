@@ -4,6 +4,7 @@ export { hair, lock } from "./hair.ts";
 export { hand, handOf } from "./hand.ts";
 export { human } from "./human.ts";
 export { ball, blend, box, cone, curve, distance, drum, each, join, lathe, loft, material, mesh, mirrored, mix, noise, plate, random, ring, rock, rod, Shape, star, tube } from "./shape.ts";
+export { prepareGlb } from "./prepare.ts";
 export { model } from "./model.ts";
 export { moving, showBones } from "./motion.ts";
 export { carry, person, reach, whereIs } from "./person.ts";

@@ -45,7 +45,7 @@ export interface Texture {
   png: Uint8Array;
   /** Shows its pixels as squares instead of blending them. */
   hard?: boolean;
-  /** Wrap modes of a picture brought in from a GLB, for writing it back. */
+  /** Wrap modes along U and V as numbered by glTF. */
   wrap?: readonly [number, number];
 }
 
@@ -76,10 +76,17 @@ export interface Material {
   /** The colours, times `base`. Clear pixels are cut out where `cut` is set. */
   image?: Texture;
   cut?: boolean;
+  /** The threshold and tint alpha of a masked glTF material. */
+  cutoff?: number;
+  alpha?: number;
   /** Glass by the clear pixels of its picture, as some finished files have it. */
   pane?: boolean;
+  /** UV set numbers for the finish, normal map and glow, where they differ. */
+  separate?: readonly [finish: number, bumps: number, shine: number];
   /** Where light comes off differently: a normal map, a map of roughness (green) and metal (blue), and one of the glow. */
   bumps?: Texture;
+  /** Scale of the normal map's two tangent components. */
+  bumpScale?: number;
   /** In red it may say how open a place is, which `shaded` turns on. */
   finish?: Texture;
   shaded?: boolean;

@@ -1,7 +1,7 @@
 import { call, maths, MATERIAL, op } from "./kernel.ts";
 import { join, lined, linear, materials, Shape, type Color, type Material, type Point, type Texture } from "./shape.ts";
 import type { Part } from "./glb.ts";
-import { pixelsOf } from "./png.ts";
+import { pixelsOf, wrapping } from "./png.ts";
 import { cross, unit } from "./spin.ts";
 
 const pow = maths("pow");
@@ -14,23 +14,11 @@ export const FOUR: Point[] = [[0.62, 0.38, 1], [1, 0.12, 0.001], [-0.62, 0.38, -
  * hard pixels or cuts something out, and its bytes. */
 function pixels(t: Texture, cuts: boolean, most: number): Int32Array[] {
   const { width, height, each, data } = pixelsOf(t.png, cuts ? Infinity : most);
-  const facts = Int32Array.of(width, height, each, (t.hard ? 1 : 0) + (cuts && each === 4 ? 4 : 0));
+  const facts = Int32Array.of(width, height, each, (t.hard ? 1 : 0) + (cuts && each === 4 ? 4 : 0) + 8 * wrapping(t.wrap));
   const whole = data.length % 4 === 0 && data.byteOffset % 4 === 0;
   const bytes = whole ? data : new Uint8Array(Math.ceil(data.length / 4) * 4);
   if (!whole) bytes.set(data);
   return [facts, new Int32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4)];
-}
-
-/** Whether a texture has clear pixels. */
-function clear(t: Texture): boolean {
-  return clearness(t) > 0;
-}
-/** How much light goes through a picture on the whole, 0 to 1. */
-function clearness(t: Texture): number {
-  const { each, data } = pixelsOf(t.png);
-  let sum = 0;
-  if (each === 4) for (let at = 3; at < data.length; at += 4) sum += 255 - data[at]!;
-  return each === 4 ? sum / (255 * (data.length / 4)) : 0;
 }
 
 /** A camera of its own: where it stands, what it looks at, and how wide it sees, as a share of the distance. A narrow one far away draws
@@ -86,25 +74,24 @@ export function picture(parts: Part[], options: Review & { size?: number; from?:
   };
   const looks = shown.map((k) => {
     const m: Material = lines ? { ...CLAY, double: materials[k]!.double, line: materials[k]!.line } : materials[k]!;
-    // Only a picture with clear pixels cuts anything out.
-    const cut = m.cut && m.image && clear(m.image);
-    if (cut) cuts.add(m.image!);
-    // A pane whose clear places are in its picture is drawn evenly clear.
-    const glass = m.pane && m.image ? 1 - (1 - m.glass) * (1 - clearness(m.image)) : m.glass;
-    return { m, cut, glass, image: at(m.image), shine: at(m.shine), finish: at(m.finish), bumps: at(m.bumps) };
+    const visible = !m.cut || (m.alpha ?? 1) >= (m.cutoff ?? 0.5);
+    const cut = visible && m.cut && (m.cutoff ?? 0.5) > 0;
+    const blend = m.pane;
+    if ((cut || blend) && m.image) cuts.add(m.image);
+    return { m, cut, blend, visible, image: at(m.image), shine: at(m.shine), finish: at(m.finish), bumps: at(m.bumps) };
   });
   const { low, high } = options.frame ?? {};
   const corners = low && high ? [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [k & 1 ? high[0] : low[0], k & 2 ? high[1] : low[1], k & 4 ? high[2] : low[2]]) : [];
   // A texture far finer than the picture is halved until it is at most this wide, which nobody can see.
   const most = options.frame || cameras ? 4096 : Math.floor(size * 1.25);
-  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0) + lines * 8, looks.length, ...looks.map(({ m, cut }) => (m.double || (!options.sides && !m.line && !cut) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0)), textures.size, most];
+  const facts = [size, from.length, cameras ? 3 : options.frame ? 2 : options.fitted === false ? 0 : 1, (options.bare ? 1 : options.floor === undefined ? 0 : 2) + (options.show ? 4 : 0) + lines * 8, looks.length, ...looks.map(({ m, cut, blend, visible }) => (m.double || (!options.sides && !m.line && !cut) ? 1 : 0) + (cut ? 2 : 0) + (m.finish && m.shaded ? 4 : 0) + (m.line ? 8 : 0) + (m.unlit ? 16 : 0) + (m.separate ? 32 : 0) + (blend ? 64 : 0) + (visible ? 0 : 128) + (m.bumpScale === undefined ? 0 : 256)), textures.size, most];
   const drawn = [...textures.keys()].flatMap((t) => pixels(t, cuts.has(t), most));
   const ints = new Int32Array(drawn.reduce((n, d) => n + d.length, facts.length));
   ints.set(facts);
   drawn.reduce((at, d) => (ints.set(d, at), at + d.length), facts.length);
   const { bytes } = call(
     op.draw,
-    [...looks.flatMap(({ m, glass, image, shine, finish, bumps }) => [m.unlit ? 1 : m.rough, m.unlit ? 0 : m.metal, ...(m.unlit ? [1, 1, 1] : m.glow), ...m.base, glass, image, shine, finish, bumps]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide]), ...(options.bare || options.floor === undefined ? [] : [options.floor]), ...(options.show ? showing(options.show, from[0]!) : [])],
+    [...looks.flatMap(({ m, cut, image, shine, finish, bumps }) => [m.unlit ? 1 : m.rough, m.unlit ? 0 : m.metal, ...(m.unlit ? [1, 1, 1] : m.glow), ...m.base, m.glass, image, shine, finish, bumps, ...(cut ? [(m.cutoff ?? 0.5) / (m.alpha ?? 1)] : []), ...(m.bumpScale === undefined ? [] : [m.bumpScale]), ...(m.separate ?? [])]), ...linear(options.ground ?? "#e4e6ea").slice(0, 3), ...from.flat(), ...corners, ...(cameras ?? []).flatMap(({ at, to, wide }) => [...at, ...to, wide]), ...(options.bare || options.floor === undefined ? [] : [options.floor]), ...(options.show ? showing(options.show, from[0]!) : [])],
     ints,
     [mesh],
   );
