@@ -1050,7 +1050,6 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride
       if (bend.length > 1 && far > size * 0.4)
         throw new Error(`moving: ${path} reaches ${+far.toPrecision(2)} m away from every bone, so none can bend it well. Hold it to one, as in ${path.split(".").pop()}.follow("${names[bone]}"), or put a bone inside it.`);
     }
-    if (check.length) notes.push(`${path} has ${check.length} loose ${check.length === 1 ? "piece" : "pieces"} beyond the bones. Check ${check.slice(0, 3).join(", ")}. Put a bone inside or use .follow("bone") on the piece.`);
     first += verts;
     // Shares, whatever they were given in.
     for (let v = 0; v < verts; v++) {
@@ -1069,6 +1068,17 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride
       }
     const loose = chained.has(path) ? [...main.keys()] : alone;
     for (const v of loose) shared ||= weights[v * count + main[v]!]! < 0.95;
+    // A rigid assembly often includes screws and trim closer to the next hinge. Use its name
+    // only to settle a split between rigid pieces, never to override skin or a scripted weight.
+    if (surface && alone.length === verts && used.size > 1 && weights.every((w) => w === 0 || w === 1)) {
+      const match = [...used].filter((b) => names[b]!.toLowerCase() === path.toLowerCase());
+      if (match.length === 1) {
+        heldBy.add(match[0]!);
+        out.set(path, { bone: match[0]! });
+        continue;
+      }
+    }
+    if (check.length) notes.push(`${path} has ${check.length} loose ${check.length === 1 ? "piece" : "pieces"} beyond the bones. Check ${check.slice(0, 3).join(", ")}. Put a bone inside or use .follow("bone") on the piece.`);
     if (used.size > 1 && loose.length === verts && !shared) {
       const { starts, corners } = s.mesh;
       const torn = new Set<number>();

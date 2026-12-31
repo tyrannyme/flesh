@@ -116,3 +116,13 @@ test("a socket on a part that now bends follows the skin near it", () => {
   const end = move.places("step", 1).get("upper.lower.socket_tip")!;
   assert.ok(Math.abs(end[11]! + 0.5) < 1e-6);
 });
+
+test("a rigid assembly takes its fasteners along, unless the script says otherwise", () => {
+  const beam = join(box(0.5, 0.1, 0.1).right(0.25), box(0.04, 0.04, 0.04).right(0.55));
+  const saved = model(glb("lift", [{ name: "arm", shape: beam, parts: [] }]).bytes);
+  const bones = { Arm: { from: [0, 0, 0], to: [0.5, 0, 0] }, Grab: { on: "Arm", to: [0.7, 0, 0] } } as const;
+  const clips = { open: { Grab: { 0: {}, 1: { move: [0, 1, 0] } } } } as const;
+  const height = (attach?: Record<string, string>) => moving(saved, { bones, clips, attach }).at("open", 1)[0]!.shape!.middle[1];
+  assert.equal(height(), 0);
+  assert.equal(height({ arm: "Grab" }), 1);
+});

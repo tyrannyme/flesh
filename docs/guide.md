@@ -146,6 +146,8 @@ export default moving(cart, {
   Clips keep playing when their targets and rest frames still match. The notes name old clips left out. To keep the old skeleton, leave out `bones`.
 - Put the bones inside the skin. Each point looks inward for a bone. Its neighbours along the surface share the pull, up to four bones at a point.
   A hole in the skin is fine. Where two legs share the very same points, separate them first.
+- For machinery, give a rigid assembly and its bone the same name. If its pieces would follow several bones without bending,
+  the matching bone carries them together. An explicit `attach` or `.follow` wins.
 - Loose pieces such as eyes move as a whole. Check the places the build lists. Give a part `.follow("Head")` to hold it there.
   For a loose piece in a larger mesh, name one bone on a few of its points. For example, `coat.follow(([, , z]) => z > 0.3 ? { Chest: 1 } : undefined)`
   holds a button by its front. Only pieces with no bone running through them take a single pin this way. On the skin, only the points named change.
