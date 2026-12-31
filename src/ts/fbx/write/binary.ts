@@ -1,3 +1,5 @@
+import { deflateSync } from "node:zlib";
+
 // FBX 7.4 records and property tags: Blender Foundation's public binary format
 // specification (code.blender.org/2013/08/fbx-binary-file-format-specification/).
 // Object names, class suffixes and the footer follow files read by ufbx and FBXLoader.
@@ -82,10 +84,15 @@ function encode(roots: Element[]) {
               : "i",
         12,
       );
+      const raw = new Uint8Array(item.buffer, item.byteOffset, item.byteLength);
+      // A zlib stream cannot improve an empty array or a single 64-bit value.
+      const packed = raw.length > 8 ? deflateSync(raw) : raw;
+      const compressed = packed.length < raw.length;
+      const payload = compressed ? packed : raw;
       bytes.writeUInt32LE(item.length, at);
-      bytes.writeUInt32LE(0, at + 4);
-      bytes.writeUInt32LE(item.byteLength, at + 8);
-      write(new Uint8Array(item.buffer, item.byteOffset, item.byteLength));
+      bytes.writeUInt32LE(compressed ? 1 : 0, at + 4);
+      bytes.writeUInt32LE(payload.length, at + 8);
+      write(payload);
     }
   }
   const end = Buffer.alloc(13);

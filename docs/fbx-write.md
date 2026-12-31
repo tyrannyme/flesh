@@ -64,7 +64,7 @@ These checks used mesh and animation data, without a rendered viewport. Unity ha
   Alpha cutoffs, double-sided rendering, unlit shading, tangents and sampler filtering can differ in the receiving program.
 - Cameras, lights and physics are outside the mesh export. Expand GPU instances and decompress geometry before converting. Embed geometry buffers.
 - A missing joint, a vertex without weights or a track with no target stops export. Give clips distinct names. Readers may split each take into actions per object.
-- FBX 7.4 uses 32-bit file offsets. Arrays are uncompressed and material runs can repeat vertices. Split files approaching 4 GiB.
+- FBX 7.4 uses 32-bit file offsets. Arrays are packed with Node's zlib where that makes them smaller, so another version of Node can write other bytes for the same model. Material runs can repeat vertices. Split files approaching 4 GiB.
 
 ## Checking it
 

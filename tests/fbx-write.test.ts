@@ -1,3 +1,4 @@
+import { inflateSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { writeFbx } from "../src/ts/fbx/write/index.ts";
@@ -131,12 +132,18 @@ function inspect(bytes: Uint8Array) {
   function array(name: string, index = 0) {
     const value = fields.get(name)![index]!;
     const tag = value.toString("ascii", 0, 1);
-    assert.equal(value.readUInt32LE(5), 0);
+    const packed = value.readUInt32LE(5);
+    assert.ok(packed === 0 || packed === 1);
     assert.equal(value.readUInt32LE(9), value.length - 13);
-    return Array.from({ length: value.readUInt32LE(1) }, (_, i) =>
-      tag === "d" ? value.readDoubleLE(13 + 8 * i) :
-      tag === "l" ? Number(value.readBigInt64LE(13 + 8 * i)) / 46186158000 :
-      tag === "i" ? value.readInt32LE(13 + 4 * i) : value.readFloatLE(13 + 4 * i));
+    const numbers = packed ? inflateSync(value.subarray(13)) : value.subarray(13);
+    const length = value.readUInt32LE(1);
+    assert.equal(numbers.length, length * (tag === "d" || tag === "l" ? 8 : 4));
+    // Packing must never make an array larger.
+    if (packed) assert.ok(value.length - 13 < numbers.length);
+    return Array.from({ length }, (_, i) =>
+      tag === "d" ? numbers.readDoubleLE(8 * i) :
+      tag === "l" ? Number(numbers.readBigInt64LE(8 * i)) / 46186158000 :
+      tag === "i" ? numbers.readInt32LE(4 * i) : numbers.readFloatLE(4 * i));
   }
   return { fbx, fields, array };
 }
