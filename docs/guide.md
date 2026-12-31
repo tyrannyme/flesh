@@ -70,9 +70,14 @@ For a strip of poses, use `moments(poses, undefined, 512, { wireframe: "hard" })
 `folds: { count: 9, depth: [0, 0.2] }` in a `tube` or `loft` presses folds in along it, here from none at its start to a fifth of the radius at its
 end: a skirt, a robe, a curtain. `sharp: true` leaves creases between round locks, for hair and beards, and `wind: [0, 10, -8]` lets them sway, in degrees.
 
-For a `loft`, build every ring with the same function, so that point 5 of one ring lies next to point 5 of the next: a skin twists where
-they don't match. Which way around they go doesn't matter. The ends are closed; `{ open: true }` leaves them out, for a sleeve or a
-sail, whose inside shows only with `material("canvas", "#c9b48a", { double: true })`, and `{ closed: true }` joins the last ring to the first, for a tyre.
+For a `loft`, build every ring with the same function. Point 5 of one ring should lie next to point 5 of the next,
+or the skin twists. By default the ends are capped and either winding works. `{ closed: true }` joins the last
+ring to the first, as on a tyre.
+
+With `{ open: true }` the ends are left open and the order of points sets which way the skin faces. For a sleeve,
+look from the last ring toward the first and list the points of each ring counter-clockwise. If the outside is
+invisible, reverse every ring with `loft(rings.map(r => r.toReversed()), { open: true })`. To show both sides,
+use a material such as `material("canvas", "#c9b48a", { double: true })`.
 
 ```ts
 import { curve, loft, type Point } from "flesh";
