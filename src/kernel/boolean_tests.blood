@@ -272,3 +272,15 @@ test "a hole that touches itself at a corner" {
         assert (area - 32.0 + 1.4 + 1.2).abs() < 1.0e-9
     }
 }
+
+test "one arrangement gives the same three cuts as three separate calls" {
+    let shapes = [placed_data(box(2.0, 2.0, 2.0)), leaned(box(1.5, 2.5, 1.5), 0.8), moved(leaned(box(2.0, 2.0, 1.0), 0.5), 0.5, 0.3, 0.2)]
+    let all = all_booleans(shapes)
+    for i in 0..3u64 {
+        let one = boolean(shapes, i.to_i32())
+        assert all[i].trouble == 0 && one.trouble == 0 && one.again == 0
+        assert all[i].shape == one.shape && all[i].face == one.face && all[i].wrong == one.wrong
+        assert all[i].mesh.co == one.mesh.co && all[i].mesh.starts == one.mesh.starts && all[i].mesh.corners == one.mesh.corners
+        assert all[i].mesh.layers[0].data == one.mesh.layers[0].data
+    }
+}

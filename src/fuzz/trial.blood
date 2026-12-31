@@ -456,8 +456,9 @@ pub fn judge_bent(seed: u64) -> Verdict {
     let size = high.sub(low).length()
     let flat = Vec.new<Vec<u64>>()
     for s in shapes { flat.push(s.triangles()) }
+    let answers = flesh.all_booleans(shapes)
     for how in 0..3i32 {
-        let c = flesh.boolean(shapes, how)
+        let c = answers[how.to_u64()]
         if c.trouble > 0 || c.again > 0 { return Verdict { why: "trouble ${c.trouble}, again ${c.again}", how: how } }
         for t in c.mesh.twins() { if t == flesh.NONE { return Verdict { why: "open edge", how: how } } }
         let cuts = c.mesh.triangles()

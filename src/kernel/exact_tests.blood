@@ -70,3 +70,20 @@ test "a height worked out and a height given are the same height" {
     assert g.order(x, b, 1) == 0
     assert g.order(x, b, 0) == -1
 }
+
+test "a crossing shared by three sheets rounds once on the surface" {
+    let g = Exact.new(8)
+    let o = v3(0.0, 0.0, 0.0)
+    let a = g.given(o, v3(1.0, 2.0, 3.0))
+    let b = g.given(v3(4000000000001.0, 0.0, 0.0), v3(1.0, -1.0, 0.0))
+    let c = g.given(o, v3(0.0, 1.0, -1.0))
+    let i = g.meeting_within(a, b, c, CELL_WIDTH * 0.25)
+    assert g.spots[i].e > LOOSE && g.spots[i].big == NONE
+    assert g.meeting(b, c, a) == i
+    let near = g.whole(v3(3333333333334.0, -666666666667.0, -666666666667.0))
+    assert near != i && g.order(i, near, 0) > 0
+    g.refine(i)
+    assert g.spots[i].e <= LOOSE
+    assert g.spots[i].p.x == 20000000000005.0 / 6.0
+    assert g.spots[i].p.y == -4000000000001.0 / 6.0
+}

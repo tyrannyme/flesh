@@ -59,6 +59,22 @@ pub fn boolean(shapes: [Mesh], how: i32) -> Carved {
 
 /// Does it once. `care` is 0 at first, and higher after something went wrong.
 pub fn attempt(shapes: [Mesh], how: i32, care: u64) -> Carved {
+    let j = arrange(shapes, care)
+    let s = j.wind(shapes.len())
+    j.carve(s, shapes, how)
+}
+
+/// All three answers to the same arrangement, in the order union, difference, intersection.
+/// Like attempt, reports trouble on the first try.
+pub fn all_booleans(shapes: [Mesh]) -> Vec<Carved> {
+    let j = arrange(shapes, 0)
+    let s = j.wind(shapes.len())
+    let out = Vec.new<Carved>()
+    for how in 0..3i32 { out.push(j.carve(s, shapes, how)) }
+    out
+}
+
+priv fn arrange(shapes: [Mesh], care: u64) -> Job {
     let j = Job.new(shapes, care)
     j.close(shapes.len())
     if care > 0 { j.round.clear() }
@@ -68,7 +84,10 @@ pub fn attempt(shapes: [Mesh], how: i32, care: u64) -> Carved {
     j.settle()
     j.meet(pairs)
     j.pieces()
-    let s = j.wind(how, shapes.len())
+    j
+}
+
+priv fn Job.carve(mut j: Job, s: States, shapes: [Mesh], how: i32) -> Carved {
     let k = Skin.new(mut j, s, how)
     k.tidy()
     // A part can be thin once its straight edges are.
@@ -134,13 +153,6 @@ priv fn Job.folded(j: Job, f: u64) -> bool {
         ropes: [], tri: [], face: [], turned: [], normal: [], starts: [0], points: [], corner: [], part: [], vert: [], from: [], trouble: j.trouble,
     }
     while j.home.len() < j.g.spots.len() { j.home.push(NONE) }
-    for i in 0..j.g.spots.len() {
-        let p = if j.home[i] == NONE { j.g.spots[i].p } else { j.grid[j.home[i]] }
-        k.at.push(p)
-        // Two of these are half a step of a 32-bit float.
-        k.hair.push(near_enough(p) * 4.0)
-        k.old.push(j.home[i] != NONE)
-    }
     // What stays, which way out is, and which triangle it is a part of.
     let way = Vec.filled<i32>(count, 0i32)
     let tri = Vec.filled<u64>(count, NONE)
@@ -148,11 +160,12 @@ priv fn Job.folded(j: Job, f: u64) -> bool {
     let whole = Vec.filled<u64>(faces, 0u64)
     let size = Vec.filled<u64>(faces, 0u64)
     for t in j.tris { size[t.face] = size[t.face] + 1 }
+    let op = if how == UNION { 0u64 } else if how == DIFFERENCE { 1u64 } else { 2u64 }
     for p in 0..count {
         let front = s.at[p * 2]
         let back = s.at[p * 2 + 1]
-        if front == NONE || back == NONE || s.solid[front] == s.solid[back] { continue }
-        way[p] = if s.solid[back] { 1 } else { -1 }
+        if front == NONE || back == NONE || s.solid[front][op] == s.solid[back][op] { continue }
+        way[p] = if s.solid[back][op] { 1 } else { -1 }
         let fit = false
         for c in j.piece_covers[p]..j.piece_covers[p + 1] {
             let v = j.covers[c]
@@ -163,9 +176,12 @@ priv fn Job.folded(j: Job, f: u64) -> bool {
                 same[p] = v.sign == way[p]
             }
         }
-        if !j.tris[tri[p]].cut { whole[j.tris[tri[p]].face] = whole[j.tris[tri[p]].face] + 1 }
+        let t = j.tris[tri[p]]
+        // Reversing a polygon with five or more corners can change the diagonals chosen by Mesh.triangles.
+        // A quad starts at its old first corner and keeps the same diagonal either way.
+        if !t.cut && (same[p] || j.starts[t.face + 1] - j.starts[t.face] <= 4) { whole[t.face] = whole[t.face] + 1 }
     }
-    // A folded face stays one face only when nothing cut it.
+    // Keep a folded face whole only when its triangles will stay the same.
     let split = Vec.filled<bool>(faces, false)
     for f in 0..faces { if size[f] > 1 && whole[f] != size[f] { split[f] = j.folded(f) } }
     // Edges by their lower point.
@@ -211,6 +227,14 @@ priv fn Job.folded(j: Job, f: u64) -> bool {
         }
         next[e] = head[lo]
         head[lo] = e
+    }
+    for e in 0..n { if !gone[e] { j.g.refine(tail[e]) } }
+    for i in 0..j.g.spots.len() {
+        let p = if j.home[i] == NONE { j.g.spots[i].p } else { j.grid[j.home[i]] }
+        k.at.push(p)
+        // Two of these are half a step of a 32-bit float.
+        k.hair.push(near_enough(p) * 4.0)
+        k.old.push(j.home[i] != NONE)
     }
     let name = Vec.filled<u64>(count, NONE)
     for e in 0..n {
@@ -404,6 +428,10 @@ priv fn Skin.rename(mut k: Skin, mut up: Vec<u64>) {
             }
             if t <= 0.0 || t >= ll { continue }
             if w.sub(line.mul(t / ll)).length() > e { continue }
+            // At the scale of a hair each corner of a triangle can split the opposite side.
+            // Split only into shorter edges, or one round can recreate every edge twice.
+            let other = k.at[p].sub(b)
+            if w.dot(w) >= ll || other.dot(other) >= ll { continue }
             knots.push(Knot { lo: lo, hi: hi, p: p, far: t / ll })
         }
     }

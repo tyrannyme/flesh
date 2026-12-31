@@ -35,6 +35,9 @@ test "a few hundred random booleans" {
     }
 }
 
+test "three nearby corners cannot keep splitting one another's edges" { assert judge_bent(11368).why == "" }
+test "turning a bent cap inside out preserves its triangles" { assert judge_bent(29885).why == "" }
+
 test "faces that are not flat" {
     for seed in 0..60u64 {
         let v = judge_bent(seed)

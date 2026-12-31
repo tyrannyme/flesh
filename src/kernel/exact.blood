@@ -211,8 +211,10 @@ pub struct Exact {
 
 const TINY: f64 = 8.881784197001252e-16
 pub const GRID: f64 = 4398046511104.0
-/// A rounded place further off than this is worked out exactly.
+/// A rounded place further off than this is worked out exactly before it reaches the surface.
 const LOOSE: f64 = 0.25
+/// Cells are wide enough for a sheet crossing whose coordinates are still approximate.
+const CELL_WIDTH: f64 = 1024.0
 
 pub fn Exact.new(room: u64) -> Exact {
     let size = 64u64
@@ -285,10 +287,14 @@ priv fn round_off(f: Four) -> V3 { v3(ratio(f.x, f.w), ratio(f.y, f.w), ratio(f.
 /// A point rounded from its exact place.
 priv fn Exact.exactly(mut g: Exact, s: Spot) -> Spot {
     let f = g.work_out(s)
-    let p = round_off(f)
-    for k in 0..3u64 { if s.sure >> k & 1 == 1 { p = sets(p, k, s.p.on(k)) } }
     g.bigs.push(move f)
-    Spot { p: p, e: most(p) * TINY, big: g.bigs.len() - 1, ..s }
+    g.rounded(s, g.bigs.len() - 1)
+}
+
+priv fn Exact.rounded(g: Exact, s: Spot, b: u64) -> Spot {
+    let p = round_off(g.bigs[b])
+    for k in 0..3u64 { if s.sure >> k & 1 == 1 { p = sets(p, k, s.p.on(k)) } }
+    Spot { p: p, e: most(p) * TINY, big: b, ..s }
 }
 
 @overflow(wrap) @inline(always) priv fn cell(x: f64, y: f64, z: f64, size: u64) -> u64 {
@@ -315,15 +321,19 @@ priv fn Exact.same(mut g: Exact, a: u64, b: Spot, mut big: u64) -> bool {
 /// The number of this point: the one already at its place, or a new one.
 pub fn Exact.place(mut g: Exact, from: Spot) -> u64 {
     let s = if from.e > LOOSE { g.exactly(from) } else { from }
+    g.locate(s)
+}
+
+priv fn Exact.locate(mut g: Exact, s: Spot) -> u64 {
     let big = s.big
     let size = g.head.len()
     let r = s.e + g.slack
-    let x0 = std.f64.floor(s.p.x - r)
-    let y0 = std.f64.floor(s.p.y - r)
-    let z0 = std.f64.floor(s.p.z - r)
-    let x1 = std.f64.floor(s.p.x + r)
-    let y1 = std.f64.floor(s.p.y + r)
-    let z1 = std.f64.floor(s.p.z + r)
+    let x0 = std.f64.floor((s.p.x - r) / CELL_WIDTH)
+    let y0 = std.f64.floor((s.p.y - r) / CELL_WIDTH)
+    let z0 = std.f64.floor((s.p.z - r) / CELL_WIDTH)
+    let x1 = std.f64.floor((s.p.x + r) / CELL_WIDTH)
+    let y1 = std.f64.floor((s.p.y + r) / CELL_WIDTH)
+    let z1 = std.f64.floor((s.p.z + r) / CELL_WIDTH)
     let x = x0
     while x <= x1 {
         let y = y0
@@ -346,7 +356,7 @@ pub fn Exact.place(mut g: Exact, from: Spot) -> u64 {
     g.spots.push(Spot { big: big, ..s })
     g.next.push(NONE)
     if at >= size { g.spread() } else {
-        let c = cell(std.f64.floor(s.p.x), std.f64.floor(s.p.y), std.f64.floor(s.p.z), size)
+        let c = cell(std.f64.floor(s.p.x / CELL_WIDTH), std.f64.floor(s.p.y / CELL_WIDTH), std.f64.floor(s.p.z / CELL_WIDTH), size)
         g.next[at] = g.head[c]
         g.head[c] = at
     }
@@ -358,7 +368,7 @@ priv fn Exact.spread(mut g: Exact) {
     g.head = Vec.filled<u64>(size, NONE)
     for i in 0..g.spots.len() {
         let p = g.spots[i].p
-        let c = cell(std.f64.floor(p.x), std.f64.floor(p.y), std.f64.floor(p.z), size)
+        let c = cell(std.f64.floor(p.x / CELL_WIDTH), std.f64.floor(p.y / CELL_WIDTH), std.f64.floor(p.z / CELL_WIDTH), size)
         g.next[i] = g.head[c]
         g.head[c] = i
     }
@@ -393,8 +403,14 @@ pub fn Exact.crossing(mut g: Exact, a: u64, b: u64, q: u64) -> u64 {
     g.place(raw)
 }
 
-/// Where three planes meet. `near` is about where, to keep the numbers small.
+/// Where three planes meet.
 pub fn Exact.meeting(mut g: Exact, a: u64, b: u64, c: u64) -> u64 {
+    g.meeting_within(a, b, c, LOOSE)
+}
+
+/// On a sheet, keep the error bound for exact comparisons and postpone rounding until
+/// we know which points are on the surface. Most crossings are buried inside the solid.
+fn Exact.meeting_within(mut g: Exact, a: u64, b: u64, c: u64, limit: f64) -> u64 {
     let s = Spot { p: v3(0.0, 0.0, 0.0), e: 1.0, sure: 0, kind: MEET, a: a, b: b, c: c, big: NONE }
     let q = g.flats[a]
     let r = g.flats[b]
@@ -429,9 +445,17 @@ pub fn Exact.meeting(mut g: Exact, a: u64, b: u64, c: u64) -> u64 {
         let p = q.o.add(d)
         let e = 2.0 * (etop + most(d) * edge) / (det.abs() - edge) + 2.0 * q.oe + 2.0 * TINY * (most(p) + most(d))
         for k in 0..3u64 { if s.sure >> k & 1 == 1 { p = sets(p, k, s.p.on(k)) } }
-        if e <= LOOSE { return g.place(Spot { p: p, e: e, ..s }) }
+        if e <= limit { return g.locate(Spot { p: p, e: e, ..s }) }
     }
     g.place(s)
+}
+
+/// Refine a surface point after the last lookup in the grid.
+fn Exact.refine(mut g: Exact, i: u64) {
+    let s = g.spots[i]
+    if s.e <= LOOSE { return }
+    let b = g.big_spot(i)
+    g.spots[i] = g.rounded(s, b)
 }
 
 /// A point strictly between three others.
