@@ -126,3 +126,15 @@ test("a rigid assembly takes its fasteners along, unless the script says otherwi
   assert.equal(height(), 0);
   assert.equal(height({ arm: "Grab" }), 1);
 });
+
+test("a broad head follows the last bone above a short sloping neck", () => {
+  const head = ball(0.27, 32).scale(1, 1.1, 1).at(0, 0.66, 0.44);
+  const old = model(glb("panda", [{ name: "head", shape: head, parts: [] }]).bytes);
+  const motion = moving(old, { bones: {
+    neck: { from: [0, 0.48, 0.24], to: [0, 0.61, 0.39] },
+    skull: { on: "neck", to: [0, 0.67, 0.6] },
+  }, clips: { lift: { skull: { 0: {}, 1: { move: [0, 0.1, 0] } } } } });
+  const end = motion.at("lift", 1)[0]!.shape!.points;
+  const tips = old.head!.points.flatMap(([, y], i) => y > 0.91 ? [end[i]![1] - y] : []);
+  assert.ok(tips.length && Math.min(...tips) > 0.08);
+});

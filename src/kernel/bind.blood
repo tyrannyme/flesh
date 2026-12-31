@@ -78,6 +78,14 @@ priv fn through_piece(low: V3, high: V3, a: V3, b: V3) -> bool {
     let tri = m.triangles()
     let boxes = tri_boxes(m, tri)
     let found = Vec.new<u64>()
+    // Beyond the joint, distance to the end of a short bone changes little across a broad
+    // surface. Count travel past that end when a child continues from it. A large ear should
+    // move with the head, though the neck ends almost as close to its tip.
+    let onward = Vec.filled<bool>(count, false)
+    for k in 0..count {
+        let b = on[k]
+        if b < count && ends[2*b + 1].sub(ends[2*k]).length() < size * 1.0e-5 { onward[b] = true }
+    }
     let normal = Vec.filled<V3>(n, v3(0.0, 0.0, 0.0))
     for f in 0..m.faces() {
         let area = m.area2(f)
@@ -101,6 +109,11 @@ priv fn through_piece(low: V3, high: V3, a: V3, b: V3) -> bool {
                 // Pull in the ends a little. Otherwise a joint gets an exact tie over a whole wedge.
                 let d = off_axis(p, ends[2*k], ends[2*k + 1], 0.09)
                 score[k] = d.length()
+                if onward[k] {
+                    let axis = ends[2*k + 1].sub(ends[2*k])
+                    let past = p.sub(ends[2*k + 1]).dot(axis) / greater(axis.length(), 1.0e-20)
+                    score[k] = score[k] + 1.35 * greater(0.0, past)
+                }
                 if b == NONE || score[k] < score[b] { b = k }
             }
             // The ray toward the bone must start inward and stay inside this sheet. A second
