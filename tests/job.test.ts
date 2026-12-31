@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { png } from "../src/ts/png.ts";
+import { radio } from "./radio.ts";
 
 type Answer = { glb?: string; report?: { notes: string[] }; printed: string; modules: string[]; wrong?: string };
 
@@ -46,6 +47,19 @@ export default { body: crate(1).up(0.5).color(palette.Reed), lid: crate(0.4).up(
   const asked = run({ model: made.glb!, script: `import model, { parts } from "model";\nconsole.log(Object.keys(model), model.lid);\nconsole.log(parts[0].closed);` });
   assert.equal(asked.printed, "[ 'body', 'lid' ] Shape { size: [0.4, 0.4, 0.4], low: [-0.2, 0.99, -0.2], high: [0.2, 1.39, 0.2] }\ntrue");
   assert.equal(asked.glb, undefined);
+});
+
+test("a job can measure a model sheet from the pack", () => {
+  const made = run({
+    picture: radio(),
+    script: `import { sheet, box } from "flesh";
+import { references } from "pack";
+const plan = sheet(references.sheet.png, 1.5);
+console.log(plan.front.color(0.75, 0));
+export default box(1, 1, 1).up(0.5);`,
+  });
+  assert.equal(made.wrong, undefined);
+  assert.equal(made.printed, "#27202d");
 });
 
 test("a mistake names its line, in the script and in the module, and says what to write", () => {

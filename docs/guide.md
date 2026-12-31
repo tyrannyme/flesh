@@ -424,6 +424,8 @@ Set `hard: true` on the image for square pixels. Leave out `finish` to keep the 
 
 ### A model sheet
 
+In a job, `import { references } from "pack"` and use `sheet(references.radio.png, 0.3)` for a picture named radio.
+
 Draw the front, side and back in that order on a transparent or plain ground. Leave the top left pixel clear of the drawing.
 Here a radio stands 0.3 metres tall, with a box above two feet.
 

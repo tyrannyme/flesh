@@ -53,12 +53,14 @@ export class Wrong extends Error {
 class Picture {
   readonly width: number;
   readonly height: number;
+  readonly png: Uint8Array;
   #rgba: Uint8Array;
   constructor(file: Uint8Array) {
     const { width, height, rgba } = unpng(file);
     this.width = width;
     this.height = height;
     this.#rgba = rgba;
+    this.png = new Uint8Array(file);
   }
   /** The colour at a place, from 0, 0 at the bottom left to 1, 1 at the top right. Nothing where the picture is clear. */
   at(across: number, up: number): string | undefined {
