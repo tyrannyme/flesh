@@ -361,3 +361,11 @@ test("an emptied group leaves no socket behind when its part moves away", () => 
   const robot = moving({ trunk: box(0.3, 0.5, 0.2).up(1.1).follow("Chest"), socket_hat: socket([0, 1.7, 0]).follow("Head") }, { bones: person(1.7), clips: { nod: { Head: { 0: {}, 1: { turn: [9, 0, 0] } } } } });
   assert.deepEqual(sockets(read(glb("robot", robot.parts, robot).bytes)).map((s) => s.name), ["socket_hat"]);
 });
+
+test("a word given the wrong thing says what it takes", () => {
+  const any = (shape: Shape) => shape as unknown as Record<string, (...given: unknown[]) => unknown>;
+  assert.throws(() => any(box(1, 1, 1)).glow!(2), /glow: give a colour/);
+  assert.throws(() => any(box(1, 1, 1)).morph!("wide"), /morph: give a name and a function/);
+  assert.throws(() => any(box(1, 1, 1)).paintFaces!("#fff"), /paintFaces: give a function/);
+  assert.throws(() => any(box(1, 1, 1)).down!(), /down/);
+});

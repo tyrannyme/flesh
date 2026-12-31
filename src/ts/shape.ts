@@ -447,6 +447,7 @@ export class Shape {
   /** Another form it can take on, by name, for a clip to turn on and off: `face.morph("blink", (p) => [p[0], p[1] * 0.2, p[2]])`.
    * `f` says where each point goes, or is the same shape, built from the same pieces but placed or bent in another way. */
   morph(name: string, f: ((p: Point) => Point) | Shape): Shape {
+    if (typeof name !== "string" || (!(f instanceof Shape) && typeof f !== "function")) throw new Error('morph: give a name and a function or another shape, as in .morph("wider", ([x,y,z]) => [2*x,y,z]).');
     if (["move", "turn", "scale", "loop", "ease"].includes(name)) throw new Error(`morph: "${name}" means something else in a clip. Give the morph another name.`);
     const id = layerOf("morph", name);
     const data = new Float64Array(this.mesh.co.length);
@@ -470,11 +471,11 @@ export class Shape {
     return new Shape({ ...this.mesh, co }, [ox + x, oy + y, oz + z]);
   }
   up = (m: number) => this.at(0, m, 0);
-  down = (m: number) => this.at(0, -m, 0);
+  down = (m: number) => this.at(0, -need("down", "m", m), 0);
   right = (m: number) => this.at(m, 0, 0);
-  left = (m: number) => this.at(-m, 0, 0);
+  left = (m: number) => this.at(-need("left", "m", m), 0, 0);
   front = (m: number) => this.at(0, 0, m);
-  back = (m: number) => this.at(0, 0, -m);
+  back = (m: number) => this.at(0, 0, -need("back", "m", m));
 
   /** Stands it on the ground. */
   stand = () => this.up(-this.bounds.low[1]);
@@ -520,6 +521,7 @@ export class Shape {
   near(p: Point | Flat, out?: number): Point;
   near(p: readonly (Point | Flat)[], out?: number): Point[];
   near(p: Point | Flat | readonly (Point | Flat)[], out = 0): Point | Point[] {
+    if (!Array.isArray(p as unknown)) throw new Error("near: give [x, y], [x, y, z] or a list of those points.");
     need("near", "out", out);
     return typeof p[0] === "number" ? this.#found("near", [p as Point], out)[0]! : this.#found("near", p as Point[], out);
   }
@@ -560,7 +562,7 @@ export class Shape {
   /** Turns it on the spot, counter-clockwise from above. */
   spin = (degrees: number) => this.turn("y", degrees);
   /** Leans the top to the right. */
-  lean = (degrees: number) => this.turn("z", -degrees);
+  lean = (degrees: number) => this.turn("z", -need("lean", "degrees", degrees));
 
   scale(x: number, y = x, z = x): Shape {
     need("scale", "x", x), need("scale", "y", y), need("scale", "z", z);
@@ -570,6 +572,8 @@ export class Shape {
 
   /** Three rows of a matrix. One that mirrors also turns the faces, so they still look out. */
   matrix(m: readonly number[]): Shape {
+    if (!m || m.length < 12 || !Number.isInteger(m.length)) throw new Error("matrix: give three rows of four numbers in one list.");
+    for (let i = 0; i < 12; i++) need("matrix", "entry " + (i + 1), m[i]!);
     const { co } = this.mesh;
     const next = new Float64Array(co.length);
     const to = (x: number, y: number, z: number, r: number) => m[r * 4]! * x + m[r * 4 + 1]! * y + m[r * 4 + 2]! * z + m[r * 4 + 3]!;
@@ -591,6 +595,7 @@ export class Shape {
     return join(this, this.flip(axis));
   }
   flip(axis: "x" | "y" | "z" = "x"): Shape {
+    if (axis !== "x" && axis !== "y" && axis !== "z") throw new Error('flip and mirror take an axis, "x", "y" or "z".');
     const other = this.scale(axis === "x" ? -1 : 1, axis === "y" ? -1 : 1, axis === "z" ? -1 : 1);
     // An eye still looks to the left with its lookLeft.
     const swap = ({ x: ["lookLeft", "lookRight"], y: ["lookUp", "lookDown"], z: [] } as const)[axis] as readonly string[];
@@ -622,6 +627,8 @@ export class Shape {
   }
   /** Four of it, at the corners of a rectangle this wide and deep. Each is a mirror image, so a lean goes outward. */
   corners(width: number, depth: number): Shape {
+    need("corners", "width", width);
+    need("corners", "depth", depth);
     return this.at(width / 2, 0, depth / 2).mirror("x").mirror("z");
   }
 
@@ -768,6 +775,7 @@ export class Shape {
 
   /** Narrows toward the top, to `top` of its width there. */
   taper(top: number): Shape {
+    need("taper", "top", top);
     const { low } = this.bounds;
     const tall = this.size[1] || 1;
     const [mx, , mz] = this.middle;
@@ -778,6 +786,7 @@ export class Shape {
   }
   /** Turns the top this many degrees against the bottom. Needs rings along its height to bend at. */
   twist(degrees: number): Shape {
+    need("twist", "degrees", degrees);
     const { low } = this.bounds;
     const tall = this.size[1] || 1;
     return this.move(([x, y, z]) => {
@@ -879,6 +888,7 @@ export class Shape {
   }
   /** One colour, or a fade from the bottom to the top through several. */
   color(...colors: [Color, ...Color[]]): Shape {
+    if (!colors.length) throw new Error('color: give a colour, as in .color("#ffdf9a").');
     if (this.mesh.starts.length > 1 && this.#made(0).shaded) throw new Error("color: this has its picture already, painted or finished, and a colour would only darken that. Colour it first, then paint it, and finish it last.");
     const stops = colors.map(linear);
     if (stops.length === 1) return this.#paint(() => stops[0]!);
@@ -961,6 +971,7 @@ export class Shape {
   /** A colour chosen for each corner point, blending between them. With `size`, one for each pixel of a picture that many pixels
    * wide, laid over the whole shape: then `here` also tells where its edges and hollows are. Return nothing to leave the colour. */
   paint(f: (p: Point, here: Here) => Ink, size?: number | { size: number; reach?: number; hard?: boolean }): Shape {
+    if (typeof f !== "function") throw new Error('paint: give a function that colours a point, as in .paint(([,y]) => y > 0 ? "#fff" : "#222").');
     if (size !== undefined) return this.#picture(f, typeof size === "number" ? { size } : size);
     // Corner points hold a colour. More than that needs a picture, and so does asking what a corner can't tell.
     let more = false;
@@ -1274,6 +1285,7 @@ export class Shape {
 
   /** A colour chosen for each whole face, from its middle and the way it looks. Return nothing to leave the colour there. */
   paintFaces(f: (middle: Point, face: { normal: Point }) => Color | undefined | void): Shape {
+    if (typeof f !== "function") throw new Error('paintFaces: give a function that colours a face, as in .paintFaces((_, {normal}) => normal[1] > 0 ? "#fff" : "#222").');
     const picked: (readonly number[] | undefined)[] = [];
     this.#eachFace((k, middle, normal) => {
       const color = f(middle, { normal });
@@ -1348,7 +1360,10 @@ export class Shape {
   }
 
   /** Gives what it is made of a name, so a game can find it. */
-  named = (material: string) => this.#material({ name: material });
+  named = (material: string) => {
+    if (typeof material !== "string") throw new Error('named: give a material name, as in .named("Brass").');
+    return this.#material({ name: material });
+  };
   /** 0 is a mirror and 1 is chalk. Shapes start at 0.6. */
   rough = (amount: number) => this.#material({ rough: share("rough", "amount", amount) });
   /** Metal, brushed or cast. Each word like this says how rough it is, too, and `finish` gives it grain. */
@@ -1374,6 +1389,7 @@ export class Shape {
   #is = (kind: Kind, rough: number, wood?: Material["wood"]) => this.#material({ kind, wood, metal: 0, rough: share(kind, "rough", rough) });
   /** Gives off light. Strength 1 shows the colour as it is. Past 2 it burns out to white, unless the game darkens the scene. A list of colours fades from the bottom to the top. */
   glow(color: Color | readonly Color[], strength = 1): Shape {
+    if (typeof color !== "string" && !Array.isArray(color)) throw new Error('glow: give a colour or a list of colours, then an optional strength. Try .glow("#ffdf9a", 2).');
     need("glow", "strength", strength, 0);
     if (typeof color === "string" || typeof color[0] === "number") {
       const [r, g, b] = linear(color as Color);
@@ -1407,6 +1423,7 @@ export class Shape {
 
   /** Shades edges as smooth when they turn by less than `degrees`. Shapes start at 40; 180 rounds everything. */
   smooth(degrees = 180): Shape {
+    need("smooth", "degrees", degrees);
     return this.#layer({ id: CREASE, on: 1, width: 1, mixes: false, data: new Float64Array(this.mesh.starts.length - 1).fill(degrees) });
   }
   /** Let broad faces guide the light across smaller ones. Choose the smooth edges first. */
