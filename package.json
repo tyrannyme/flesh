@@ -6,7 +6,10 @@
   "repository": "github:tyrannyme/flesh",
   "private": true,
   "type": "module",
-  "exports": "./src/ts/index.ts",
+  "exports": {
+    ".": "./src/ts/index.ts",
+    "./fbx": "./src/ts/fbx.ts"
+  },
   "bin": {
     "flesh": "./src/ts/main.ts"
   },
