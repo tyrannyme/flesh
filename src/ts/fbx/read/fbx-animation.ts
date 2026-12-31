@@ -13,7 +13,7 @@ type Track = {
   add?: boolean;
   multiply?: boolean;
 };
-type Take = { name: string; start: number; stop: number; tracks: Map<FbxObject, Track[]> };
+type Take = { name: string; loop: boolean; start: number; stop: number; tracks: Map<FbxObject, Track[]> };
 const large = "Too many FBX animation keys. Export shorter takes.";
 function takes(scene: Fbx, shapes: Map<FbxObject, Shape[]>, leftOut: Set<string>) {
   const ticks = ticksPerSecond(scene.root);
@@ -23,9 +23,9 @@ function takes(scene: Fbx, shapes: Map<FbxObject, Shape[]>, leftOut: Set<string>
     work += n;
     check(work <= 2000000, large);
   };
-  function take(name: string, start: number, stop: number) {
+  function take(name: string, start: number, stop: number, loop = false) {
     const tracks = new Map<FbxObject, Track[]>();
-    output.push({ name, start: start / ticks, stop: stop / ticks, tracks });
+    output.push({ name, loop, start: start / ticks, stop: stop / ticks, tracks });
     return (m: FbxObject, track: Track) => {
       spend(track.curve.list.length);
       if (!tracks.has(m)) tracks.set(m, []);
@@ -75,7 +75,7 @@ function takes(scene: Fbx, shapes: Map<FbxObject, Shape[]>, leftOut: Set<string>
     return curves.get(c);
   }
   for (const stack of stacks) {
-    const add = take(stack.name, stack.number("LocalStart"), stack.number("LocalStop"));
+    const add = take(stack.name, stack.number("LocalStart"), stack.number("LocalStop"), stack.number("loop") === 1);
     const layers = stack.connected("AnimationLayer");
     for (const [i, layer] of layers.entries()) {
       if (layer.number("Mute")) continue;
@@ -291,7 +291,7 @@ export function animations(
       write(nodes.get(model)!, "weights", times, weights);
     }
     if (channels.length) {
-      glb.animations.push({ name: take.name, channels, samplers });
+      glb.animations.push({ name: take.name, channels, samplers, ...(take.loop && { extras: { loop: true } }) });
       clips.push(take.name);
     }
   }
