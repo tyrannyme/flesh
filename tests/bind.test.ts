@@ -138,3 +138,17 @@ test("a broad head follows the last bone above a short sloping neck", () => {
   const tips = old.head!.points.flatMap(([, y], i) => y > 0.91 ? [end[i]![1] - y] : []);
   assert.ok(tips.length && Math.min(...tips) > 0.08);
 });
+
+test("a rigid panel can reach another bone without bending towards it", () => {
+  const panel = box(1, 0.05, 0.2);
+  const parts = model(glb("panel", [{ name: "panel", shape: panel, parts: [] }]).bytes);
+  const bones = {
+    hinge: { from: [0, -0.03, 0], to: [0, 0.03, 0] },
+    left: { from: [-0.5, 0.04, 0], to: [-0.5, 0.12, 0] },
+    right: { from: [0.5, 0.04, 0], to: [0.5, 0.12, 0] },
+  } as const;
+  const motion = moving(parts, { bones, clips: { slide: { hinge: { 0: {}, 1: { move: [0, 1, 0] } } } } });
+  const end = motion.at("slide", 1)[0]!.shape!;
+  assert.ok(end.bounds.low[1] > 0.97);
+  assert.throws(() => moving(parts, { bones: { hinge: bones.hinge, left: bones.left } }), /away from every bone/);
+});

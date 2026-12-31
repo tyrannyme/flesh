@@ -200,6 +200,14 @@ priv fn through_piece(low: V3, high: V3, a: V3, b: V3) -> bool {
             heat[b] = -heat[b]
         }
         for k in 0..count { out.f.push(greater(0.0, -heat[v * count + k]) / sum) }
+        // A broad piece may ride on one hinge yet reach a second bone. The distance
+        // used for refusal is to the nearest bone, not necessarily the one pulling it.
+        if far[v] > 0.4 * size {
+            for k in 0..count {
+                let d = off_axis(m.at(v), ends[2*k], ends[2*k + 1], 0.0)
+                far[v] = lesser(far[v], d.length())
+            }
+        }
     }
     out.f.append_copy(far)
 }
