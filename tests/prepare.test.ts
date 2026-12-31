@@ -54,6 +54,7 @@ test("one decoder call for a shared image, then the same colours and alpha in pi
       return { width: 2, height: 1, pixels };
     } });
     assert.equal(calls, 1);
+    assert.equal(model(file, { decode: () => ({ width: 2, height: 1, pixels }) }).flag!.measure().faces, 2);
     assert.deepEqual(file, copy);
     assert.equal(prepareGlb(ready), ready);
     const { json, bytes } = surfaces(ready);

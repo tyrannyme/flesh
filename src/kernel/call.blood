@@ -138,6 +138,10 @@ const MODEL_SHEET: i32 = 85
 const SHEET_SPANS: i32 = 86
 const SHEET_FIT: i32 = 87
 const PAINT_EDGES: i32 = 88
+const FACE_GROUPS: i32 = 89
+const FACE_CENTERS: i32 = 90
+const SECTION: i32 = 91
+const WELD: i32 = 93
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -244,6 +248,21 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let exact = r.int() != 0
             let m = r.mesh()
             pack(m, grid, exact, mut out)
+        }
+        WELD => weld_positions(r.mesh(), mut out)
+        SECTION => section(mut r, mut out)
+        FACE_GROUPS => {
+            let m = r.mesh()
+            let roots = m.pieces_of(m.places())
+            for f in 0..m.faces() { out.i.push(roots[m.corners[m.starts[f]]].to_i32()) }
+        }
+        FACE_CENTERS => {
+            let m = r.mesh()
+            for f in 0..m.faces() {
+                let p = v3(0.0, 0.0, 0.0)
+                for c in m.starts[f]..m.starts[f + 1] { p = p.add(m.corner(c)) }
+                out.point(p.mul(1.0 / (m.starts[f + 1] - m.starts[f]).to_f64()))
+            }
         }
         MEASURE => {
             let m = r.mesh()

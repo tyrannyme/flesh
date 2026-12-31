@@ -1,12 +1,12 @@
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { format, inspect } from "node:util";
 import { check, sunkOf, sockets, flat, metres, strays, type Report } from "./check.ts";
-import { glb, type Part } from "./glb.ts";
+import { glb, revised, type Part } from "./glb.ts";
 import { explain } from "./help.ts";
-import { model as shapesOf, namedShapes } from "./model.ts";
+import { editable } from "./model.ts";
 import { Moving } from "./motion.ts";
 import { unpng } from "./png.ts";
-import { open, read } from "./read.ts";
+import { open, opened, read } from "./read.ts";
 import { steady } from "./run.ts";
 import { partsOf } from "./script.ts";
 import { Shape } from "./shape.ts";
@@ -29,6 +29,8 @@ export interface Job {
   model?: Uint8Array;
   /** A finished GLB to change, in the place of `model`. Import its shapes from "model" and export moving(model, { parts, clips }) to keep its movement. */
   change?: Uint8Array;
+  /** Original compressed views kept in change alongside PNG copies made by the host. */
+  originalImages?: { image: number; bufferView: number; mimeType: "image/jpeg" | "image/webp" }[];
 }
 
 export interface Done {
@@ -176,12 +178,46 @@ function asked(file: Uint8Array, change = false): Record<string, unknown> {
   const bones = skeletons.flatMap((s) => s.bones);
   const long = (c: (typeof clips)[number]) => Math.max(0, ...c.tracks.map((t) => t.times[t.times.length - 1] ?? 0));
   return {
-    default: change ? shapesOf(file) : namedShapes(parts, true).parts,
+    default: editable(file, {}, !change),
     parts: check(parts).parts,
     clips: clips.map((c) => ({ name: c.name, loop: c.loop, ...(c.speed !== undefined && { speed: c.speed }), ...(c.layer !== undefined && { layer: c.layer }), seconds: +long(c).toFixed(4), moves: [...new Set(c.tracks.map((t) => t.part))] })),
     bones,
     sockets: sockets(tree, bones),
   };
+}
+
+// A material may have moved to a new slot. Match the actual PNG bytes, never its name alone.
+function restorePictures(input: Uint8Array, result: Uint8Array, originals: NonNullable<Job["originalImages"]>) {
+  const before = opened(input);
+  const { json, data, view } = opened(result);
+  const chunks = [data];
+  let size = data.length;
+  const pictures = originals.map(({ image, bufferView, mimeType }) => ({
+    png: before.view(before.json.images[image].bufferView).bytes,
+    name: before.json.images[image].name, bytes: before.view(bufferView).bytes, mimeType,
+  }));
+  for (const [index, image] of (json.images ?? []).entries()) {
+    if (image.mimeType !== "image/png" || image.bufferView === undefined) continue;
+    const png = view(image.bufferView).bytes;
+    const matches = pictures.filter((p) => p.png.length === png.length && p.png.every((b, i) => b === png[i]));
+    const old = matches.find((p) => p.name === image.name) ?? matches[0];
+    if (!old) continue;
+    image.bufferView = json.bufferViews.push({ buffer: 0, byteOffset: size, byteLength: old.bytes.length }) - 1;
+    image.mimeType = old.mimeType;
+    const pad = new Uint8Array(-old.bytes.length & 3);
+    chunks.push(old.bytes, pad);
+    size += old.bytes.length + pad.length;
+    if (old.mimeType === "image/webp") {
+      for (const texture of json.textures ?? []) if (texture.source === index) {
+        (texture.extensions ??= {}).EXT_texture_webp = { source: index };
+        delete texture.source;
+      }
+      for (const list of ["extensionsUsed", "extensionsRequired"])
+        if (!(json[list] ??= []).includes("EXT_texture_webp")) json[list].push("EXT_texture_webp");
+    }
+  }
+  json.buffers[0].byteLength = size;
+  return revised(json, chunks, size);
 }
 
 /** What the old model had that the new one lost: clips, sockets, a skeleton. A script can also choose to export just the shapes. */
@@ -248,7 +284,9 @@ export async function job(what: Job): Promise<Done> {
   shut();
   for (const say of ["log", "info", "warn", "error", "debug", "dir", "table", "trace"] as const) console[say] = print;
   try {
-    const { default: made, sunk } = (await import(`${own}script.ts`)) as { default?: unknown; sunk?: unknown };
+    const result = (await import(`${own}script.ts`)) as { default?: unknown; sunk?: unknown };
+    if (model && Object.keys(result).length) throw new Error("A question about a model cannot export anything. Print the answer with console.log or use a change to export a model.");
+    const { default: made, sunk } = result;
     const answer = { printed: printed(), modules: [...used].sort() };
     if (model) return answer;
     const parts: Part[] = partsOf(made, what.name);
@@ -257,7 +295,7 @@ export async function job(what: Job): Promise<Done> {
     if (made instanceof Moving) report.notes.push(...made.meant.map((m) => `Unnatural on purpose: ${m}`), ...made.notes, ...strays(made));
     if (change) report.notes.push(...lost(change, bytes));
     const vox = voxFile(flat(parts), report.notes);
-    return { ...answer, glb: bytes, ...(vox && { vox }), report };
+    return { ...answer, glb: change && what.originalImages?.length ? restorePictures(change, bytes, what.originalImages) : bytes, ...(vox && { vox }), report };
   } catch (thrown) {
     const error = thrown instanceof Error ? thrown : new Error(`The script threw ${format(thrown)}.`);
     throw new Wrong(wrong(error, what), printed());

@@ -1,0 +1,220 @@
+namespace flesh
+
+// A disc cuts one closed contour. Flood along the uncut edges, so another arm behind
+// the disc stays on the body. Coincident points agree on sides, never on attributes.
+priv fn section_sides(m: Mesh, at: V3, radius: f64, d: [f64], ends: [(u64, u64)]) -> Vec<bool> {
+    let parent = m.places()
+    let seed = NONE
+    for (a, b) in ends {
+        if (d[a] > 0.0) != (d[b] > 0.0) {
+            let p = m.at(a).sub(at).add(m.at(b).sub(m.at(a)).mul(d[a] / (d[a] - d[b])))
+            if p.length() <= radius {
+                seed = if d[a] > 0.0 { a } else { b }
+                continue
+            }
+        }
+        let i = first_place(mut parent, a)
+        let j = first_place(mut parent, b)
+        if i != j { parent[std.num.max(i, j)] = std.num.min(i, j) }
+    }
+    if seed == NONE { return [] }
+    let root = first_place(mut parent, seed)
+    let side = [first_place(mut parent, v) == root for v in 0..m.verts()]
+    // The disc must go right through the limb, with no second rim or path around it.
+    for (a, b) in ends {
+        if (d[a] > 0.0) == (d[b] > 0.0) { continue }
+        let p = m.at(a).sub(at).add(m.at(b).sub(m.at(a)).mul(d[a] / (d[a] - d[b])))
+        if p.length() <= radius && (side[a] == side[b] || side[a] != (d[a] > 0.0)) { return [] }
+    }
+    move side
+}
+
+@derive(Copy)
+struct SectionSample { a: u64, b: u64, t: f64 }
+
+priv fn section_row(l: Layer, s: SectionSample, mut data: Vec<f64>) {
+    for k in 0..l.width {
+        let a = l.data[s.a * l.width + k]
+        let b = l.data[s.b * l.width + k]
+        data.push(if s.t == 0.0 { a } else if s.t == 1.0 { b } else if l.mixes { a + s.t * (b - a) } else if s.t < 0.5 { a } else { b })
+    }
+}
+
+// Sutherland and Hodgman clipping, one plane. Store an edge point once per original edge,
+// but interpolate the two sides of its texture seam from their own corners.
+priv fn section_half(m: Mesh, edge: [u64], n: u64, d: [f64], side: [bool], take: bool, normal: V3, plane: f64, cap: i32) -> Option<Mesh> {
+    let made = Mesh.empty()
+    let index = Vec.filled<u64>(m.verts() + n, NONE)
+    let vertices = Vec.new<SectionSample>()
+    let corners = Vec.new<SectionSample>()
+    let faces = Vec.new<u64>()
+    for f in 0..m.faces() {
+        let start = made.corners.len()
+        let first = f * 3
+        let across = false
+        for c in first..(first + 3) {
+            if side[m.corners[c]] { across = true }
+        }
+        for c in first..(first + 3) {
+            let next = first + (c + 1 - first) % 3
+            let (a, b) = (m.corners[c], m.corners[next])
+            if side[a] == take || (take && across && d[a] == 0.0) {
+                if index[a] == NONE {
+                    index[a] = made.vert(m.at(a))
+                    vertices.push(SectionSample { a: a, b: a, t: 0.0 })
+                }
+                made.corners.push(index[a])
+                corners.push(SectionSample { a: c, b: c, t: 0.0 })
+            }
+            if side[a] == side[b] { continue }
+            // Points on the plane belong to the negative side. Reuse them on the positive side.
+            if d[a] == 0.0 || d[b] == 0.0 { continue }
+            let (u, v) = if d[a] < d[b] { (a, b) } else { (b, a) }
+            let t = d[u] / (d[u] - d[v])
+            let key = m.verts() + edge[c]
+            if index[key] == NONE {
+                let p = m.at(u).add(m.at(v).sub(m.at(u)).mul(t))
+                // Axis-aligned mirror seams must land exactly on their plane.
+                index[key] = made.vert(if cap < 0 { p.sub(normal.mul(p.dot(normal) - plane)) } else { p })
+                vertices.push(SectionSample { a: u, b: v, t: t })
+            }
+            made.corners.push(index[key])
+            corners.push(SectionSample { a: c, b: next, t: if a == u { t } else { 1.0 - t } })
+        }
+        if made.corners.len() - start < 3 {
+            made.corners.truncate(start)
+            corners.truncate(start)
+            continue
+        }
+        made.starts.push(made.corners.len())
+        faces.push(f)
+    }
+    if made.faces() == 0 { return .None }
+    if cap >= 0 {
+        // A guide can run along a ring of original edges. Only exposed edges belong to the cap.
+        let exposed = made.twins()
+        let rim = {
+            let border = Vec.new<(u64, u64)>()
+            for f in 0..made.faces() {
+                let (a, b) = (made.starts[f], made.starts[f + 1])
+                for c in a..b {
+                    if exposed[c] != NONE { continue }
+                    let (u, v) = (made.corners[c], made.corners[if c + 1 == b { a } else { c + 1 }])
+                    let (s, t) = (vertices[u], vertices[v])
+                    if (s.a != s.b || d[s.a] == 0.0) && (t.a != t.b || d[t.a] == 0.0) { border.push((v, u)) }
+                }
+            }
+            move border
+        }
+        if rim.len() < 3 { return .None }
+        // Join opposite seam copies only to walk the cut. Reject forks, gaps and nested contours.
+        let place = made.places()
+        let next = Vec.filled<u64>(made.verts(), NONE)
+        for (a, b) in rim {
+            if next[place[a]] != NONE { return .None }
+            next[place[a]] = b
+        }
+        let v = rim[0].0
+        let line = Vec.new<f64>()
+        let x = normal.square()
+        let y = normal.cross(x)
+        let loop_ = Vec.new<u64>()
+        while v != NONE && loop_.len() < rim.len() {
+            let p = made.at(v)
+            line.push(p.dot(x))
+            line.push(p.dot(y))
+            loop_.push(v)
+            let here = place[v]
+            v = next[here]
+            next[here] = NONE
+        }
+        if v == NONE || place[v] != place[loop_[0]] || loop_.len() != rim.len() || self_crossing(line) is .Some(_) { return .None }
+        let lid = Mesh.empty()
+        for a in loop_ { lid.vert(made.at(a)) }
+        lid.face([i for i in 0..loop_.len()])
+        let tris = lid.even_triangles()
+        for k in 0..(tris.len() / 3) {
+            made.face([loop_[tris[3 * k + j]] for j in 0..3u64])
+            if made.area2(made.faces() - 1).dot(normal) <= 0.0 { return .None }
+        }
+    }
+    let lids = made.faces() - faces.len()
+    for l in m.layers {
+        let data = Vec.new<f64>()
+        if l.on == ON_VERTEX {
+            for s in vertices { section_row(l, s, mut data) }
+        } else if l.on == ON_FACE {
+            for f in faces { for k in 0..l.width { data.push(l.data[f * l.width + k]) } }
+            for _k in 0..lids {
+                for _j in 0..l.width { data.push(if l.id == MATERIAL { cap.to_f64() } else { 0.0 }) }
+            }
+        } else {
+            for s in corners { section_row(l, s, mut data) }
+            for _k in 0..(3 * lids) {
+                if l.id == NORMAL { data.push(normal.x); data.push(normal.y); data.push(normal.z) }
+                else { for _j in 0..l.width { data.push(if l.id == COLOR { 1.0 } else { 0.0 }) } }
+            }
+        }
+        made.layers.push(Layer { id: l.id, on: l.on, mixes: l.mixes, width: l.width, data: move data })
+    }
+    if cap >= 0 && m.find(MATERIAL) is .None {
+        made.layers.push(Layer { id: MATERIAL, on: ON_FACE, mixes: false, width: 1,
+            data: [if f < faces.len() { 0.0 } else { cap.to_f64() } for f in 0..made.faces()] })
+    }
+    .Some(move made)
+}
+
+pub fn section(mut r: Reader, mut out: Block) {
+    let (at, axis, radius, cap) = (r.point(), r.point().unit(), r.num(), r.int())
+    let m = r.mesh()
+    let d = [m.at(v).sub(at).dot(axis) for v in 0..m.verts()]
+    let (ends, edge) = m.edges()
+    if cap < 0 {
+        let side = [x > 0.0 for x in d]
+        let rest = section_half(m, edge, ends.len(), d, side, false, axis, at.dot(axis), cap) ?? { out.i.push(1); return }
+        out.i.push(0)
+        out.mesh(rest)
+        return
+    }
+    let side = section_sides(m, at, radius, d, ends)
+    if side.len() == 0 { out.i.push(1); return }
+    let rest = section_half(m, edge, ends.len(), d, side, false, axis, at.dot(axis), cap) ?? { out.i.push(2); return }
+    let part = section_half(m, edge, ends.len(), d, side, true, axis.mul(-1.0), 0.0, cap) ?? { out.i.push(2); return }
+    out.i.push(0)
+    out.mesh(rest)
+    out.mesh(part)
+}
+
+pub fn weld_positions(m: Mesh, mut out: Block) {
+    let roots = m.places()
+    let index = Vec.filled<u64>(m.verts(), NONE)
+    let made = Mesh.empty()
+    for v in 0..m.verts() {
+        if roots[v] == v { index[v] = made.vert(m.at(v)) }
+        else { index[v] = index[roots[v]] }
+    }
+    made.starts = m.starts.clone()
+    made.corners = [index[v] for v in m.corners]
+    let (ends, of) = made.edges()
+    let used = Vec.filled<i32>(ends.len(), 0)
+    let twins = made.twins()
+    for c in 0..of.len() {
+        let e = of[c]
+        used[e] += 1
+        if ends[e].0 == ends[e].1 || used[e] > 1 && twins[c] == NONE { out.i.push(2); return }
+    }
+    for l in m.layers {
+        if l.on != ON_VERTEX { made.layers.push(l.clone()); continue }
+        let data = Vec.new<f64>()
+        for v in 0..m.verts() {
+            for k in 0..l.width {
+                let x = l.data[v * l.width + k]
+                if roots[v] == v { data.push(x) }
+                else if x != l.data[roots[v] * l.width + k] { out.i.push(1); return }
+            }
+        }
+        made.layers.push(Layer { id: l.id, on: l.on, mixes: l.mixes, width: l.width, data: move data })
+    }
+    out.i.push(0)
+    out.mesh(made)
+}

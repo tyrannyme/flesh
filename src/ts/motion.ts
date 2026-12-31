@@ -494,7 +494,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: r
   }
   const binding = !!original && Object.keys(bones).length > 0;
   if (attach && !binding) throw new Error("moving: use attach with a finished model and new bones. On a new shape, write .follow(bone).");
-  if (original && (Object.keys(model).length !== original.parts.size || Object.entries(model).some(([key, value]) => value !== original.parts.get(key)?.shape)))
+  if (original && (Object.keys(model).length !== original.parts.size || Object.entries(model).some(([key, value]) => value !== original.parts.get(original.aliases.get(key) ?? key)?.shape)))
     throw new Error("moving: the parts returned by model were changed in place. Put the changes in moving(old, { parts: { lid: newLid } }).");
   if (original && !binding) {
     if (Object.keys(layers).length || unnatural !== undefined)

@@ -387,8 +387,8 @@ export function glb(name: string, given: Part[], { skeletons = [], clips = [], f
 
 /** A second repair should not keep a second copy of the mesh or of a replaced clip. Trace the
  * glTF references in file order. An unfamiliar extension might hold indices of its own. */
-function revised(doc: any, chunks: Uint8Array[], size: number): Uint8Array {
-  if (doc.extensionsUsed?.some((key: string) => !key.startsWith("KHR_materials_") && key !== "KHR_mesh_quantization"))
+export function revised(doc: any, chunks: Uint8Array[], size: number): Uint8Array {
+  if (doc.extensionsUsed?.some((key: string) => !key.startsWith("KHR_materials_") && !["KHR_mesh_quantization", "KHR_texture_transform", "EXT_texture_webp", "KHR_lights_punctual", "OMI_physics_body", "OMI_physics_shape"].includes(key)))
     return binary(doc, chunks, size);
   type Ref = [object: any, key: string];
   function keep(table: any[], refs: Ref[]) {
@@ -406,8 +406,14 @@ function revised(doc: any, chunks: Uint8Array[], size: number): Uint8Array {
   }
   const meshes: Ref[] = [], accessors: Ref[] = [], views: Ref[] = [];
   for (const node of doc.nodes) if (node.mesh !== undefined) meshes.push([node, "mesh"]);
+  for (const shape of doc.extensions?.OMI_physics_shape?.shapes ?? []) {
+    const body = shape[shape.type];
+    if (body?.mesh !== undefined) meshes.push([body, "mesh"]);
+  }
   doc.meshes = keep(doc.meshes, meshes);
+  const materials: Ref[] = [], textures: Ref[] = [], samplers: Ref[] = [], images: Ref[] = [];
   for (const mesh of doc.meshes) for (const p of mesh.primitives) {
+    if (p.material !== undefined) materials.push([p, "material"]);
     if (p.indices !== undefined) accessors.push([p, "indices"]);
     for (const a of [p.attributes, ...(p.targets ?? [])]) for (const key of Object.keys(a)) accessors.push([a, key]);
   }
@@ -418,7 +424,30 @@ function revised(doc: any, chunks: Uint8Array[], size: number): Uint8Array {
     if (a.bufferView !== undefined) views.push([a, "bufferView"]);
     if (a.sparse) views.push([a.sparse.indices, "bufferView"], [a.sparse.values, "bufferView"]);
   }
-  for (const image of doc.images ?? []) views.push([image, "bufferView"]);
+  function trim(key: string, refs: Ref[]) {
+    if (refs.length) doc[key] = keep(doc[key], refs);
+    else delete doc[key];
+  }
+  trim("materials", materials);
+  function slots(obj: any) {
+    for (const key of Object.keys(obj)) {
+      if (key.endsWith("Texture") && obj[key]?.index !== undefined) textures.push([obj[key], "index"]);
+    }
+  }
+  for (const m of doc.materials ?? []) {
+    slots(m);
+    if (m.pbrMetallicRoughness) slots(m.pbrMetallicRoughness);
+    for (const ext of Object.values(m.extensions ?? {})) slots(ext);
+  }
+  trim("textures", textures);
+  for (const t of doc.textures ?? []) {
+    if (t.sampler !== undefined) samplers.push([t, "sampler"]);
+    if (t.source !== undefined) images.push([t, "source"]);
+    if (t.extensions?.EXT_texture_webp) images.push([t.extensions.EXT_texture_webp, "source"]);
+  }
+  trim("samplers", samplers);
+  trim("images", images);
+  for (const image of doc.images ?? []) if (image.bufferView !== undefined) views.push([image, "bufferView"]);
   doc.bufferViews = keep(doc.bufferViews, views);
   const data = new Uint8Array(size);
   let offset = 0;

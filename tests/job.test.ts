@@ -155,6 +155,14 @@ export default moving({ cart: { wheel: box(1, 1, 1) } }, { clips: { roll: { "car
   assert.ok(old.glb, old.wrong);
   const ask = `import model, { clips } from "model";
 console.log(Object.keys({ ...model }), model.wheel === model["cart.wheel"], model.wheel.size[0], clips[0].name);`;
+  const trial = run({ model: old.glb, script: `${ask}
+import { moving } from "flesh";
+const made = moving(model, { parts: { "cart.wheel": model.wheel.scale(2) } });
+console.log(made.parts.length);` });
+  assert.equal(trial.wrong, undefined);
+  assert.equal(trial.glb, undefined);
+  for (const code of ["export default undefined", "export const item = 1"])
+    assert.match(run({ model: old.glb, script: code }).wrong!, /cannot export/);
   const before = run({ model: old.glb, script: ask });
   assert.equal(before.printed, "[ 'cart.wheel' ] true 1 roll", before.wrong);
   const made = run({ change: old.glb, script: `${ask}

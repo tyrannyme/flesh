@@ -240,6 +240,43 @@ signed volume in cubic metres for a closed shape. An inside-out shell counts aga
 even where they overlap. Use `.union` first for one solid. The other counts are `vertices`, `faces` before splitting, connected
 `pieces` and `openEdges` with no opposite side. An open shape has no `volume`.
 
+For one imported shape, `coat.pieces()` lists each loose piece by `number`, `size`, `center`, count of `faces` and `shape`.
+Numbers start at 1 in first-face order. Exact matching positions join across texture seams, even at a single point.
+A heap already has its own array `coins.pieces` of the things dropped into it. For a cut or an edit, check the numbering again.
+
+```ts
+import { box, join } from "flesh"
+
+const coat = join(box(0.5, 0.7, 0.2), box(0.1, 0.07, 0.02).front(0.11))
+const buckle = coat.piece(2)
+export default { buckle, cloth: coat.withoutPiece(2) }
+```
+
+Use `coat.withPiece(2, buckle.up(0.01))` to keep them together. On an open surface,
+`coat.keepFaces(([, y]) => y > 1)` keeps whole faces by their centres and `coat.cutFaces(([, y]) => y > 1)`
+removes them. Both keep the original pivot, weights, materials and texture coordinates. The cut edge stays open.
+
+For a clean mirror, use `coat.trim([0, 0, 0], [1, 0, 0]).mirror("x").weld()`.
+The plane passes through the first point and the direction points at the side to remove.
+The cut passes through faces, interpolating UVs at the new corners. Weld joins points in exactly
+the same place when their skin and morph data agree. UVs on the two sides can differ.
+
+To take off a hand and cap both sides, place a disc at the wrist. Aim its normal towards the hand.
+The radius must reach through one closed ring of skin. The body can have holes elsewhere.
+
+```ts
+import { rod } from "flesh"
+
+const body = rod([0, 1.2, 0], [0.7, 1.2, 0], 0.05)
+const { rest, part } = body.section([0.55, 1.2, 0], [1, 0, 0], 0.08, "#683b24")
+export default { body: rest, leftHand: part }
+```
+
+The body keeps its pivot. The detached part turns around the disc centre. A new point on an edge
+takes its weights and colour from that edge and its UVs from each side separately.
+For embedded JPEG or WebP, `model(bytes, { decode })` accepts the same synchronous RGBA8 decoder as `prepareGlb`.
+A script given an imported model uses the pictures prepared by its host.
+
 ## Many
 
 `.mirror("x")` adds a reflected copy. `.flip("x")` gives the copy alone. `.corners(width, depth)` puts four on a rectangle.

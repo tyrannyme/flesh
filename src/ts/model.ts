@@ -46,8 +46,13 @@ export function namedShapes(tree: Part[], listPaths = false) {
   return { parts, shapes, aliases };
 }
 
+type ModelOptions = { clip?: string; at?: number } & NonNullable<Parameters<typeof prepareGlb>[1]>;
 /** The shapes of a GLB by node name. Give the result to moving to keep the rest of the file. */
-export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: number } = {}): Record<string, Shape> {
+export function model(file: Uint8Array, options: ModelOptions = {}): Record<string, Shape> {
+  return editable(file, options, false);
+}
+
+export function editable(file: Uint8Array, { clip, at, decode }: ModelOptions, listPaths: boolean): Record<string, Shape> {
   if (!(file instanceof Uint8Array)) throw new Error("model: give it the bytes of a GLB, as in model(readFileSync(file)).");
   if (at !== undefined && (clip === undefined || !Number.isFinite(at) || at < 0))
     throw new Error('model: give a clip and a second from 0 up, as in { clip: "walk", at: 0.5 }.');
@@ -71,9 +76,9 @@ export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: numb
     return { clip: index, at };
   };
   try {
-    file = prepareGlb(file);
+    file = prepareGlb(file, { decode });
     const edit = { nodes: new Map<Shape, number>(), materials: new Map<number, number>() };
-    const { parts, shapes, aliases } = namedShapes(read(file, pose, clip === undefined ? edit : undefined));
+    const { parts, shapes, aliases } = namedShapes(read(file, pose, clip === undefined ? edit : undefined), listPaths);
     for (const [name, shape] of shapes) {
       const { co, corners, layers } = shape.mesh;
       if (!corners.length || corners.some((v) => v < 0 || 3 * v >= co.length) || !co.every(Number.isFinite) || layers.some((l) => !l.data.every(Number.isFinite)))

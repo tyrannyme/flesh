@@ -339,6 +339,61 @@ export class Shape {
     return [(high[0] + low[0]) / 2, (high[1] + low[1]) / 2, (high[2] + low[2]) / 2];
   }
 
+  // Join by position for discovery only. A UV seam may need two vertices at exactly the same place.
+  #groups(): number[][] {
+    const roots = call(op.faceGroups, [], [], [{ ...this.mesh, layers: [] }]).i;
+    const groups = new Map<number, number[]>();
+    for (const [f, root] of roots.entries()) {
+      const group = groups.get(root);
+      if (group) group.push(f);
+      else groups.set(root, [f]);
+    }
+    return [...groups.values()];
+  }
+
+  /** Loose pieces in order of first face. Give a piece a name by exporting it under that name. */
+  pieces(): { number: number; size: Point; center: Point; faces: number; shape: Shape }[] {
+    return this.#groups().map((group, i) => {
+      const shape = new Shape(selectedFaces(this.mesh, group), this.origin);
+      return { number: i + 1, size: shape.size, center: shape.middle, faces: group.length, shape };
+    });
+  }
+
+  #piece(name: string, number: number, change?: Shape | null): Shape {
+    const groups = this.#groups();
+    if (!Number.isInteger(number) || number < 1 || number > groups.length)
+      throw new Error(`${name}: piece ${number} is out of range. Choose a number from 1 to ${groups.length} in .pieces().`);
+    if (change === undefined) return new Shape(selectedFaces(this.mesh, groups[number - 1]!), this.origin);
+    if (!change && groups.length === 1) throw new Error("withoutPiece: this shape has only one piece. Leave out the whole shape instead.");
+    const parts = groups.map((group, i) => i + 1 === number ? change : new Shape(selectedFaces(this.mesh, group), this.origin));
+    return new Shape(join(...parts.filter((s) => s !== null)).mesh, this.origin);
+  }
+
+  piece(number: number): Shape { return this.#piece("piece", number); }
+  withoutPiece(number: number): Shape { return this.#piece("withoutPiece", number, null); }
+  withPiece(number: number, replacement: Shape): Shape {
+    if (!(replacement instanceof Shape)) throw new Error("withPiece: give a piece number and a shape to put there.");
+    return this.#piece("withPiece", number, replacement);
+  }
+
+  #filterFaces(name: string, test: (center: Point) => boolean, keep: boolean): Shape {
+    if (typeof test !== "function") throw new Error(`${name}: give a test for the middle of each face, such as ([x]) => x > 0.`);
+    const { f } = call(op.faceCenters, [], [], [{ ...this.mesh, layers: [] }]);
+    const chosen: number[] = [];
+    for (let i = 0; i < f.length; i += 3) {
+      const yes = test([f[i]!, f[i + 1]!, f[i + 2]!]);
+      if (typeof yes !== "boolean") throw new Error(`${name}: return true or false for each face.`);
+      if (yes === keep) chosen.push(i / 3);
+    }
+    if (!chosen.length) throw new Error(`${name}: no faces remain. Check the test against this shape's bounds.`);
+    return new Shape(selectedFaces(this.mesh, chosen), this.origin);
+  }
+
+  /** Keep whole faces by their centres, even on an open surface. */
+  keepFaces(test: (center: Point) => boolean): Shape { return this.#filterFaces("keepFaces", test, true); }
+  /** Remove whole faces without filling the opening. */
+  cutFaces(test: (center: Point) => boolean): Shape { return this.#filterFaces("cutFaces", test, false); }
+
   /** Surface area, signed volume when closed, and counts for the shape as it stands. */
   measure(): { vertices: number; faces: number; triangles: number; pieces: number; openEdges: number; area: number; volume?: number } {
     // On a bent face, area and volume depend on the diagonal. Use the same one as the file.
@@ -647,6 +702,36 @@ export class Shape {
     const bends = this.mesh.layers.find((l) => l.id === CREASE)?.data;
     const over = bends && bends[0]! > 40 && bends[0]! <= 65 && bends.every((b) => b === bends[0]) ? bends[0]! : 40;
     return new Shape(call(op.bevel, [width, over], [Math.min(Math.round(steps), 16), soft ? 1 : 0], [this.mesh]).mesh(), this.origin);
+  }
+
+  /** Remove the side towards normal. Open at the plane, ready to mirror. */
+  trim(at: Point, normal: Point): Shape {
+    if (![at, normal].every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) || !normal.some(x => x !== 0))
+      throw new Error("trim: give a point on the plane and a direction towards the side to remove.");
+    const r = call(op.section, [...at, ...normal, 0], [-1], [triangulated(this.mesh)]);
+    if (r.int()) throw new Error("trim: no faces remain. Reverse the direction or move the plane.");
+    return new Shape(r.mesh(), this.origin);
+  }
+
+  /** Sew coincident points together without combining their UVs or their normals. */
+  weld(): Shape {
+    const r = call(op.weld, [], [], [this.mesh]);
+    const problem = r.int();
+    if (problem === 1) throw new Error("weld: coincident points have different skin or morph data. Keep them separate or weld before binding.");
+    if (problem) throw new Error("weld: the seam folds or overlaps. Remove duplicate faces and cut away the inside before welding.");
+    return new Shape(r.mesh(), this.origin);
+  }
+
+  /** Cut across a limb with a disc and close both rims. The normal points at the part to take. */
+  section(at: Point, normal: Point, radius: number, cap: Color = "#765849"): { rest: Shape; part: Shape } {
+    if (![at, normal].every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)) ||
+        !normal.some(x => x !== 0) || !Number.isFinite(radius) || radius <= 0)
+      throw new Error("section: give the disc centre, a direction and a positive radius in metres.");
+    const r = call(op.section, [...at, ...normal, radius], [store(material("cut", cap))], [triangulated(this.mesh)]);
+    const error = r.int();
+    if (error === 1) throw new Error("section: the disc did not separate one part. Centre it on a narrow place and reach just past the skin.");
+    if (error) throw new Error("section: the cut needs one closed rim on each side. Move it away from holes, overlapping layers or folded faces.");
+    return { rest: new Shape(r.mesh(), this.origin), part: new Shape(r.mesh(), at) };
   }
 
   /** One closed solid of this and the others, without the walls inside. */
@@ -1458,27 +1543,34 @@ export function parted(s: Shape, so: (m: Material) => boolean): { rest?: Shape; 
 
 /** The faces from `from` up to `to` as a mesh of their own. */
 export function faces(m: Mesh, from: number, to: number): Mesh {
-  const [first, last] = [m.starts[from]!, m.starts[to]!];
-  const now = new Map<number, number>();
-  const corners = m.corners.slice(first, last).map((v) => {
-    if (!now.has(v)) now.set(v, now.size);
-    return now.get(v)!;
-  });
-  const kept = [...now.keys()];
-  const co = new Float64Array(kept.length * 3);
-  kept.forEach((v, i) => co.set(m.co.subarray(v * 3, v * 3 + 3), i * 3));
-  return {
-    co,
-    starts: m.starts.slice(from, to + 1).map((c) => c - first),
-    corners,
-    layers: m.layers.map((l) => {
-      if (l.on === 1) return { ...l, data: l.data.slice(from * l.width, to * l.width) };
-      if (l.on === 2) return { ...l, data: l.data.slice(first * l.width, last * l.width) };
-      const data = new Float64Array(kept.length * l.width);
-      kept.forEach((v, i) => data.set(l.data.subarray(v * l.width, (v + 1) * l.width), i * l.width));
-      return { ...l, data };
-    }),
-  };
+  return selectedFaces(m, Array.from({ length: to - from }, (_, i) => from + i));
+}
+
+/** Keep a single vertex map across non-adjacent faces, including all corner attributes at seams. */
+function selectedFaces(m: Mesh, chosen: number[]): Mesh {
+  const starts = new Int32Array(chosen.length + 1);
+  const vertices = new Map<number, number>();
+  const source: number[] = [];
+  const corners: number[] = [];
+  for (const [i, f] of chosen.entries()) {
+    for (let c = m.starts[f]!; c < m.starts[f + 1]!; c++) {
+      const v = m.corners[c]!;
+      if (!vertices.has(v)) vertices.set(v, vertices.size);
+      corners.push(vertices.get(v)!);
+      source.push(c);
+    }
+    starts[i + 1] = corners.length;
+  }
+  const indices = [[...vertices.keys()], chosen, source];
+  function gather(values: Float64Array, on: number, width: number) {
+    const order = indices[on]!;
+    const data = new Float64Array(order.length * width);
+    for (let i = 0; i < order.length; i++)
+      for (let k = 0; k < width; k++) data[i * width + k] = values[order[i]! * width + k]!;
+    return data;
+  }
+  return { co: gather(m.co, 0, 3), starts, corners: Int32Array.from(corners),
+    layers: m.layers.map((l) => ({ ...l, data: gather(l.data, l.on, l.width) })) };
 }
 
 const used = (s: Shape): number[] => [...new Set(s.mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0])];
