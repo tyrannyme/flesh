@@ -100,6 +100,7 @@ Blender is under the GPL. Flesh uses what it does when it runs and its public do
 | Smooth lines | Catmull and Rom, 1974, with the spacing of Yuksel and others, 2011 |
 | Rays, nearest points | bounding volume hierarchy; Möller and Trumbore, 1997 |
 | Pictures | shadow maps: Williams, 1978; ambient occlusion from the depth buffer |
+| Loose piles | a vertical sweep for first contact, then pattern search after Hooke and Jeeves, 1961, to lower the centre of mass |
 | Weights on a finished mesh | surface heat after Baran and Popović, 2007, with diffusion along edges |
 | Lines around a shape | the inverted hull: Akenine-Möller and others, Real-Time Rendering, 2018 |
 | Flat tones | light by a threshold: Lake and others, 2000 |

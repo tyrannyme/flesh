@@ -131,6 +131,8 @@ const TEXTURE_UV: i32 = 74
 const EXPRESSION: i32 = 77
 const BIND: i32 = 79
 const FIT_PERSON: i32 = 80
+const HEAP: i32 = 81
+const HEAP_CROSSINGS: i32 = 82
 const MODEL_SHEET: i32 = 85
 const SHEET_SPANS: i32 = 86
 const SHEET_FIT: i32 = 87
@@ -456,6 +458,8 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let at = r.nums(n * 3)
             ride(r.mesh(), at, mut out)
         }
+        HEAP => make_heap(mut r, mut out)
+        HEAP_CROSSINGS => out.i.push(if heap_crossings(r.mesh()) { 1 } else { 0 })
         MODEL_SHEET => model_sheet(mut r, mut out)
         SHEET_SPANS => sheet_spans(mut r, mut out)
         SHEET_FIT => sheet_fit(mut r, mut out)

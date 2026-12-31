@@ -225,6 +225,22 @@ even where they overlap. Use `.union` first for one solid. The other counts are 
 `.around(count)` makes a ring around Y. Move the shape out first. `.row(3, [2, 0, 0])` adds copies 2 m to either side.
 `join(a, b, …)` makes one shape. `each(parts, (shape, name) => …)` changes every part, including those in groups.
 
+### A heap
+
+```ts
+import { box, drum, heap } from "flesh";
+const chest = box(0.44, 0.14, 0.32).stand().cut(box(0.4, 0.18, 0.28).stand().up(0.02));
+const coins = heap(drum(0.045, 0.009).color("#e8ac37").metal(), 40, { in: chest, seed: 3 });
+export default { chest, coins };
+```
+
+Give the piece its colour, grain and UVs first. For a shallow pile visible over the rim, put a shelf under it.
+Count the triangles in one coin before choosing how many to drop. Look from above and from the side.
+Each closed piece drops, tips and slides into place before the next falls. `coins.pieces` gives them one by one.
+With `in`, the middle of each stays below the rim. A lid over the middle stays clear.
+Use `{ on: table, wide: 0.3 }` to drop them across the middle 30 cm of a surface, or leave out `on` for the ground at y = 0.
+A drop off the edge is tried again. Give a list such as `[apple, pear]` to mix shapes. Another `seed` changes the heap.
+
 ## Form
 
 | Write | Get |
@@ -364,6 +380,11 @@ After the colour, say how it shines and what grain `finish` gives it.
 | `.bark()` | a living trunk, branch or root: furrows along it and no shine. `.wood()` is for what was sawn or carved |
 | `.leaf()` | leaves, grass, petals: soft, each piece a little warmer or cooler than the next, with a rib and faint veins |
 | none of them | plain: painted, plastic, bone, paper |
+
+Keep one broad reflection on a windscreen. Set a dark blue pane back in the frame and give it a little
+curvature and `.rough(0.12)`. Turn the view to see the reflection travel. On a toy, leave the painted shell
+softer with `.glaze(0.34)`. A chip that shows bare tin changes the metal and roughness along with the colour.
+Keep the strongest contrasts at the controls or the face.
 
 Roughness runs from 0 (mirror) to 1 (chalk). Try `.metal(0.2)` for polish, `.metal(0.6)` for cast iron and `.wood("plain", 0.35)` for varnish.
 `.of(material)` replaces everything, so put it first. Grain follows each piece's longest side. Build a plank wall from planks.
@@ -757,7 +778,14 @@ export default moving({ fox, coat }, { bones });
 - `lift` is 0.3: 0.15 for a sleek horse, 0.6 for a kitten. A tuft takes 8 triangles, a cat 4000 and a bear 8000. Longer hair needs fewer.
 
 An animal's eye is nearly all iris. White all around it is a frightened person's: `eye(0.05, { iris: "#e8901a", size: 0.9, white: "#2b1a12", open: 0.8, lean: 14 })` has a
-dark rim instead, and a heavy brow over it makes an eagle.
+dark rim instead, and a heavy brow over it makes an eagle. On a free-standing eye use `lid` to wrap
+the back. Look behind it with `--from back`, then check the blink from the side.
+
+**Check a bird with its wings folded.** At game size, the outer few feathers should still break the outline of
+the body. Stagger their lengths, taper the ends and leave a sliver of sky between the last two tips. Let the
+near wing stand clear of a bag or a folded cloak. Set a pale face against a darker head and keep the brightest
+colour for the iris or beak. Try a slight tilt of the head so the gaze has a direction. Compare the folded pose
+and the top of the wing beat from the same three-quarter view.
 
 Feathers lie like tiles, in rows from the bottom up, each row half a feather on. The root sinks in and the tip stands off, so every one throws a shadow on the next. Large
 and few on the back and the wings, small toward the neck, in two or three tones close together, and none on the face:

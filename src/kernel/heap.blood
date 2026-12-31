@@ -1,0 +1,502 @@
+namespace flesh
+
+// Drop one rigid body at a time. For fixed x, z and rotation, gravity takes
+// it to the highest point of B - A above (0,0), B the resting surface and
+// A the falling one. This is a continuous sweep, even for paper-thin rims.
+// Then lower its centre of mass by small rolls, slides and turns, repeating
+// the sweep after each. Settled bodies never move again.
+
+@derive(Copy)
+priv struct DropPose { x: V3, y: V3, z: V3, at: V3 }
+
+priv fn drop_start() -> DropPose {
+    DropPose { x: v3(1.0, 0.0, 0.0), y: v3(0.0, 1.0, 0.0), z: v3(0.0, 0.0, 1.0), at: v3(0.0, 0.0, 0.0) }
+}
+
+priv fn DropPose.turn(p: DropPose, axis: V3, angle: f64) -> DropPose {
+    let (c, s) = (std.f64.cos(angle), std.f64.sin(angle))
+    DropPose { x: p.x.turned(axis, c, s), y: p.y.turned(axis, c, s), z: p.z.turned(axis, c, s), at: p.at }
+}
+
+@inline priv fn DropPose.point(p: DropPose, a: V3) -> V3 {
+    p.x.mul(a.x).add(p.y.mul(a.y)).add(p.z.mul(a.z)).add(p.at)
+}
+
+priv struct DropBody {
+    points: Vec<V3>
+    faces: Vec<[u64; 3]>
+    centre: V3
+    size: V3
+    convex: bool
+}
+
+@overflow(wrap) priv fn drop_bounds(points: [V3]) -> (V3, V3) {
+    let (lo, hi) = (points[0], points[0])
+    for p in points {
+        lo = lo.least(p)
+        hi = hi.most(p)
+    }
+    (lo, hi)
+}
+
+priv fn drop_body(m: Mesh, fixed: bool) -> DropBody {
+    let points = [m.at(i) for i in 0..m.verts()]
+    let (lo, hi) = drop_bounds(points)
+    let size = hi.sub(lo)
+    let origin = lo.add(hi).mul(0.5)
+    let tris = m.triangles()
+    let faces = Vec.new<[u64; 3]>()
+    let volume = 0.0f64
+    let moment = v3(0.0, 0.0, 0.0)
+    let convex = !fixed && points.len() <= 2048
+    for t in 0..(tris.len() / 3) {
+        let f = [m.corners[tris[t * 3]], m.corners[tris[t * 3 + 1]], m.corners[tris[t * 3 + 2]]]
+        faces.push(f)
+        if fixed { continue }
+        let (a, b, c) = (points[f[0]].sub(origin), points[f[1]].sub(origin), points[f[2]].sub(origin))
+        let n = b.sub(a).cross(c.sub(a))
+        let v = n.dot(a)
+        moment = moment.add(a.add(b).add(c).mul(v))
+        volume += v
+        if convex {
+            let limit = n.length() * size.length() * 1.0e-10
+            for p in points {
+                if n.dot(p.sub(points[f[0]])) > limit {
+                    convex = false
+                    break
+                }
+            }
+        }
+    }
+    let centre = if fixed || volume == 0.0 { origin } else { origin.add(moment.mul(0.25 / volume)) }
+    if !fixed { for k in 0..points.len() { points[k] = points[k].sub(centre) } }
+    DropBody { points: move points, faces: move faces, size: size, centre: centre, convex: convex }
+}
+
+priv struct Resting {
+    points: Vec<V3>
+    faces: Vec<[u64; 3]>
+    tree: Boxes
+    low: V3
+    high: V3
+    convex: bool
+}
+
+priv fn DropBody.rest(b: DropBody, p: DropPose) -> Resting {
+    let points = [p.point(a) for a in b.points]
+    let (lo, hi) = drop_bounds(points)
+    let low = Vec.new<V3>()
+    let high = Vec.new<V3>()
+    for f in b.faces {
+        let (a, c, d) = (points[f[0]], points[f[1]], points[f[2]])
+        low.push(a.least(c).least(d))
+        high.push(a.most(c).most(d))
+    }
+    let tree = Boxes.new(move low, move high, Vec.filled<u64>(b.faces.len(), NONE))
+    Resting { points: move points, faces: b.faces.clone(), tree: move tree, low: lo, high: hi, convex: b.convex }
+}
+
+// On the common projection of two triangles the difference in height is
+// linear. Its greatest value is at a vertex of either or a crossing of edges.
+@inline(always) priv fn drop_area(a: V3, b: V3) -> f64 { a.x * b.z - a.z * b.x }
+
+@inline priv fn drop_vertex(p: V3, t: [V3; 3], sign: f64, best: f64) -> f64 {
+    let (a, b, c) = (t[0].sub(p), t[1].sub(p), t[2].sub(p))
+    let (x, y, z) = (drop_area(b, c), drop_area(c, a), drop_area(a, b))
+    if !(x >= 0.0 && y >= 0.0 && z >= 0.0 || x <= 0.0 && y <= 0.0 && z <= 0.0) { return best }
+    let sum = x + y + z
+    if sum == 0.0 { return best }
+    greater(best, sign * (a.y * x + b.y * y + c.y * z) / sum)
+}
+
+@overflow(wrap) priv fn drop_triangles(a: [V3; 3], b: [V3; 3], best: f64) -> f64 {
+    let top = best
+    for i in 0..3u64 {
+        top = drop_vertex(a[i], b, 1.0, top)
+        top = drop_vertex(b[i], a, -1.0, top)
+        let e = a[if i == 2 { 0 } else { i + 1 }].sub(a[i])
+        for j in 0..3u64 {
+            let f = b[if j == 2 { 0 } else { j + 1 }].sub(b[j])
+            let d = drop_area(e, f)
+            if d == 0.0 { continue }
+            let r = b[j].sub(a[i])
+            let u = drop_area(r, f) / d
+            if u < 0.0 || u > 1.0 { continue }
+            let v = drop_area(r, e) / d
+            if v >= 0.0 && v <= 1.0 { top = greater(top, r.y + v * f.y - u * e.y) }
+        }
+    }
+    top
+}
+
+@overflow(wrap) priv fn Resting.sweep(s: Resting, a: [V3], faces: [[u64; 3]], best: f64, mut near: Vec<u64>) -> f64 {
+    let top = best
+    for f in faces {
+        let t = [a[f[0]], a[f[1]], a[f[2]]]
+        let lo = t[0].least(t[1]).least(t[2])
+        if lo.y + top >= s.high.y { continue }
+        let hi = t[0].most(t[1]).most(t[2])
+        s.tree.touching(v3(lo.x, lo.y + top, lo.z), v3(hi.x, s.high.y, hi.z), mut near)
+        for k in near {
+            if lo.y + top >= s.tree.high[k].y { continue }
+            let g = s.faces[k]
+            top = drop_triangles(t, [s.points[g[0]], s.points[g[1]], s.points[g[2]]], top)
+        }
+    }
+    top
+}
+
+// Convex pairs have a much cheaper sweep. Refine a triangle straddling
+// the vertical ray with support points of the Minkowski difference (after
+// Snethen, Minkowski Portal Refinement, 2008). The triangle gives a lower
+// bound once all three corners are real. The parallel support plane always
+// gives an upper bound. Fall back to triangles at a degenerate edge.
+@overflow(wrap) priv fn drop_extreme(points: [V3], n: V3) -> V3 {
+    let at = points[0]
+    let best = at.dot(n)
+    for p in points {
+        let d = p.dot(n)
+        if d > best {
+            at = p
+            best = d
+        }
+    }
+    at
+}
+
+@overflow(wrap) priv fn drop_portal(a: [V3], b: [V3], floor: f64, size: f64, best: f64) -> Option<f64> {
+    let r = size * 1.0e-5
+    let base = floor - size
+    let (x, y, z) = (v3(-r, base, -r), v3(r, base, -r), v3(0.0, base, r))
+    for _i in 0..48u64 {
+        let n = z.sub(x).cross(y.sub(x))
+        if n.y <= 0.0 { break }
+        let p = drop_extreme(b, n).sub(drop_extreme(a, n.mul(-1.0)))
+        let upper = n.dot(p) / n.y
+        if upper <= best || upper < floor - size * 1.0e-9 { return .Some(best) }
+        if n.dot(p.sub(x)) <= n.y * size * 1.0e-10 {
+            if x.y == base || y.y == base || z.y == base { break }
+            return .Some(upper)
+        }
+        let (u, v, w) = (drop_area(p, x), drop_area(p, y), drop_area(p, z))
+        if v >= 0.0 && w <= 0.0 { x = p }
+        else if w >= 0.0 && u <= 0.0 { y = p }
+        else if u >= 0.0 && v <= 0.0 { z = p }
+        else { break }
+    }
+    .None
+}
+
+priv struct DropSite {
+    base: Vec<Resting>
+    lid: Vec<Resting>
+    inside: bool
+    rim: f64
+    centre: V3
+    span: V3
+    wide: f64
+}
+
+// Look up through the middle for a floor followed by a ceiling. A closed
+// chest is filled below its lid. A wall crossing the gap stays with the floor.
+priv fn drop_lid(b: DropBody) -> f64 {
+    let p = v3(b.centre.x, 0.0, b.centre.z)
+    let floor = std.f64.INFINITY
+    let top = std.f64.INFINITY
+    for side in 0..2u64 {
+        for f in b.faces {
+            let t = [b.points[f[0]], b.points[f[1]], b.points[f[2]]]
+            let up = t[1].sub(t[0]).cross(t[2].sub(t[0])).y
+            if (up > 0.0) != (side == 0) { continue }
+            let y = drop_vertex(p, t, 1.0, -std.f64.INFINITY)
+            if y == -std.f64.INFINITY { continue }
+            if side == 0 { floor = lesser(floor, y) }
+            else if y > floor + b.size.y * 1.0e-8 { top = lesser(top, y) }
+        }
+    }
+    (floor + top) * 0.5
+}
+
+priv fn drop_site(move b: DropBody, inside: bool, wide: f64) -> DropSite {
+    let lid = Vec.new<Resting>()
+    let split = if inside { drop_lid(b) } else { std.f64.INFINITY }
+    if split < std.f64.INFINITY {
+        let roof = DropBody { points: b.points.clone(), faces: [], size: b.size, centre: b.centre, convex: false }
+        let floor = Vec.new<[u64; 3]>()
+        for f in b.faces {
+            if b.points[f[0]].y >= split && b.points[f[1]].y >= split && b.points[f[2]].y >= split { roof.faces.push(f) }
+            else { floor.push(f) }
+        }
+        b.faces = move floor
+        let down = drop_start()
+        down.y.y = -1.0
+        lid.push(roof.rest(down))
+    }
+    // An upright lid can reach far above the rim. Use the height reached
+    // on all four sides, so a piece resting on the lip does not count.
+    let rim = std.f64.INFINITY
+    for way in [v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), v3(-1.0, 0.0, 0.0), v3(0.0, 0.0, -1.0)] {
+        let high = -std.f64.INFINITY
+        for a in b.points {
+            if a.sub(b.centre).dot(way) > 0.0 { high = greater(high, a.y) }
+        }
+        rim = lesser(rim, high)
+    }
+    DropSite { base: [b.rest(drop_start())], lid: move lid, inside: inside, rim: rim, centre: b.centre, span: b.size, wide: wide }
+}
+
+priv struct DropWork { points: Vec<V3>, near: Vec<u64> }
+
+@overflow(wrap) priv fn DropSite.height(site: DropSite, b: DropBody, settled: [Resting], pose: DropPose, limit: f64, mut work: DropWork) -> f64 {
+    let p = pose
+    p.at.y = 0.0
+    work.points.clear()
+    for a in b.points { work.points.push(p.point(a)) }
+    let (lo, hi) = drop_bounds(work.points)
+    let none = std.f64.INFINITY
+    let top = -lo.y
+    if site.base.len() > 0 {
+        let s = site.base[0]
+        if p.at.x < s.low.x || p.at.x > s.high.x || p.at.z < s.low.z || p.at.z > s.high.z { return none }
+        if site.inside && (lo.x < s.low.x || hi.x > s.high.x || lo.z < s.low.z || hi.z > s.high.z) { return none }
+        top = s.sweep(work.points, b.faces, -none, mut work.near)
+        if top == -none || top >= limit || site.inside && top >= site.rim { return none }
+    } else if top >= limit { return none }
+    let i = settled.len()
+    while i > 0 {
+        i -= 1
+        let s = settled[i]
+        if s.high.y <= lo.y + top || s.low.x > hi.x || s.high.x < lo.x || s.low.z > hi.z || s.high.z < lo.z { continue }
+        if s.convex && b.convex {
+            match drop_portal(work.points, s.points, s.low.y - hi.y, b.size.length(), top) {
+                .Some(y) => top = y
+                .None => top = s.sweep(work.points, b.faces, top, mut work.near)
+            }
+        } else { top = s.sweep(work.points, b.faces, top, mut work.near) }
+        if top >= limit { return none }
+    }
+    if site.lid.len() > 0 {
+        for k in 0..work.points.len() { work.points[k].y = -work.points[k].y }
+        if top > -site.lid[0].sweep(work.points, b.faces, -none, mut work.near) { return none }
+    }
+    top
+}
+
+// A uniform stream for the drops, independent of the number of contacts.
+// Mulberry32, as in random(seed).
+priv struct DropSeed { state: u32 }
+
+priv fn DropSeed.next(mut r: DropSeed) -> f64 {
+    r.state = r.state.wrapping_add(0x6d2b79f5u32)
+    let t = (r.state ^ (r.state >> 15)).wrapping_mul(1u32 | r.state)
+    t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61u32 | t)) ^ t
+    (t ^ (t >> 14)).to_f64() / 4294967296.0
+}
+
+priv fn drop_flat(size: V3) -> DropPose {
+    let p = drop_start()
+    if size.y <= lesser(size.x, size.z) { return p }
+    if size.x < size.z {
+        p.x = v3(0.0, 1.0, 0.0)
+        p.y = v3(-1.0, 0.0, 0.0)
+    } else {
+        p.z = v3(0.0, 1.0, 0.0)
+        p.y = v3(0.0, 0.0, -1.0)
+    }
+    p
+}
+
+priv fn DropSite.place(site: DropSite, b: DropBody, settled: [Resting], mut r: DropSeed, mut work: DropWork) -> Option<DropPose> {
+    let start = drop_flat(b.size)
+    let up = v3(0.0, 1.0, 0.0)
+    let size = b.size.length()
+    let height = lesser(b.size.y, lesser(b.size.x, b.size.z))
+    // Long pieces enter lengthwise together, then turn into the gaps.
+    let longest = greater(b.size.y, greater(b.size.x, b.size.z))
+    let long = longest * longest > 0.8 * size * size
+    let pose = start
+    pose.at.y = std.f64.INFINITY
+    for attempt in 0..64u64 {
+        let angle = if attempt % 8 == 7 { 0.0 }
+            else if attempt % 8 == 6 { 1.5707963267948966 }
+            else if long && attempt < 3 { (r.next() - 0.5) * 0.52 }
+            else { r.next() * 6.283185307179586 }
+        let p = start.turn(up, angle)
+        if height > size * 0.32 && attempt % 8 < 6 { p = p.turn(p.x, r.next() * 6.283185307179586) }
+        let (lo, hi) = drop_bounds([p.point(a) for a in b.points])
+        let span = hi.sub(lo)
+        let w = if site.wide > 0.0 { site.wide } else { size }
+        let x = if site.inside { greater(0.0, site.span.x - span.x) } else { w }
+        let z = if site.inside { greater(0.0, site.span.z - span.z) } else { w }
+        let centre = site.centre.sub(hi.add(lo).mul(0.5))
+        let shift = if attempt % 8 >= 6 { 0.0 } else { 1.0 }
+        p.at = v3(centre.x + (r.next() - 0.5) * x * shift, 0.0, centre.z + (r.next() - 0.5) * z * shift)
+        p.at.y = site.height(b, settled, p, pose.at.y, mut work)
+        if p.at.y < pose.at.y { pose = p }
+        if attempt >= 2 && pose.at.y < std.f64.INFINITY && (!site.inside || pose.at.y < site.rim) { break }
+    }
+    if pose.at.y == std.f64.INFINITY { return .None }
+
+    // Pattern search (Hooke and Jeeves, 1961) on gravitational potential.
+    // Try both senses about each horizontal axis. A short slide can free a
+    // long end caught on a neighbour. Halve the steps as the piece settles.
+    let step = 0.24f64
+    for pass_ in 0..16u64 {
+        let before = pose.at.y
+        for axis in [v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0)] {
+            for sign in [1.0f64, -1.0] {
+                let q = pose.turn(axis, step * sign)
+                let y = site.height(b, settled, q, pose.at.y, mut work)
+                if y < pose.at.y - size * 1.0e-9 {
+                    pose = q
+                    pose.at.y = y
+                    break
+                }
+            }
+            for sign in [1.0f64, -1.0] {
+                let q = pose
+                q.at = pose.at.add(axis.mul(sign * step * size * 0.6))
+                let y = site.height(b, settled, q, pose.at.y, mut work)
+                if y < pose.at.y - step * size * 0.04 {
+                    pose = q
+                    pose.at.y = y
+                    break
+                }
+            }
+        }
+        if long {
+            for sign in [1.0f64, -1.0] {
+                let q = pose.turn(up, step * sign)
+                let y = site.height(b, settled, q, pose.at.y, mut work)
+                if y < pose.at.y - size * 1.0e-9 {
+                    pose = q
+                    pose.at.y = y
+                    break
+                }
+            }
+        }
+        if pose.at.y == before || pass_ % 3 == 2 { step *= 0.5 }
+        if step < 0.003 { break }
+    }
+    if site.inside && pose.at.y >= site.rim { return .None }
+    .Some(pose)
+}
+
+pub fn make_heap(mut r: Reader, mut out: Block) {
+    let count = r.count()
+    let kinds = r.count()
+    let seed = DropSeed { state: r.int().to_u32() }
+    let how = r.int()
+    let wide = r.num()
+    let site = if how == 0 {
+        DropSite { base: [], lid: [], inside: false, rim: std.f64.INFINITY, centre: v3(0.0, 0.0, 0.0), span: v3(0.0, 0.0, 0.0), wide: wide }
+    } else { drop_site(drop_body(r.mesh(), true), how == 2, wide) }
+    let bodies = Vec.new<DropBody>()
+    for k in 0..kinds {
+        let m = r.mesh()
+        for t in m.twins() {
+            if t == NONE {
+                out.i.push(1)
+                out.i.push(k.to_i32())
+                return
+            }
+        }
+        bodies.push(drop_body(m, false))
+    }
+    let work = DropWork { points: [], near: [] }
+    let settled = Vec.new<Resting>()
+    out.i.push(0)
+    for i in 0..count {
+        let k = (seed.next() * kinds.to_f64()).to_u64()
+        let b = bodies[k]
+        let Some(p) = site.place(b, settled, mut seed, mut work) else {
+            out.i.clear()
+            out.i.push(2)
+            out.i.push(i.to_i32())
+            out.i.push(k.to_i32())
+            return
+        }
+        settled.push(b.rest(p))
+        out.i.push(k.to_i32())
+        let at = p.point(b.centre.mul(-1.0))
+        out.f.append_copy([p.x.x, p.y.x, p.z.x, at.x, p.x.y, p.y.y, p.z.y, at.y, p.x.z, p.y.z, p.z.z, at.z])
+    }
+}
+
+test "a heap finds the same contact with support planes and with all the triangles" {
+    let seed = DropSeed { state: 23 }
+    let near = Vec.new<u64>()
+    let tried = 0u64
+    for m in [box(2.0, 0.1, 1.5), lathe([1.0, -0.05, 1.0, 0.05], 12, false), ico(1.0, 2)] {
+        let b = drop_body(m, false)
+        assert b.convex
+        let s = b.rest(drop_start().turn(v3(1.0, 0.0, 0.0), 0.2))
+        for i in 0..150u64 {
+            let axis = v3(seed.next(), seed.next(), seed.next()).unit()
+            let p = drop_start().turn(axis, seed.next() * 6.28)
+            if i > 0 { p.at = v3(seed.next() * 4.0 - 2.0, 0.0, seed.next() * 4.0 - 2.0) }
+            let a = [p.point(q) for q in b.points]
+            let floor = s.low.y - drop_bounds(a).1.y
+            if drop_portal(a, s.points, floor, b.size.length(), -100.0) is .Some(y) {
+                let full = s.sweep(a, b.faces, -100.0, mut near)
+                assert (y - full).abs() < 1.0e-8
+                tried += 1
+            }
+        }
+    }
+    assert tried > 400
+}
+
+test "in a heap every coin touches what came before and no two cross" {
+    let seed = DropSeed { state: 8 }
+    let work = DropWork { points: [], near: [] }
+    let coin = lathe([0.25, -0.02, 0.25, 0.02], 12, false)
+    let b = drop_body(coin, false)
+    let site = drop_site(drop_body(box(2.0, 0.2, 2.0), true), false, 1.1)
+    let all = box(2.0, 0.2, 2.0)
+    let settled = Vec.new<Resting>()
+    let tilted = 0u64
+    for i in 0..40u64 {
+        let Some(p) = site.place(b, settled, mut seed, mut work) else {
+            assert false
+            return
+        }
+        let s = b.rest(p)
+        let y = site.base[0].sweep(s.points, b.faces, -1.0, mut work.near)
+        for old in settled { y = old.sweep(s.points, b.faces, y, mut work.near) }
+        assert y.abs() < 1.0e-8
+        if p.y.y < 0.995 { tilted += 1 }
+        let first = all.verts()
+        for q in s.points { let _ = all.vert(q) }
+        for f in b.faces { all.face([first + f[0], first + f[1], first + f[2]]) }
+        settled.push(move s)
+    }
+    assert tilted > 3
+    assert all.crossed_between(all.triangles(), all.pieces(), 1.0e-7).len() == 0
+}
+
+// Suggest a heap only for repeated solids. Three of the same area and face
+// count must actually cut through one another. Touching does not count.
+pub fn heap_crossings(m: Mesh) -> bool {
+    let root = m.pieces()
+    let count = Vec.filled<u64>(m.verts(), 0)
+    let area = Vec.filled<f64>(m.verts(), 0.0)
+    let pieces = 0u64
+    for f in 0..m.faces() {
+        let k = root[f]
+        if count[k] == 0 { pieces += 1 }
+        count[k] += 1
+        area[k] += m.area2(f).length()
+    }
+    if pieces < 3 { return false }
+    for t in m.twins() { if t == NONE { return false } }
+    let other = Vec.filled<u64>(m.verts(), NONE)
+    for pair in m.crossed_between(m.triangles(), root, 1.0e-6) {
+        let (a, b) = (root[pair.a], root[pair.b])
+        if count[a] != count[b] || (area[a] - area[b]).abs() > area[a] * 1.0e-6 { continue }
+        if other[a] != NONE && other[a] != b || other[b] != NONE && other[b] != a { return true }
+        other[a] = b
+        other[b] = a
+    }
+    false
+}

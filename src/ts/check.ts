@@ -1,6 +1,7 @@
 import { NAMES } from "./person.ts";
 import { between, gaps, standApart } from "./gaps.ts";
 import { cardNotes } from "./cards.ts";
+import { heapIdea } from "./heap.ts";
 import { piercing } from "./pierce.ts";
 import { call, COLOR, MATERIAL, OBJECT, op, UV, type Mesh, type Reply } from "./kernel.ts";
 import type { Part } from "./glb.ts";
@@ -338,6 +339,8 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
   const notes = socketNotes(parts);
   // What is right by itself, and refused by somebody's rule for a whole file, is said and not called a mistake.
   const ideas: string[] = [];
+  const pile = heapIdea(all);
+  if (pile) ideas.push(pile);
   const facts: { triangles: number; pieces: number; closed: boolean }[] = [];
   const n = (x: number) => `${metres(x, big)} m`;
   // The clear rim of a card may go below the ground: nobody sees it.
