@@ -515,6 +515,27 @@ The second argument has the face's `middle`, `normal` and `material`, the number
 For twice as many tiles on a mapped shape, write `.uv((p, { uv }) => [uv![0] * 2, uv![1] * 2])`.
 Set `hard: true` on the image for square pixels. Leave out `finish` to keep the picture as it is.
 
+### Touch up an imported picture
+
+To remove a buckle mark, copy a clean strip of the original belt across it. Use the same coordinates as
+`.uv`, from the bottom left. To find the patch, inspect the old `uv` at corners near the buckle with
+`belt.uv((p, { uv }) => { if (p[2] > 0.1) console.log(p, uv); return uv! })`.
+
+```ts
+import { readFileSync } from "node:fs"
+import { model } from "flesh"
+
+const { belt } = model(readFileSync(new URL("./belt.glb", import.meta.url)))
+export default { belt: belt!.retouch(([u, v], { at }) =>
+  u > 0.4 && u < 0.6 && v > 0.25 && v < 0.75 ? at(u - 0.25, v) : undefined) }
+```
+
+`.retouch` visits each pixel centre in each material's colour picture. Return a colour or leave the
+pixel alone. The second argument gives `material`, `width`, `height`, the original `color` before tints
+and `at(u, v)` for another original pixel. Alpha, UVs and other maps stay in place. Faces sharing that
+material and patch on the shape see the same edit. To change just one loose piece, use
+`belt.withPiece(2, belt.piece(2).retouch(f))`. The host can keep untouched JPEGs. Edited pictures use PNG.
+
 ### A model sheet
 
 In a job, `import { references } from "pack"` and use `sheet(references.radio.png, 0.3)` for a picture named radio.

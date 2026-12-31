@@ -132,3 +132,43 @@ test("transformed colours and opacity use the same sampler at the edge", () => {
   assert.deepEqual(see(prepareGlb(inline)), see(source));
   assert.equal(opened(prepareGlb(inline)).json.images[0].uri, undefined);
 });
+
+test("retouch replaces a buckle mark from clean leather without repacking the imported atlas", () => {
+  const width = 20, height = 8;
+  const clean = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++)
+    clean.set([121 + x % 5, 75 + y, 31 + x % 5, 160 + y], 4 * (y * width + x));
+  const marked = clean.slice();
+  for (let y = 2; y < 6; y++) for (let x = 8; x < 12; x++) marked[(y * width + x) * 4]! -= 9;
+  const image = { name: "leather", hard: true, png: png({ width, height, rgb: marked }) };
+  const source = model(write(sheet(material("strap", "#dfb", { image, bumps: image })))).flag!.pivot(1, 2, 3);
+  const before = source.materials[0]!;
+  assert.equal(source.retouch((_, { color }) => color), source);
+  const fixed = source.retouch(([u, v], { at, material, width, height }) => {
+    assert.equal(material.name, "strap");
+    assert.equal(width, 20);
+    assert.equal(height, 8);
+    if (u > 0.4 && u < 0.6 && v > 0.25 && v < 0.75) return at(u - 0.25, v);
+  });
+  assert.deepEqual(fixed.origin, source.origin);
+  assert.equal(fixed.mesh.co, source.mesh.co);
+  assert.equal(fixed.mesh.layers.find(l => l.id === UV), source.mesh.layers.find(l => l.id === UV));
+  assert.equal(fixed.materials[0]!.bumps, before.bumps);
+  assert.deepEqual(unpng(before.image!.png).rgba, marked);
+  const back = model(write(fixed)).flag!.materials[0]!;
+  assert.deepEqual(unpng(back.image!.png).rgba, clean);
+  assert.deepEqual(unpng(back.bumps!.png).rgba, marked);
+  assert.deepEqual(back.base, before.base);
+  assert.equal(back.image!.hard, true);
+});
+
+test("retouch samples the old pixels from bottom left, even when painting over the source", () => {
+  const bytes = Uint8Array.of(5, 6, 7, 15, 16, 17, 25, 26, 27, 35, 36, 37);
+  const image = { name: "cloth", png: png({ width: 2, height: 2, rgb: bytes }) };
+  const flag = sheet(material("flag", "#fff", { image }));
+  const copy = flag.retouch(([u, v], { at }) => v < .5 ? at(1 - u, v) : undefined);
+  assert.deepEqual(unpng(copy.materials[0]!.image!.png).rgba,
+    Uint8Array.of(5, 6, 7, 255, 15, 16, 17, 255, 35, 36, 37, 255, 25, 26, 27, 255));
+  assert.throws(() => flag.retouch((_, { at }) => at(2, 1)), /flag.*at\(u, v\)/);
+  assert.throws(() => sheet(material("plain")).retouch(() => "#abc"), /no colour picture/);
+});

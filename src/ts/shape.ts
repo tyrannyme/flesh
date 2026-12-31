@@ -1374,6 +1374,47 @@ export class Shape {
     return this.#layer({ id: UV, on: 2, width: 2, mixes: true, data });
   }
 
+  /** Touch up the colour picture already on each material, in the same UVs as .uv().
+   * Sample the original with at(u, v). Return nothing to keep a pixel. Alpha always stays. */
+  retouch(f: (uv: Flat, here: {
+    color: Mixed; at: (u: number, v: number) => Mixed; material: Material; width: number; height: number
+  }) => Color | undefined | void): Shape {
+    if (typeof f !== "function") throw new Error('retouch: give a function of [u, v], as in .retouch(([u]) => u < 0.1 ? "#fff" : undefined).');
+    if (!this.materials.some((m) => !m.line && m.image))
+      throw new Error("retouch: this shape has no colour picture. Use .paint(f, 512) to make one.");
+    // A picture can be shared with another part, a different material or even a finish map.
+    // Read from the original all the way through. Copy only when an RGB byte changes.
+    let changed = false;
+    const result = this.#material((material) => {
+      const { image } = material;
+      if (!image) return {};
+      const { width, height, each, data } = pixelsOf(image.png);
+      const read = (i: number): Mixed => [LIGHT[data[i]!]!, LIGHT[data[i + 1]!]!, LIGHT[data[i + 2]!]!];
+      const at = (u: number, v: number): Mixed => {
+        if (!(Number.isFinite(u) && Number.isFinite(v) && u >= 0 && u <= 1 && v >= 0 && v <= 1))
+          throw new Error(`retouch: "${material.name}" has no pixel at [${u}, ${v}]. Give at(u, v) two numbers from 0 to 1.`);
+        const x = Math.min(width - 1, Math.floor(u * width));
+        const y = Math.min(height - 1, Math.floor((1 - v) * height));
+        return read((y * width + x) * each);
+      };
+      let rgb: Uint8Array | undefined;
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * each;
+        const ink = f([(x + 0.5) / width, 1 - (y + 0.5) / height], { color: read(i), at, material, width, height });
+        if (ink === undefined) continue;
+        const light = linear(ink);
+        for (let c = 0; c < 3; c++) {
+          const byte = stored(light[c]!);
+          if (byte !== data[i + c]) (rgb ??= new Uint8Array(data))[i + c] = byte;
+        }
+      }
+      if (!rgb) return {};
+      changed = true;
+      return { image: { ...image, png: png({ width, height, rgb }) } };
+    });
+    return changed ? result : this;
+  }
+
   /** A colour chosen for each whole face, from its middle and the way it looks. Return nothing to leave the colour there. */
   paintFaces(f: (middle: Point, face: { normal: Point }) => Color | undefined | void): Shape {
     if (typeof f !== "function") throw new Error('paintFaces: give a function that colours a face, as in .paintFaces((_, {normal}) => normal[1] > 0 ? "#fff" : "#222").');
