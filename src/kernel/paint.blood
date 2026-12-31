@@ -34,7 +34,7 @@ pub fn Old.read(mut r: Reader) -> Old {
 /// `dark` has the darkest fiftieth in as many steps as `stored` has the whole, for there they change fastest.
 struct Tones { light: Vec<f64>, stored: Vec<u8>, dark: Vec<u8> }
 
-priv fn store(x: f64) -> u8 { std.f64.floor(255.0 * (if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 }) + 0.5).to_u8() }
+pub fn store(x: f64) -> u8 { std.f64.floor(255.0 * (if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 }) + 0.5).to_u8() }
 
 pub fn Tones.new() -> Tones {
     let light = Vec.with_capacity<f64>(256)

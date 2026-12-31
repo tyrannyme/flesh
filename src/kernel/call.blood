@@ -86,6 +86,7 @@ const PRISM: i32 = 4
 const ICO: i32 = 5
 const LOFT: i32 = 6
 const VOXELS: i32 = 7
+const VOX: i32 = 8
 const BEVEL: i32 = 10
 const BOOLEAN: i32 = 30
 const EXPORT: i32 = 20
@@ -186,6 +187,7 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             out.mesh(ridged_loft(points, n, looped, low, high, ridges))
         }
         VOXELS => voxel_shape(mut r, mut out)
+        VOX => voxel_file(mut r, mut out)
         BOOLEAN => {
             let how = r.int()
             let n = r.count()

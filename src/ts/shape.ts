@@ -1,3 +1,4 @@
+import { joinGrids, placeGrids } from "./vox.ts";
 import { triangulated } from "./triangles.ts";
 import type { Parts } from "./finish.ts";
 import { opaque, pixelsOf, png, thin, unpng, type Pixels } from "./png.ts";
@@ -465,6 +466,7 @@ export class Shape {
     const co = this.mesh.co.slice();
     for (let i = 0; i < co.length; i += 3) (co[i]! += x), (co[i + 1]! += y), (co[i + 2]! += z);
     const [ox, oy, oz] = this.origin;
+    placeGrids(this.mesh.co, co, [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z]);
     return new Shape({ ...this.mesh, co }, [ox + x, oy + y, oz + z]);
   }
   up = (m: number) => this.at(0, m, 0);
@@ -579,6 +581,7 @@ export class Shape {
     // A line around it grows with it.
     const wider = Math.abs(Math.abs(det) - 1) < 1e-9 ? 1 : pow(Math.abs(det), 1 / 3);
     const layers = this.#morphs((d) => [way(d, 0), way(d, 1), way(d, 2)], true).map((l) => (l.id === NORMAL ? { ...l, data: facing(l.data, m) } : wider !== 1 && carried(l.id)?.kind === "outline" ? { ...l, data: l.data.map((w) => w * wider) } : l));
+    placeGrids(co, next, m);
     const mesh = { ...this.mesh, co: next, layers };
     return new Shape(det < 0 ? reversed(mesh) : mesh, [to(ox, oy, oz, 0), to(ox, oy, oz, 1), to(ox, oy, oz, 2)]);
   }
@@ -1534,6 +1537,7 @@ export function join(...shapes: Shape[]): Shape {
   // Pieces made in one place still turn around it. Pieces from different places turn around the model's middle.
   const [first] = shapes as [Shape];
   const together = shapes.every((s) => s.origin.every((x, a) => x === first.origin[a]));
+  joinGrids(all, co);
   return new Shape({ co, starts, corners, layers }, together ? first.origin : [0, 0, 0]);
 }
 

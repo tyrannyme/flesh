@@ -136,3 +136,16 @@ export default model(readFbx(readFileSync("box.fbx")).bytes);`);
   const edit = run("edit.ts");
   assert.equal(edit.status, 0, edit.stderr);
 });
+
+test("--vox saves the grid of a script alongside its model", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flesh-"));
+  try {
+    fs.writeFileSync(path.join(dir, "brick.ts"), 'import { voxels } from "flesh"; export default voxels([2, 1, 1], g => g.layer(0, ["aa"], {a: "#abc"})).stand();');
+    const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), "brick.ts", "--vox"], { cwd: dir, encoding: "utf8" });
+    assert.equal(status, 0, stdout + stderr);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["brick.glb", "brick.png", "brick.ts", "brick.vox"]);
+    assert.match(stdout, /brick\.vox/);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});

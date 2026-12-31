@@ -86,11 +86,16 @@ priv fn voxel_grid(w: u64, h: u64, d: u64) -> Voxels {
 }
 
 /// Grid dimensions, then a count and the paint commands. The floats hold the unit and four channels per colour.
-@overflow(wrap) pub fn voxel_shape(mut r: Reader, mut out: Block) {
+priv fn painted_grid(mut r: Reader) -> Voxels {
     let (w, h, d) = (r.count(), r.count(), r.count())
     let g = voxel_grid(w, h, d)
     let n = r.count()
     for _k in 0..n { g.paint(mut r) }
+    g
+}
+
+@overflow(wrap) pub fn voxel_shape(mut r: Reader, mut out: Block) {
+    let g = painted_grid(mut r)
     let unit = r.num()
     let ncolors = r.count()
     let palette = r.nums(ncolors * 4)
@@ -129,4 +134,148 @@ test "every arrangement of voxels around a corner closes with exactly its filled
         assert made.mesh.volume() == count
         for t in made.mesh.twins() { assert t != NONE }
     }
+}
+
+// MagicaVoxel 150 and the scene graph extension, ephtracy/voxel-model.
+// One SIZE/XYZI pair per grid. All models share the same 255 nonempty palette slots.
+priv fn vox_chunk(mut b: std.bytes.Bytes, tag: str, size: u64) {
+    b.push_str(tag)
+    b.push_u32_le(size.to_u32())
+    b.push_u32_le(0)
+}
+
+priv fn vox_string(mut b: std.bytes.Bytes, value: [u8]) {
+    b.push_u32_le(value.len().to_u32())
+    b.push_bytes(value)
+}
+
+priv fn vox_node(mut nodes: std.bytes.Bytes, id: u32, name: [u8], at: [u8]) {
+    vox_chunk(mut nodes, "nTRN", 28 + (if name.len() == 0 { 0u64 } else { 13 + name.len() }) + 10 + at.len())
+    nodes.push_u32_le(id)
+    if name.len() == 0 { nodes.push_u32_le(0) } else {
+        nodes.push_u32_le(1)
+        vox_string(mut nodes, b"_name")
+        vox_string(mut nodes, name)
+    }
+    nodes.push_u32_le(id + 1)
+    nodes.push_u32_le(0xffffffff)
+    nodes.push_u32_le(if id == 0 { 0xffffffffu32 } else { 0u32 })
+    nodes.push_u32_le(1)
+    nodes.push_u32_le(1)
+    vox_string(mut nodes, b"_t")
+    vox_string(mut nodes, at)
+}
+
+/// Compose the moves of the grid centre and the three steps between cells. Bake quarter turns and reflections
+/// into the cell addresses, so even a reader without the scene extension sees the right way up.
+priv fn vox_frame(mut r: Reader, unit: f64) -> [V3; 4] {
+    let p = [v3(unit, 0.0, 0.0), v3(0.0, unit, 0.0), v3(0.0, 0.0, unit), v3(0.0, 0.0, 0.0)]
+    let n = r.count()
+    for _k in 0..n {
+        let (x, a) = (r.point(), r.num())
+        let (y, b) = (r.point(), r.num())
+        let (z, c) = (r.point(), r.num())
+        for i in 0..4u64 { p[i] = v3(x.dot(p[i]), y.dot(p[i]), z.dot(p[i])) }
+        p[3] = p[3].add(v3(a, b, c))
+    }
+    for i in 0..4u64 { p[i] = v3(p[i].x, -p[i].z, p[i].y) }
+    p
+}
+
+pub fn voxel_file(mut r: Reader, mut out: Block) {
+    let n = r.count()
+    let nodes = std.bytes.Bytes.new()
+    vox_node(mut nodes, 0, b"", b"0 0 0")
+    vox_chunk(mut nodes, "nGRP", 12 + n * 4)
+    nodes.push_u32_le(1)
+    nodes.push_u32_le(0)
+    nodes.push_u32_le(n.to_u32())
+    for i in 0..n { nodes.push_u32_le((2 + 2 * i).to_u32()) }
+    let colors = Vec.new<u32>()
+    let step = 0.0f64
+    let offset = [0.0f64, 0.0, 0.0]
+    out.b.push_str("VOX ")
+    out.b.push_u32_le(150)
+    vox_chunk(mut out.b, "MAIN", 0)
+    for i in 0..n {
+        let length = r.count()
+        let name = r.bytes(length)
+        let g = painted_grid(mut r)
+        let unit = r.num()
+        let inks = r.count()
+        let palette = r.nums(inks * 4)
+        let p = vox_frame(mut r, unit)
+        if i == 0 { step = p[0].length() }
+        let axis = [0u64, 0, 0]
+        let flip = [false, false, false]
+        let at = std.bytes.Bytes.new()
+        vox_chunk(mut out.b, "SIZE", 12)
+        for j in 0..3u64 {
+            let found = false
+            for k in 0..3u64 {
+                let v = p[k].on(j) / step
+                if v.abs() < 1.0e-7 { continue }
+                if found || !((v.abs() - 1.0).abs() < 1.0e-7) { out.i.push(2); return }
+                found = true
+                axis[j] = k
+                flip[j] = v < 0.0
+            }
+            if !found { out.i.push(2); return }
+            let size = g.size[axis[j]]
+            out.b.push_u32_le(size.to_u32())
+            // As in ogt_vox's documented convention, a model pivots at floor(size / 2).
+            // Choose a common origin so an odd-sized first grid can also sit on the lattice.
+            let t = p[3].on(j) / step - (size % 2).to_f64() * 0.5
+            if i == 0 { offset[j] = std.f64.floor(t + 0.5) - t }
+            let v = t + offset[j]
+            let whole = std.f64.floor(v + 0.5)
+            if !((v - whole).abs() < 1.0e-6 && whole.abs() <= 2147483647.0) { out.i.push(3); return }
+            if j > 0 { at.push_byte(32) }
+            at.push_i64(whole.to_i64())
+        }
+        if axis[0] == axis[1] || axis[0] == axis[2] || axis[1] == axis[2] { out.i.push(2); return }
+        let id = (2 + 2 * i).to_u32()
+        vox_node(mut nodes, id, name, at)
+        vox_chunk(mut nodes, "nSHP", 20)
+        for word in [id + 1, 0, 1, i.to_u32(), 0] { nodes.push_u32_le(word) }
+        let index = Vec.filled<u8>(inks + 1, 0u8)
+        let count = 0u64
+        for ink in g.cell {
+            if ink == 0 { continue }
+            count += 1
+            let k = ink.to_u64()
+            if index[k] != 0 { continue }
+            let rgb = 0xff000000u32
+            for c in 0..3u64 {
+                let channel = store(std.f64.clamp(palette[(k - 1) * 4 + c], 0.0, 1.0))
+                rgb = rgb | (channel.to_u32() << (8 * c).to_u32())
+            }
+            let slot = 0u64
+            while slot < colors.len() && colors[slot] != rgb { slot += 1 }
+            if slot == 255 { out.i.push(1); return }
+            if slot == colors.len() { colors.push(rgb) }
+            index[k] = (slot + 1).to_u8()
+        }
+        vox_chunk(mut out.b, "XYZI", 4 + count * 4)
+        out.b.push_u32_le(count.to_u32())
+        for z in 0..g.size[2] { for y in 0..g.size[1] { for x in 0..g.size[0] {
+            let ink = g.cell[g.index(x, y, z)]
+            if ink == 0 { continue }
+            let cell = [x, y, z]
+            for j in 0..3u64 {
+                let k = axis[j]
+                let v = if flip[j] { g.size[k] - 1 - cell[k] } else { cell[k] }
+                out.b.push_byte(v.to_u8())
+            }
+            out.b.push_byte(index[ink.to_u64()])
+        } } }
+    }
+    out.b.push_bytes(nodes)
+    vox_chunk(mut out.b, "RGBA", 1024)
+    for color in colors { out.b.push_u32_le(color) }
+    for _k in colors.len()..256u64 { out.b.push_u32_le(0) }
+    let size = (out.b.len() - 20).to_u32()
+    let header = out.b.slice_mut(16, 20)
+    std.bytes.store_u32_le_slice(mut header, 0, size)
+    out.i.push(0)
 }

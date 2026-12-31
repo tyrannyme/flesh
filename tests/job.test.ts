@@ -5,7 +5,7 @@ import test from "node:test";
 import { png } from "../src/ts/png.ts";
 import { radio } from "./radio.ts";
 
-type Answer = { glb?: string; report?: { notes: string[] }; printed: string; modules: string[]; wrong?: string };
+type Answer = { glb?: string; vox?: string; report?: { notes: string[] }; printed: string; modules: string[]; wrong?: string };
 
 /** What a job gives, or what it says is wrong. Bytes go in and out as base64. */
 function run(job: { script: string; modules?: Record<string, string>; palette?: Record<string, string>; picture?: Uint8Array; model?: string; change?: string }): Answer {
@@ -15,7 +15,7 @@ function run(job: { script: string; modules?: Record<string, string>; palette?: 
     const bytes = (text) => new Uint8Array(Buffer.from(text, "base64"));
     const out = process.stdout, end = process.exit.bind(process);
     const answer = await job({ name: "crate", ...rest, ...(picture && { references: { sheet: bytes(picture) } }), ...(model && { model: bytes(model) }), ...(change && { change: bytes(change) }) })
-      .then((done) => ({ ...done, glb: done.glb && Buffer.from(done.glb).toString("base64") }), (error) => ({ wrong: error.message, printed: error.printed, modules: [] }));
+      .then((done) => ({ ...done, vox: done.vox && Buffer.from(done.vox).toString("base64"), glb: done.glb && Buffer.from(done.glb).toString("base64") }), (error) => ({ wrong: error.message, printed: error.printed, modules: [] }));
     out.write(JSON.stringify(answer), () => end(0));`;
   const { stdout, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", program], { encoding: "utf8", maxBuffer: 1 << 26 });
   assert.ok(stdout, stderr);
@@ -128,4 +128,23 @@ console.log(Object.keys(model), bones, sockets.map(s=>s.name), clips.map(c=>c.na
 export default moving(model, { clips: { turn: null } });` });
   assert.equal(omitted.wrong, undefined);
   assert.equal(omitted.report!.notes.filter((n) => n.startsWith("The saved model moves in the clip turn,")).length, 1);
+});
+
+test("a job saves its exported grids with the GLB and leaves a note if they cannot share a VOX file", () => {
+  const script = `import { voxels } from "flesh";
+    const a = voxels([3, 3, 3], g => g.box([0, 0, 0], [3, 3, 3], "#123"));
+    export default { body: a, lid: a.up(3 / 16) };`;
+  const made = run({ script });
+  assert.ok(made.glb && made.vox, made.wrong);
+  assert.equal(Buffer.from(made.vox, "base64").toString("ascii", 0, 4), "VOX ");
+  assert.equal(run({ script }).vox, made.vox);
+  for (const [paint, why] of [
+    ['voxels([257, 1, 1], g => g.box([0, 0, 0], [257, 1, 1], "#fff"))', /256 cells/],
+    ['voxels([256, 1, 1], g => { for (let i = 0; i < 256; i++) g.box([i, 0, 0], [1, 1, 1], "#" + i.toString(16).padStart(6, "0")); })', /255 colours/],
+  ] as const) {
+    const big = run({ script: `import { voxels } from "flesh"; export default ${paint};` });
+    assert.ok(big.glb, big.wrong);
+    assert.equal(big.vox, undefined);
+    assert.match(big.report!.notes.join(" "), why);
+  }
 });

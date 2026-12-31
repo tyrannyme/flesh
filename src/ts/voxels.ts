@@ -1,3 +1,4 @@
+import { rememberGrid } from "./vox.ts";
 import { call, op } from "./kernel.ts";
 import { linear, Shape, type Color, type Point } from "./shape.ts";
 
@@ -12,8 +13,8 @@ interface Grid {
 export type Voxels = Shape & { readonly count: number; readonly voxelSize: Point; readonly colors: number };
 
 function dimensions(size: Point, who: string): void {
-  if (!Array.isArray(size) || size.length !== 3 || ![...size].every((n) => Number.isInteger(n) && n >= 1 && n <= 256))
-    throw new Error(`${who}: give the grid three whole sizes from 1 to 256, as in [8, 4, 8].`);
+  if (!Array.isArray(size) || size.length !== 3 || ![...size].every((n) => Number.isInteger(n) && n >= 1 && n <= 4096))
+    throw new Error(`${who}: give the grid three whole sizes from 1 to 4096, as in [8, 4, 8].`);
 }
 
 function axisOf(axis: Axis): number {
@@ -26,7 +27,8 @@ function axisOf(axis: Axis): number {
 export function voxels(size: Point, paint: (grid: Grid) => void, { unit = 1 / 16 } = {}): Voxels {
   dimensions(size, "voxels");
   size = [...size];
-  if (!Number.isFinite(unit) || unit <= 0 || !Number.isFinite(unit * 256) || unit / 2 === 0)
+  if (size.reduce((n, side) => n * (side + 2), 1) > 258 ** 3) throw new Error("voxels: this grid needs too many cells. Split it into smaller grids, for example [256, 256, 256].");
+  if (!Number.isFinite(unit) || unit <= 0 || !Number.isFinite(unit * Math.max(256, ...size)) || unit / 2 === 0)
     throw new Error("voxels: give a positive cell width in metres, as in { unit: 1 / 16 }.");
   if (typeof paint !== "function") throw new Error("voxels: give a function to paint the grid, as in g => g.box([0, 0, 0], [1, 1, 1], \"#abc\").");
   const palette = [unit];
@@ -82,5 +84,7 @@ export function voxels(size: Point, paint: (grid: Grid) => void, { unit = 1 / 16
   if (trouble === 2) throw new Error("voxels: the surface has over a million grid corners. Split it into smaller grids.");
   const count = r.int();
   const used = r.int();
-  return Object.assign(new Shape(r.mesh()), { count, voxelSize: size, colors: used });
+  const mesh = r.mesh();
+  rememberGrid(mesh, commands, palette);
+  return Object.assign(new Shape(mesh), { count, voxelSize: size, colors: used });
 }

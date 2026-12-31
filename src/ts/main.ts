@@ -23,9 +23,9 @@ for (const flag of ["--only", "--at", "--from", "--beside", "--wireframe"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
-const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed" && a !== "--dark" && a !== "--unsigned" && a !== "--triangles");
+const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--vox" && a !== "--web" && a !== "--packed" && a !== "--dark" && a !== "--unsigned" && a !== "--triangles");
 if (stray) {
-  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --unsigned, --dark, --triangles, --wireframe, --psx, --facts and --version. For another view, --from front,left,above.`);
+  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --vox, --unsigned, --dark, --triangles, --wireframe, --psx, --facts and --version. For another view, --from front,left,above.`);
   process.exit(1);
 }
 if (args.includes("--version")) {
@@ -63,6 +63,7 @@ if (!file || args.includes("--help")) {
                        --psx "#22302f,30" says the fog's colour and how many metres one sees
   --web                write the model for a game that is downloaded: pictures at half their width, and no bumps where they hardly show.
                        A model seen up close says in its script what stays: export const web = { half: false, bumps: true }
+  --vox                save the voxel grids of a script together in a MagicaVoxel file
   --packed             write shapes and turns in fewer bytes, for programs that know KHR_mesh_quantization
   --unsigned           leave the word flesh out of the file, where the format has a place for the tool that wrote it
   --at wave            also a clip as a strip of six moments. --at wave,0.4 draws the model at that second, from four sides
@@ -118,6 +119,7 @@ const { run, steady } = await import("./run.ts");
 const { glb } = await import("./glb.ts");
 const { FOUR, coarse, foggy, inFog, moments, night, picture, pieces, within } = await import("./picture.ts");
 const { png } = await import("./png.ts");
+const { voxFile } = await import("./vox.ts");
 const { check, flat, kitOf, metres, sockets, standing, strays } = await import("./check.ts");
 const { open, read } = await import("./read.ts");
 const clock = performance.now.bind(performance);
@@ -129,6 +131,7 @@ try {
     throw new Error("Choose --wireframe triangles, --wireframe faces or --wireframe hard.");
   const done = /\.glb$/i.test(file);
   const [light, packed, unsigned] = ["--web", "--packed", "--unsigned"].map((a) => args.includes(a));
+  if (done && args.includes("--vox")) throw new Error("--vox needs the original grids. Build from the script that paints them.");
   if (done && (light || packed || unsigned)) throw new Error(`${light ? "--web" : packed ? "--packed" : "--unsigned"} says how the model of a script is written, and this one is finished. Build it from its script again.`);
   const mist = values["--psx"];
   const [tone, distance] = mist?.startsWith("#") || mist?.startsWith(",") ? mist.split(",", 2) : ["", mist];
@@ -143,6 +146,7 @@ try {
   const seen = other ? read(bytes) : still;
   const kit = kitOf(seen);
   const { size, parts: list, notes, ideas } = check(still, motion?.handed || !!motion?.body || undefined, !!motion, sunk);
+  const vox = args.includes("--vox") ? voxFile(flat(still), notes, true) : undefined;
   const big = Math.max(...size);
   const room = fog ? foggy(fog) : args.includes("--dark") ? night(big) : {};
   const shown = (one: { width: number; height: number; rgb: Uint8Array }) => png(fog ? coarse(one, fog) : one);
@@ -150,6 +154,7 @@ try {
   // A finished model may lie in a folder that is not ours to write in.
   const to = done ? name : path.join(path.dirname(file), name);
   if (!done) fs.writeFileSync(`${to}.glb`, bytes);
+  if (vox) fs.writeFileSync(`${to}.vox`, vox);
   fs.writeFileSync(`${to}.png`, image);
   const by = (s: readonly number[]) => s.map((x) => metres(x, big)).join(" × ");
   console.log(`${name}  ${by(size)} m  ${triangles.toLocaleString("en")} triangles  ${((done ? fs.statSync(file).size : bytes.length) / 1024).toFixed(0)} KB  ${(clock() - began).toFixed(0)} ms`);
@@ -276,7 +281,7 @@ try {
   for (const line of motion?.meant ?? []) console.log(`~ unnatural on purpose: ${line}`);
   for (const note of [...notes, ...(motion ? [...motion.notes, ...strays(motion)] : [])]) console.log(`! ${note}`);
   if (!done) for (const idea of ideas) console.log(`? ${idea}`);
-  console.log(`${done ? "" : `${to}.glb\n`}${drawn.join("\n")}`);
+  console.log(`${done ? "" : `${to}.glb\n`}${vox ? `${to}.vox\n` : ""}${drawn.join("\n")}`);
 } catch (error) {
   const { explain } = await import("./help.ts");
   const e = error as Error;

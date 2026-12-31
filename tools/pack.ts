@@ -10,7 +10,7 @@ const repo = path.resolve(import.meta.dirname, "..");
 const parts = ["src/ts", "src/fonts", "src/human", "examples", "docs/guide.md", "docs/moving.md", "docs/fbx-write.md", "docs/fbx-read.md", "flesh.wasm", "LICENSE"];
 
 if (fs.existsSync(out)) throw new Error(`${out} is there already.`);
-for (const part of parts) fs.cpSync(path.join(repo, part), path.join(out, part), { recursive: true, filter: (file) => !/\.(glb|png)$/.test(file) });
+for (const part of parts) fs.cpSync(path.join(repo, part), path.join(out, part), { recursive: true, filter: (file) => !/\.(glb|png|vox)$/.test(file) });
 const { name, version, description, license, type, exports, bin, engines } = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")) as Record<string, unknown>;
 fs.writeFileSync(path.join(out, "package.json"), `${JSON.stringify({ name, version, description, license, type, exports, bin, engines }, null, 2)}\n`);
 if (commit) fs.writeFileSync(path.join(out, "installed.json"), `${JSON.stringify({ commit, date })}\n`);

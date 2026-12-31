@@ -10,6 +10,7 @@ import { open, read } from "./read.ts";
 import { steady } from "./run.ts";
 import { partsOf } from "./script.ts";
 import { Shape } from "./shape.ts";
+import { voxFile } from "./vox.ts";
 import { beside } from "./text.ts";
 
 /** A script from a program that keeps its models somewhere else than in files. */
@@ -33,6 +34,8 @@ export interface Job {
 export interface Done {
   /** None for a question. */
   glb?: Uint8Array;
+  /** A MagicaVoxel scene when the exported shapes contain voxel grids that fit. */
+  vox?: Uint8Array;
   report?: Report;
   /** What it said with console.log, the last 4,000 characters. */
   printed: string;
@@ -251,7 +254,8 @@ export async function job(what: Job): Promise<Done> {
     const report = check(parts, undefined, undefined, sunkOf(sunk, parts));
     if (made instanceof Moving) report.notes.push(...made.meant.map((m) => `Unnatural on purpose: ${m}`), ...made.notes, ...strays(made));
     if (change) report.notes.push(...lost(change, bytes));
-    return { ...answer, glb: bytes, report };
+    const vox = voxFile(flat(parts), report.notes);
+    return { ...answer, glb: bytes, ...(vox && { vox }), report };
   } catch (thrown) {
     const error = thrown instanceof Error ? thrown : new Error(`The script threw ${format(thrown)}.`);
     throw new Wrong(wrong(error, what), printed());

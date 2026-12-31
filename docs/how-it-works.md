@@ -21,6 +21,12 @@ projection use a subset of three.js with Earcut. Their versions and licences are
 After updating three.js, check its copy of Earcut and run `node tools/fbx-math.ts` with Bun 1.5 installed.
 The generated module uses the same trigonometry as scripts. The installed command needs only Node.
 
+For MagicaVoxel, the script keeps each grid’s paint commands with its coordinates. The kernel replays them
+to recover the interior, turns the cells from Y up to Z up and packs the grids with one palette. It follows
+the [VOX format](https://github.com/ephtracy/voxel-model/blob/master/MagicaVoxel-file-format-vox.txt)
+and [scene graph extension](https://github.com/ephtracy/voxel-model/blob/master/MagicaVoxel-file-format-vox-extension.txt).
+The [ogt_vox notes on pivots](https://github.com/jpaver/opengametools/blob/master/src/ogt_vox.h) explain how grids with odd side lengths sit in a scene.
+
 ## The mesh
 
 Flat arrays: positions, where each face starts, and a vertex for each corner of a face. Faces may have any number of sides. Everything else is a

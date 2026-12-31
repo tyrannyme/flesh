@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Shape, voxels } from "../src/ts/index.ts";
+import { VOXLoader } from "three/addons/loaders/VOXLoader.js";
+import { voxFile } from "../src/ts/vox.ts";
+import { join, Shape, voxels } from "../src/ts/index.ts";
 import { COLOR } from "../src/ts/kernel.ts";
 import { linear } from "../src/ts/shape.ts";
 
@@ -63,8 +65,61 @@ test("layers run back to front and mirrors fill only empty cells", () => {
 test("the grid refuses empty shapes, bad dimensions and marks with no colour", () => {
   assert.throws(() => voxels([1, 1, 1], () => {}), /empty/);
   assert.throws(() => voxels([1, 1, 1], () => {}, { unit: 0 }), /positive/);
-  for (const w of [0, 257, 1.5, NaN]) assert.throws(() => voxels([w, 1, 1], () => {}), /whole/);
+  assert.throws(() => voxels([257, 256, 256], () => {}), /too many cells/);
+  for (const w of [0, 4097, 1.5, NaN]) assert.throws(() => voxels([w, 1, 1], () => {}), /whole/);
   assert.throws(() => voxels([1, 1, 1], (g) => g.box([1, 0, 0], [1, 1, 1], "#abb")), /fit/);
   assert.throws(() => voxels([1, 1, 1], (g) => g.layer(0, ["a"], {})), /"a"/);
   assert.throws(() => voxels([2, 1, 2], (g) => g.layer(0, ["a", "a."], { a: "#fff" })), /equal rows/);
+});
+
+test("a VOX scene keeps interior cells, placements, names and a common palette", () => {
+  const body = voxels([3, 3, 3], (g) => {
+    g.box([0, 0, 0], [3, 3, 3], "#ab2354");
+    g.box([1, 1, 1], [1, 1, 1], "#345");
+    g.box([2, 0, 0], [1, 1, 1], null);
+  }).stand();
+  const lid = voxels([3, 2, 3], (g) => g.layer(0, ["..a"], { a: "#345" })).up(4 / 16);
+  const notes: string[] = [];
+  const file = voxFile([{ name: "body", shape: body }, { name: "lid", shape: lid }], notes);
+  assert.deepEqual(notes, []);
+  assert.ok(file);
+  assert.equal(new DataView(file.buffer).getUint32(16, true), file.length - 20);
+  const { chunks, scene } = new VOXLoader().parse(file.slice().buffer);
+  assert.equal(chunks.length, 2);
+  const [a, b] = chunks;
+  assert.equal(a!.data.length, 26 * 4);
+  assert.deepEqual([...a!.data.slice(12 * 4, 13 * 4)], [1, 1, 1, 2]);
+  assert.deepEqual(a!.palette.slice(1, 3), [0xff5423ab, 0xff554433]);
+  assert.deepEqual(b!.size, { x: 3, y: 3, z: 2 });
+  assert.deepEqual([...b!.data], [2, 2, 0, 2]);
+  assert.deepEqual(b!.palette, a!.palette);
+  assert.equal(scene.getObjectByName("body")!.position.y, 1);
+  assert.equal(scene.getObjectByName("lid")!.position.y, 4);
+});
+
+test("joined grids turn and reflect without changing the source recipe", () => {
+  const grid = voxels([256, 2, 4], (g) => g.box([255, 1, 0], [1, 1, 1], "#cfe"));
+  const shape = join(grid, grid.scale(-1, 1, 1).right(16)).spin(90);
+  const file = voxFile([{ name: "arms", shape }], [])!;
+  const { chunks, scene } = new VOXLoader().parse(file.slice().buffer);
+  assert.deepEqual(chunks[0]!.size, { x: 4, y: 256, z: 2 });
+  assert.deepEqual([...chunks[0]!.data], [0, 255, 1, 1]);
+  assert.deepEqual([...chunks[1]!.data], [0, 0, 1, 1]);
+  assert.equal(scene.getObjectByName("arms.2")!.position.z, -256);
+  for (const other of [grid.spin(45), grid.up(0.01), grid.scale(2)]) {
+    const notes: string[] = [];
+    assert.equal(voxFile([{ name: "a", shape: grid }, { name: "b", shape: other }], notes), undefined);
+    assert.match(notes[0]!, /No VOX/);
+  }
+});
+
+test("only the colours left in the grid consume VOX palette entries", () => {
+  const shape = voxels([255, 1, 1], (g) => {
+    g.box([0, 0, 0], [255, 1, 1], "#fff");
+    for (let i = 0; i < 255; i++) g.box([i, 0, 0], [1, 1, 1], "#" + i.toString(16).padStart(6, "0"));
+  });
+  const file = voxFile([{ name: "row", shape }], [])!;
+  const { chunks } = new VOXLoader().parse(file.slice().buffer);
+  assert.equal(chunks[0]!.data.at(-1), 255);
+  assert.equal(chunks[0]!.palette[255], 0xfffe0000);
 });

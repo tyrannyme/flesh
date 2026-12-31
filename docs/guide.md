@@ -195,7 +195,8 @@ const tree = voxels([5, 7, 5], (g) => {
 export default tree.up(7 / 32);
 ```
 
-`voxels([width, height, depth], paint, { unit: 1 / 16 })` makes one shape on a centred grid. Each side takes 1 to 256 cells.
+`voxels([width, height, depth], paint, { unit: 1 / 16 })` makes one shape on a centred grid. Each side takes 1 to 4096 cells.
+The grid, with one empty cell around each side, must fit in 258³ cells.
 `unit` is the width of a cell in metres. The shape has one square for each exposed side, with no faces between neighbours.
 
 - `box` and `ellipsoid` take the first cell, the size in cells and a colour. The ellipsoid fills cells whose centres fall inside it.
@@ -205,6 +206,15 @@ export default tree.up(7 / 32);
 
 Read `tree.count` for filled cells, `tree.voxelSize` for the grid dimensions and `tree.colors` for the number of colours still in use,
 including those inside. As on any shape, `tree.size` measures what was built in metres.
+
+Run `flesh tree.ts --vox` to save `tree.vox` alongside the GLB. A job returns the same bytes in `done.vox` automatically.
+Each exported grid becomes one named object in MagicaVoxel, including separate grids put together with `join`.
+The file keeps the cells and colours from the grid, including hidden ones. It leaves out other shapes, later surface paint
+and animation. Operations that replace the grid surface, such as rounding or bending, leave no grid to save.
+
+For VOX, keep each side at most 256 cells long and use at most 255 colours across all grids. Give them the same cell width,
+line up their edges on whole cells and turn them in multiples of 90°. If the grids cannot fit, the GLB still builds and the
+report says why there is no VOX file.
 
 ## Placing
 
