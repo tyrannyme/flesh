@@ -137,6 +137,7 @@ const HEAP_CROSSINGS: i32 = 82
 const MODEL_SHEET: i32 = 85
 const SHEET_SPANS: i32 = 86
 const SHEET_FIT: i32 = 87
+const PAINT_EDGES: i32 = 88
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -465,6 +466,7 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
         MODEL_SHEET => model_sheet(mut r, mut out)
         SHEET_SPANS => sheet_spans(mut r, mut out)
         SHEET_FIT => sheet_fit(mut r, mut out)
+        PAINT_EDGES => paint_edges(mut r, mut out)
         _ => { return false }
     }
     true

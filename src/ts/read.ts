@@ -23,7 +23,9 @@ export const read = (file: Uint8Array, stance: Pose = {}, edit?: Editing): Part[
 /** Checks sample every clip. Share the pictures of this file across those poses. */
 export function playback(file: Uint8Array) {
   const pictures = new Map<string, Texture>();
-  return (stance: Stance = {}) => unpack(file, true, stance, undefined, pictures).parts;
+  // What doesn't bend is built once. Each pose only moves it.
+  const rigid = new Map<string, Shape>();
+  return (stance: Stance = {}) => unpack(file, true, stance, undefined, pictures, rigid).parts;
 }
 
 interface Editing {
@@ -315,7 +317,7 @@ export function imageOf(image: any, bytes: (view: number) => Uint8Array): Uint8A
   throw new Error(`Picture "${image.name ?? data.mimeType}" needs a PNG. Use prepareGlb(bytes, { decode }) before reading this GLB.`);
 }
 
-function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Editing, kept = new Map<string, Texture>()): Model {
+function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Editing, kept = new Map<string, Texture>(), rigid?: Map<string, Shape>): Model {
   const { json, view, numbers, roots, stands, holds, morphed, pose: posed, pull: pulled } = opened(file, stance);
   const editing = typeof stance === "function";
   const texture = (t: { index: number } | undefined, what: string): { [k: string]: Texture } => {
@@ -481,7 +483,13 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
     const from = holds.get(at) ?? at;
     const mesh = json.nodes[from].mesh;
     const skin = json.skins?.[n.skin];
-    const made = mesh === undefined ? undefined : shape(mesh, skin, still ? morphed(from) : []);
+    const key = rigid && mesh !== undefined && !skin && !json.meshes[mesh].primitives.some((p: any) => p.targets?.length)
+      ? mesh + ":" + looks.join(",") : undefined;
+    let made = key === undefined ? undefined : rigid!.get(key);
+    if (!made && mesh !== undefined) {
+      made = shape(mesh, skin, still ? morphed(from) : []);
+      if (key !== undefined) rigid!.set(key, made);
+    }
     const parts: Part[] = (n.children ?? []).filter((c: number) => c !== holds.get(at)).map(node);
     if (still) {
       let shape = skin ? made : made?.matrix(stands[from]!);

@@ -58,6 +58,7 @@ class Picture {
   readonly height: number;
   readonly png: Uint8Array;
   #rgba: Uint8Array;
+  #colors: string[] = [];
   constructor(file: Uint8Array) {
     const { width, height, rgba } = unpng(file);
     this.width = width;
@@ -70,7 +71,8 @@ class Picture {
     const place = (part: number, count: number) => Math.min(count - 1, Math.max(0, Math.floor(part * count)));
     const k = (place(1 - up, this.height) * this.width + place(across, this.width)) * 4;
     if (!(across >= 0 && across <= 1 && up >= 0 && up <= 1) || this.#rgba[k + 3]! < 128) return undefined;
-    return `#${[0, 1, 2].map((c) => this.#rgba[k + c]!.toString(16).padStart(2, "0")).join("")}`;
+    const rgb = () => "#" + (0x1000000 + (this.#rgba[k]! << 16) + (this.#rgba[k + 1]! << 8) + this.#rgba[k + 2]!).toString(16).slice(1);
+    return this.#rgba.length <= 262144 ? (this.#colors[k / 4] ??= rgb()) : rgb();
   }
 }
 

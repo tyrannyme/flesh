@@ -1073,9 +1073,15 @@ export class Shape {
     return this.#hung(mesh, call(op.finish, spots, marks), size, base, bright, { hard });
     function smoothed(): void {
       // Which of them each pixel is, counted from 1, or 0.
-      const spot = new Int32Array(size * size);
-      for (let k = 0; k < n; k++) spot[places[k * 2]!] = k + 1;
-      const edges = p.edges(size, places, spot);
+      const planar = new Int32Array(2 + places.length + Math.ceil((9 * n) / 4));
+      planar.set([size, n]);
+      planar.set(places, 2);
+      const channels = new Uint8Array(planar.buffer, (2 + places.length) * 4);
+      channels.set(p.tones);
+      channels.set(p.finishes, 3 * n);
+      channels.set(p.glows, 6 * n);
+      const spot = call(op.paintEdges, [], planar).i;
+      const edges = spot.subarray(size * size);
       const inside = new Float64Array(EACH);
       // A quarter of the way to the pixel beside it, or away from the one before it at the end of a patch.
       const quarter = (k: number, of: number, step: number, room: number, to: Float64Array) => {
@@ -2178,8 +2184,10 @@ class Painted {
     const { image, finish, shine, bumps } = this.#had;
     const { NORMAL, COLORS, EDGE, OLD, OPEN } = this.#at;
     const made = this.made;
-    let [red, green, blue] = COLORS < 0 ? [this.#tint[0]!, this.#tint[1]!, this.#tint[2]!] : [under[at + COLORS]!, under[at + COLORS + 1]!, under[at + COLORS + 2]!];
-    let [gr, gg, gb] = m.glow;
+    let red = COLORS < 0 ? this.#tint[0]! : under[at + COLORS]!;
+    let green = COLORS < 0 ? this.#tint[1]! : under[at + COLORS + 1]!;
+    let blue = COLORS < 0 ? this.#tint[2]! : under[at + COLORS + 2]!;
+    let gr = m.glow[0], gg = m.glow[1], gb = m.glow[2];
     let { rough, metal } = m;
     let raised = 0;
     if (OLD >= 0) {
@@ -2269,23 +2277,6 @@ class Painted {
     }
     this.finishes[o + 1] = fiftieth(made[6]!);
     this.finishes[o + 2] = fiftieth(made[7]!);
-  }
-  /** Marks those that are far from the one beside them, in colour, finish or glow. */
-  edges(size: number, places: Int32Array, spot: Int32Array): Uint8Array {
-    const { tones, finishes, glows } = this;
-    const edges = new Uint8Array(places.length / 2);
-    const far = (x: number, most: number) => x > most || x < -most;
-    const apart = (a: number, b: number) =>
-      far(tones[a]! - tones[b]!, 20) || far(tones[a + 1]! - tones[b + 1]!, 20) || far(tones[a + 2]! - tones[b + 2]!, 20) ||
-      far(finishes[a]! - finishes[b]!, 40) || far(finishes[a + 1]! - finishes[b + 1]!, 40) || far(finishes[a + 2]! - finishes[b + 2]!, 40) ||
-      glows[a] !== glows[b] || glows[a + 1] !== glows[b + 1] || glows[a + 2] !== glows[b + 2];
-    for (let k = 0; k < edges.length; k++) {
-      const to = places[k * 2]!;
-      if (to % size < size - 1 && places[k * 2 + 2] === to + 1 && apart(k * 3, k * 3 + 3)) edges[k] = edges[k + 1] = 1;
-      const below = to + size < spot.length ? spot[to + size]! - 1 : -1;
-      if (below >= 0 && apart(k * 3, below * 3)) edges[k] = edges[below] = 1;
-    }
-    return edges;
   }
 }
 
