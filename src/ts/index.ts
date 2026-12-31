@@ -10,6 +10,7 @@ export { model } from "./model.ts";
 export { moving, showBones } from "./motion.ts";
 export { carry, person, reach, whereIs } from "./person.ts";
 export { socket } from "./socket.ts";
+export { sheet } from "./sheet.ts";
 export { text } from "./text.ts";
 export { comic, finish, paint, psx } from "./finish.ts";
 export * from "./types.ts";

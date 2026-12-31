@@ -28,3 +28,8 @@ extern service Host {
 @export("flesh_exp") pub fn flesh_exp(x: f64) -> f64 { std.f64.exp(x) }
 @export("flesh_ln") pub fn flesh_ln(x: f64) -> f64 { std.f64.ln(x) }
 @export("flesh_pow") pub fn flesh_pow(x: f64, y: f64) -> f64 { std.f64.pow(x, y) }
+
+// Like the maths above, this is called once for each pixel being painted.
+@export("flesh_sheet_pixel") pub fn flesh_sheet_pixel(x: f64, y: f64, z: f64, nx: f64, nz: f64, tall: f64, fw: i32, fh: i32, sw: i32, sh: i32, bw: i32, bh: i32) -> i32 {
+    flesh.sheet_pixel(x, y, z, nx, nz, tall, fw, fh, sw, sh, bw, bh)
+}

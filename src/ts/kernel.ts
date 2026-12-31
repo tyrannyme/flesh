@@ -40,6 +40,7 @@ interface Exports {
   blood_alloc(size: number, align: number): number;
   blood_free(at: number, size: number): void;
   flesh_call(op: number, f: number, fn: number, i: number, inn: number): number;
+  flesh_sheet_pixel(x: number, y: number, z: number, nx: number, nz: number, tall: number, fw: number, fh: number, sw: number, sh: number, bw: number, bh: number): number;
   flesh_sin(x: number): number;
   flesh_cos(x: number): number;
   flesh_tan(x: number): number;
@@ -189,3 +190,6 @@ const MATHS: { [name in Maths]: (x: number, y?: number) => number } = {
 };
 /** The kernel's own maths, the same on every computer. */
 export const maths = (name: Maths) => MATHS[name];
+
+/** The same scalar operation for every place a paint function asks about. */
+export const sheetPixel = () => kernel().flesh_sheet_pixel;

@@ -1,0 +1,161 @@
+namespace flesh
+
+// A model sheet, read once. Pack three tight rectangles from the feet up, with +X (side: +Z) to
+// the right in all three. A pixel is 0xRRGGBB, or -1 for ground.
+priv fn sheet_ink(pixel: u32, ground: u32, tolerance: i32) -> bool {
+    if pixel >> 24 < 128u32 { return false }
+    if ground >> 24 < 128u32 { return true }
+    for shift in [0u32, 8u32, 16u32] {
+        let a = (pixel >> shift).to_u8().to_i32()
+        let b = (ground >> shift).to_u8().to_i32()
+        if a - b > tolerance || b - a > tolerance { return true }
+    }
+    false
+}
+
+/// The two widest clear gaps between occupied columns. Ignore the outer margins.
+priv fn sheet_cuts(used: [bool]) -> (u64, u64) {
+    let (first, second) = (0u64, 0u64)
+    let (a, b) = (0u64, 0u64)
+    let after = 0u64
+    for x in 0..used.len() {
+        if !used[x] { continue }
+        let gap = x - after
+        if after > 0 && gap > b {
+            let cut = after + gap / 2
+            if gap > a {
+                second = first; b = a
+                first = cut; a = gap
+            } else { second = cut; b = gap }
+        }
+        after = x + 1
+    }
+    (std.num.min(first, second), std.num.max(first, second))
+}
+
+@overflow(wrap) pub fn model_sheet(mut r: Reader, mut out: Block) {
+    let (wide, high) = (r.count(), r.count())
+    let (a, b) = (r.count(), r.count())
+    let right = r.int() != 0
+    let tolerance = r.int()
+    let pixels = r.i[r.iat..]
+    let used = Vec.filled<bool>(wide, false)
+    let ink = Vec.with_capacity<bool>(pixels.len())
+    for k in 0..pixels.len() {
+        let on = sheet_ink(pixels[k].to_u32(), pixels[0].to_u32(), tolerance)
+        ink.push(on)
+        if on { used[k % wide] = true }
+    }
+    let (a, b) = if a == 0 { sheet_cuts(used) } else { (a, b) }
+    let cuts = [0u64, a, b, wide]
+    out.i = Vec.filled<i32>(6, 0)
+    for side in 0u64..3 {
+        let (left, end, top, bottom) = (wide, 0u64, high, 0u64)
+        for y in 0..high {
+            for x in cuts[side]..cuts[side + 1] {
+                if !ink[y * wide + x] { continue }
+                left = std.num.min(left, x)
+                end = std.num.max(end, x + 1)
+                top = std.num.min(top, y)
+                bottom = std.num.max(bottom, y + 1)
+            }
+        }
+        if end == 0 { return }
+        out.i[2 * side] = (end - left).to_i32()
+        out.i[2 * side + 1] = (bottom - top).to_i32()
+        let flip = side == 2 || side == 1 && right
+        for y in 0..(bottom - top) {
+            for x in 0..(end - left) {
+                let k = (bottom - 1 - y) * wide + (if flip { end - 1 - x } else { left + x })
+                let p = pixels[k].to_u32()
+                out.i.push(if ink[k] { ((p & 255u32) << 16 | (p & 65280u32) | (p >> 16 & 255u32)).to_i32() } else { -1 })
+            }
+        }
+    }
+}
+
+/// The paint callback asks once per texel. A surface seen edge-on from all three views takes the front.
+pub fn sheet_pixel(x: f64, y: f64, z: f64, nx: f64, nz: f64, tall: f64, fw: i32, fh: i32, sw: i32, sh: i32, bw: i32, bh: i32) -> i32 {
+    let (u, w, h, start) = if nx.abs() > nz.abs() { (z, sw, sh, fw * fh) }
+        else if nz < 0.0 { (x, bw, bh, fw * fh + sw * sh) } else { (x, fw, fh, 0i32) }
+    let col = u * h.to_f64() / tall + w.to_f64() * 0.5
+    let row = y * h.to_f64() / tall
+    // A face on a pixel boundary may land just short of it after interpolation.
+    let fuzz = 1.0e-9f64
+    if col < -fuzz || col > w.to_f64() + fuzz || row < -fuzz || row > h.to_f64() + fuzz { return -1 }
+    start + std.num.min((row + fuzz).to_i32(), h - 1) * w + std.num.min((col + fuzz).to_i32(), w - 1)
+}
+
+/// Each uninterrupted run, measured at the outside edges of its pixels.
+@overflow(wrap) pub fn sheet_spans(mut r: Reader, mut out: Block) {
+    let tall = r.num()
+    let step = tall / r.num()
+    let row = r.i[r.iat..]
+    let x = 0u64
+    while x < row.len() {
+        if row[x] < 0 { x += 1; continue }
+        let start = x
+        while x < row.len() && row[x] >= 0 { x += 1 }
+        out.f.push((start.to_f64() - row.len().to_f64() * 0.5) * step)
+        out.f.push((x.to_f64() - row.len().to_f64() * 0.5) * step)
+    }
+}
+
+/// Intersection over union at the centres of the sheet's pixels. Extend the grid for parts outside
+/// the drawing. Reduce both pictures together when that would take more than 2048 pixels across.
+@overflow(wrap) priv fn sheet_overlap(m: Mesh, tri: [u64], casts: [bool], side: bool, ink: [i32], w: u64, h: u64, tall: f64) -> f64 {
+    let scale = h.to_f64() / tall
+    let mid = w.to_f64() * 0.5
+    let low = v3(0.0, 0.0, 0.0)
+    let high = v3(w.to_f64(), h.to_f64(), 0.0)
+    let at = Vec.with_capacity<Landed>(m.verts())
+    for v in 0..m.verts() {
+        let p = m.at(v)
+        let q = v3(mid + (if side { p.z } else { p.x }) * scale, p.y * scale, 0.0)
+        low = low.least(q)
+        high = high.most(q)
+        at.push(landed(q))
+    }
+    low = v3(std.f64.floor(low.x), std.f64.floor(low.y), 0.0)
+    let extent = greater(high.x - low.x, high.y - low.y)
+    let by = greater(1.0, extent / 2048.0)
+    let size = std.num.min(2048u64, std.f64.ceil(extent / by).to_u64())
+    for k in 0..at.len() { at[k] = landed(at[k].p.sub(low).mul(1.0 / by)) }
+    let depth = Vec.filled<f32>(size * size, -1.0e30f32)
+    cover_all(m, tri, casts, Holes.none(), at, size, mut depth, 0)
+    let (both, either) = (0u64, 0u64)
+    for y in 0..size {
+        let j = low.y + (y.to_f64() + 0.5) * by
+        for x in 0..size {
+            let i = low.x + (x.to_f64() + 0.5) * by
+            let drawn = i >= 0.0 && j >= 0.0 && i < w.to_f64() && j < h.to_f64() && ink[j.to_u64() * w + i.to_u64()] >= 0
+            let made = depth[y * size + x] == 0.0f32
+            if drawn && made { both += 1 }
+            if drawn || made { either += 1 }
+        }
+    }
+    both.to_f64() / std.num.max(either, 1u64).to_f64()
+}
+
+pub fn sheet_fit(mut r: Reader, mut out: Block) {
+    let tall = r.num()
+    let sizes = [r.count() for _k in 0u64..6]
+    let start = r.iat
+    for k in 0u64..3 { r.iat += sizes[2 * k] * sizes[2 * k + 1] }
+    let m = r.mesh()
+    let tri = m.triangles()
+    let casts = Vec.filled<bool>(tri.len() / 3, true)
+    for k in 0u64..3 {
+        let (w, h) = (sizes[2 * k], sizes[2 * k + 1])
+        out.f.push(sheet_overlap(m, tri, casts, k == 1, r.i[start..start + w * h], w, h, tall))
+        start += w * h
+    }
+}
+
+test "a model sheet counts the silhouette below the feet as well" {
+    let m = box(1.0, 2.0, 1.0)
+    let tri = m.triangles()
+    let casts = Vec.filled<bool>(tri.len() / 3, true)
+    // A box centred at zero overlaps only the lower half of its standing drawing.
+    assert sheet_overlap(m, tri, casts, false, [0, 0, 0, 0, 0, 0, 0, 0], 2, 4, 2.0) == 1.0 / 3.0
+}

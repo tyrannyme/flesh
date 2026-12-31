@@ -397,6 +397,35 @@ The second argument has the face's `middle`, `normal` and `material`, the number
 For twice as many tiles on a mapped shape, write `.uv((p, { uv }) => [uv![0] * 2, uv![1] * 2])`.
 Set `hard: true` on the image for square pixels. Leave out `finish` to keep the picture as it is.
 
+### A model sheet
+
+Draw the front, side and back in that order on a transparent or plain ground. Leave the top left pixel clear of the drawing.
+Here a radio stands 0.3 metres tall, with a box above two feet.
+
+```ts
+import { readFileSync } from "node:fs";
+import { box, paint, sheet } from "flesh";
+
+const plan = sheet(readFileSync(new URL("./radio.png", import.meta.url)), 0.3);
+const [left, right] = plan.front.spans(0.16)[0]!;
+const [rear, nose] = plan.side.spans(0.16)[0]!;
+const body = box(right - left, 0.25, nose - rear).up(0.175);
+const feet = plan.front.spans(0.02).map(([a, b]) => box(b - a, 0.05, nose - rear).at((a + b) / 2, 0.025, 0));
+const radio = { body, left: feet[0]!, right: feet[1]! };
+export default paint(radio, plan.project, 512);
+```
+
+Each view is centred on its outline, with its feet at zero. `spans(y)` gives each solid stretch in metres along X, or Z for
+the side, in increasing order. `plan.back.color(x, y)` gives a hex colour or `undefined` on the ground. The right side looks
+towards the left of the page. For the other side use `sheet(png, 0.3, { side: "left" })`. The two widest clear gaps separate
+the views. To choose the columns yourself give `cuts: [300, 560]`. On plain ground `tolerance: 8` allows each channel to
+differ that much from the top left pixel. On transparent ground alpha below 128 is clear.
+
+`body.paint(plan.project, 512)` takes the view facing the surface most directly, using the side for both sides and keeping
+the old colour where the drawing is clear. Hidden surfaces can pick up the same marks. `plan.fit(radio)` gives `front`,
+`side` and `back` from 0 to 1, the area in both outlines divided by the area in either. It measures the mesh where it stands,
+including parts beyond the drawing, on a grid up to 2048 pixels across. A perfect match scores 1.
+
 ### Painted pictures
 
 `.paint(f)` colours corner points, so it is as fine as the mesh. `.paint(f, 1024)` lays a picture of 1024 pixels over the whole
