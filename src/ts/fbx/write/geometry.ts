@@ -32,30 +32,38 @@ function triangles(input: Input, primitive: Primitive, count: number) {
 function weights(
   input: Input,
   primitive: Primitive,
-  count: number,
-  start: number,
+  mapped: Int32Array,
   clusters: Cluster[],
 ) {
-  const sums = new Float64Array(count);
+  const count = mapped.length;
+  const sets = [];
   for (let set = 0; ; set++) {
     const joints = primitive.attributes["JOINTS_" + set],
       weights = primitive.attributes["WEIGHTS_" + set];
     if (joints === undefined && weights === undefined) break;
-    const ids = input.read(joints!, 4, count),
-      values = input.read(weights!, 4, count);
-    for (let i = 0; i < values.length; i++) {
-      const weight = values[i]!;
-      if (!weight) continue;
-      const cluster = clusters[ids[i]!];
-      if (!cluster || weight < 0) throw new Error("Invalid joint or weight. Bind the mesh again.");
-      const vertex = Math.floor(i / 4);
-      cluster.indices.push(start + vertex);
-      cluster.weights.push(weight);
-      sums[vertex]! += weight;
-    }
+    sets.push({ ids: input.read(joints!, 4, count), values: input.read(weights!, 4, count) });
   }
-  if (sums.some((value) => !value))
-    throw new Error("A vertex has no weight. Bind every vertex to a joint.");
+  for (let i = 0; i < count; i++) {
+    const point = mapped[i]!;
+    if (point < 0) continue;
+    let bound = false;
+    for (const { ids, values } of sets) for (let j = 4 * i; j < 4 * i + 4; j++) {
+      const weight = values[j]!;
+      if (!weight) continue;
+      const cluster = clusters[ids[j]!];
+      if (!cluster || weight < 0) throw new Error("Invalid joint or weight. Bind the mesh again.");
+      // Some avatars repeat a joint. Unreal keeps one entry per point in a
+      // cluster, so add the influences while they are still together.
+      const last = cluster.indices.length - 1;
+      if (cluster.indices[last] === point) cluster.weights[last]! += weight;
+      else {
+        cluster.indices.push(point);
+        cluster.weights.push(weight);
+      }
+      bound = true;
+    }
+    if (!bound) throw new Error("A vertex has no weight. Bind every vertex to a joint.");
+  }
 }
 
 // ufbx calls Transform the geometry-to-bone matrix. TransformLink is the
@@ -154,6 +162,7 @@ export function geometry(
   parts: Map<number, Part>,
   index: number,
   material: ReturnType<typeof materials>,
+  vertexColors: "linear" | "srgb",
 ) {
   const node = input.model.nodes[index]!,
     part = parts.get(index)!;
@@ -200,8 +209,7 @@ export function geometry(
     }
     const slot = slots.indexOf(id);
     const position = input.read(a.POSITION!, 3);
-    const count = position.length / 3,
-      start = vertices.length / 3;
+    const count = position.length / 3;
     const trianglesOfPart = triangles(input, primitive, count);
     const normal = a.NORMAL === undefined ? undefined : input.read(a.NORMAL, 3, count);
     const flat = new Vector3(),
@@ -209,7 +217,15 @@ export function geometry(
       origin = new Vector3();
     if (grid) for (let i = 0; i < position.length; i++)
       position[i] = position[i]! * step + grid.elements[12 + i % 3]!;
-    for (const v of position) vertices.push(v);
+    // Several materials can share one accessor. Keep only this primitive's
+    // points, in source order, with the same numbering for skin and shapes.
+    const mapped = new Int32Array(count).fill(-1);
+    for (const v of trianglesOfPart) mapped[v] = 0;
+    for (let i = 0; i < count; i++) {
+      if (mapped[i]! < 0) continue;
+      mapped[i] = vertices.length / 3;
+      vertices.push(position[3 * i]!, position[3 * i + 1]!, position[3 * i + 2]!);
+    }
     for (let i = 0; i < trianglesOfPart.length; i++) {
       const vertex = trianglesOfPart[i]!,
         k = vertex * 3;
@@ -226,7 +242,7 @@ export function geometry(
         smoothing.push(normal && flat.lengthSq() > Number.EPSILON * size * size ? 1 : 0);
         if (!normal) flat.normalize();
       }
-      corners.push(start + vertex);
+      corners.push(mapped[vertex]!);
       if (normal) normals.push(normal[k]!, normal[k + 1]!, normal[k + 2]!);
       else normals.push(flat.x, flat.y, flat.z);
     }
@@ -236,6 +252,7 @@ export function geometry(
       const cos = maths("cos")(uv.angle),
         sin = maths("sin")(uv.angle);
       for (let i = 0; i < count; i++) {
+        if (mapped[i]! < 0) continue;
         const u = data?.[i * 2] ?? 0,
           v = data?.[i * 2 + 1] ?? 0;
         values.push(u, 1 - v);
@@ -251,11 +268,15 @@ export function geometry(
       const width = input.model.accessors?.[accessor!]?.type === "VEC3" ? 3 : 4;
       const data = accessor === undefined ? undefined : input.read(accessor, width, count);
       for (let i = 0; i < count; i++) {
-        for (let c = 0; c < 3; c++) values.push(srgb(data?.[i * width + c] ?? 1));
+        if (mapped[i]! < 0) continue;
+        for (let c = 0; c < 3; c++) {
+          const value = data?.[i * width + c] ?? 1;
+          values.push(vertexColors === "linear" ? value : srgb(value));
+        }
         values.push(width === 4 ? (data?.[i * width + 3] ?? 1) : 1);
       }
     });
-    if (clusters) weights(input, primitive, count, start, clusters);
+    if (clusters) weights(input, primitive, mapped, clusters);
     if ((primitive.targets?.length ?? 0) !== shapes.length)
       throw new Error("Use the same morph targets on every primitive.");
     shapes.forEach((shape, j) => {
@@ -265,7 +286,8 @@ export function geometry(
       const direction =
         target.NORMAL === undefined ? undefined : input.read(target.NORMAL, 3, count);
       for (let i = 0; i < count; i++) {
-        shape.indices.push(start + i);
+        if (mapped[i]! < 0) continue;
+        shape.indices.push(mapped[i]!);
         for (let c = 0; c < 3; c++) {
           shape.positions.push((delta?.[3 * i + c] ?? 0) * step);
           shape.normals.push(direction?.[3 * i + c] ?? 0);

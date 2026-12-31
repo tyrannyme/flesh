@@ -11,6 +11,10 @@ const began = performance.now();
 const args = process.argv.slice(2).flatMap((a) => /^(--[a-z]+)=(.*)$/s.exec(a)?.slice(1) ?? [a]);
 const values: Record<string, string> = {};
 const closes: string[] = [];
+const convert = args[0] === "convert";
+const linear = convert && args.includes("--linear-colors");
+if (linear) args.splice(args.indexOf("--linear-colors"), 1);
+if (convert && args.includes("--clip")) values["--clip"] = args.splice(args.indexOf("--clip"), 2)[1] ?? "";
 for (let at = 0; (at = args.indexOf("--close")) >= 0; ) closes.push(args.splice(at, 2)[1] ?? "");
 // `--psx` may say the fog: `--psx "#22302f,30"`, its colour and how far one sees.
 const psx = args.indexOf("--psx");
@@ -38,6 +42,7 @@ if (!file || args.includes("--help")) {
   console.log(`flesh: a script in, a model out.
 
   flesh convert chair.glb chair.fbx   writes a new binary FBX. Reverse the arguments to make a GLB
+  flesh convert bird.glb fly.fbx --clip fly --linear-colors   one clip with linear vertex colours for Unreal
   flesh chair.ts     writes chair.glb, and chair.png with the model from four sides
   flesh old.glb      shows and measures a finished model. Its picture goes into the folder you are in
   flesh old.glb --facts  what CatKit's automatic checks need to know of a finished model, as JSON
@@ -73,7 +78,11 @@ if (file === "convert") {
     if (args.length !== 3 || !source || !target || !(fromFbx ? /\.glb$/i.test(target) : /\.glb$/i.test(source) && /\.fbx$/i.test(target)))
       throw new Error("Use flesh convert chair.glb chair.fbx or flesh convert chair.fbx chair.glb.");
     const { readFbx, writeFbx } = await import("./fbx.ts");
-    const result = (fromFbx ? readFbx : writeFbx)(fs.readFileSync(source));
+    const clip = values["--clip"];
+    if (fromFbx && (linear || clip !== undefined)) throw new Error("--clip and --linear-colors are for writing FBX from a GLB.");
+    if (clip === "") throw new Error("Name the clip, as in --clip fly.");
+    const bytes = fs.readFileSync(source);
+    const result = fromFbx ? readFbx(bytes) : writeFbx(bytes, { ...(clip && { clip }), vertexColors: linear ? "linear" : "srgb" });
     fs.writeFileSync(target, result.bytes, { flag: "wx" });
     for (const name of result.missingTextures) console.log(`! Missing picture ${name}`);
     for (const note of result.leftOut) console.log(`! ${note}`);

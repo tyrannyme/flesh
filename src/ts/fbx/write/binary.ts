@@ -120,6 +120,7 @@ export class Scene {
   connections: Element[] = [];
   takes: Element[] = [];
   stop = 0n;
+  durations: number[] = [];
   object(kind: string, name: string, type: string, ...children: Element[]) {
     const id = BigInt(this.objects.length + 2);
     const suffix =
@@ -139,6 +140,10 @@ export class Scene {
     for (const { name } of this.objects) counts.set(name, (counts.get(name) ?? 0) + 1);
     // Keep glTF coordinates. FBX counts centimetres per file unit and names
     // the positive Z axis facing the viewer (the view looks along -Z).
+    // Interchange samples whole frames. Prefer 24 fps when it fits every take,
+    // otherwise try the other standard FBX rates before rounding a clip short.
+    const rates = [[24, 11], [30, 6], [25, 10], [60, 3], [120, 1]] as const;
+    const rate = rates.find(([fps]) => this.durations.every((t) => Math.abs(t * fps - Math.round(t * fps)) < 0.0001));
     const settings = properties(
       ...Object.entries({
         UpAxis: 1,
@@ -152,7 +157,7 @@ export class Scene {
       }).map(([key, v]) => property(key, "int", int(v))),
       property("UnitScaleFactor", "double", 100),
       property("OriginalUnitScaleFactor", "double", 100),
-      property("TimeMode", "enum", int(11)),
+      property("TimeMode", "enum", int(rate?.[1] ?? 1)),
       property("TimeSpanStart", "KTime", 0n),
       property("TimeSpanStop", "KTime", this.stop),
     );
@@ -162,6 +167,10 @@ export class Scene {
         field("FBXVersion", int(7400)),
         field("EncryptionType", int(0)),
       ]),
+      // Matched records observed in a binary 7.4 file exported by Blender 4.5.
+      // Unreal Interchange needs both with this footer. Neither uses the wall clock.
+      field("FileId", Buffer.from("28b32aebb624ccc2bfc8b02aa92bfcf1", "hex")),
+      field("CreationTime", "1970-01-01 10:00:00:000"),
       section("GlobalSettings", [field("Version", int(1000)), settings]),
       section("Documents", [
         field("Count", int(1)),

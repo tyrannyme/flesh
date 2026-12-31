@@ -94,6 +94,9 @@ smooth line through a few points, for the outline of a `plate`, a `lathe` or a `
 `flesh convert chair.glb chair.fbx` makes a binary FBX 7.4. `flesh convert chair.fbx chair.glb` makes a GLB.
 Give the result a new name. The command keeps embedded pictures and lists missing ones and known losses.
 It never opens picture paths from a model. Use a host program to supply external pictures.
+For Unreal, write one file per take with linear vertex colours, as in
+`flesh convert bird.glb fly.fbx --clip fly --linear-colors`. In a script use
+`writeFbx(glb, { clip: "fly", vertexColors: "linear" })`.
 
 In a file script, `import { readFbx, writeFbx } from "flesh/fbx"`. Use `model(readFbx(input).bytes)` for the shapes
 of an FBX and `writeFbx(glb).bytes` for an FBX from a finished GLB. Keep the original until you have checked the

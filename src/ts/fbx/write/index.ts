@@ -6,7 +6,10 @@ import { Input } from "./input.ts";
 import { materials, type Decode } from "./materials.ts";
 
 /** Write one FBX model per glTF node, including animated nodes without a rig. */
-export function writeFbx(bytes: Uint8Array, { decode }: { decode?: Decode } = {}): {
+export function writeFbx(
+  bytes: Uint8Array,
+  { decode, clip, vertexColors = "srgb" }: { decode?: Decode; clip?: string; vertexColors?: "srgb" | "linear" } = {},
+): {
   bytes: Uint8Array;
   clips: string[];
   leftOut: string[];
@@ -14,6 +17,14 @@ export function writeFbx(bytes: Uint8Array, { decode }: { decode?: Decode } = {}
 } {
   const input = new Input(bytes);
   const { model } = input;
+  if (vertexColors !== "srgb" && vertexColors !== "linear")
+    throw new Error('writeFbx: use vertexColors "linear" for Unreal or "srgb" for the default.');
+  if (clip !== undefined) {
+    const takes = (model.animations ?? []).map((a, i) => ({ ...a, name: a.name || `Animation ${i + 1}` }));
+    model.animations = takes.filter((a) => a.name === clip);
+    if (!model.animations.length)
+      throw new Error(`No FBX clip named "${clip}". ${takes.length ? "Choose from " + takes.map((a) => a.name).join(", ") : "Add a clip to the model first"}.`);
+  }
   const scene = new Scene();
   const parts = new Map<number, Part>();
   const leftOut: string[] = [];
@@ -90,7 +101,7 @@ export function writeFbx(bytes: Uint8Array, { decode }: { decode?: Decode } = {}
   for (const [index, part] of parts) {
     if (model.nodes[index]!.mesh === undefined) continue;
     try {
-      geometry(scene, input, parts, index, material);
+      geometry(scene, input, parts, index, material, vertexColors);
     } catch (error) {
       throw new Error(`${part.name}: ${(error as Error).message}`);
     }

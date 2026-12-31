@@ -8,14 +8,15 @@ import { writeFbx } from "flesh/fbx";
 const { bytes, clips, leftOut, missingTextures } = writeFbx(glb);
 ```
 
-- `clips` lists the names of the takes, sorted.
+- `clips` lists the names of the takes, sorted. Give `{ clip: "idle" }` to export only that take.
+- `vertexColors` defaults to `"srgb"`. Give `"linear"` for readers that expect linear RGB. This affects vertex colours alone.
 - `leftOut` names material maps that did not transfer, for example `Iron: metallic, roughness`.
 - `missingTextures` lists unavailable pictures by basename, or by material and slot when no name is available. The writer never opens a path or URL.
 
 PNG and JPEG travel inside the FBX. A PNG tint is applied in linear colour space. JPEG bytes stay unchanged and the tint stays on the material.
 For other embedded images, supply `writeFbx(glb, { decode })`. The synchronous function `decode(bytes, mimeType)` returns
 `{ width, height, pixels }`, with four bytes per pixel in a `Uint8Array`, red, green, blue, alpha. Flesh encodes the result as PNG.
-The same bytes and the same decoder output give the same file. Object IDs follow scene traversal, embedded pictures have numbered basenames and there is no timestamp.
+The same bytes and the same decoder output give the same file. Object IDs follow scene traversal, embedded pictures have numbered basenames and the FBX file ID and creation time are fixed for compatibility with Unreal Interchange.
 
 ## What transfers
 
@@ -27,6 +28,34 @@ Each clip has its own stack, layer and take. Rigid parts need no bones. Translat
 The writer samples cubic splines and quaternion arcs adaptively and follows the nearest equivalent Euler angles across turns.
 A stepped channel has an extra hold key up to half a millisecond before the change for readers that interpolate all keys linearly.
 The loop flag is a custom property. Other game metadata does not transfer.
+
+## Unreal Engine
+
+Use Flesh 0.9.1 or later. Export again if the file came from an older version. The default Interchange importer
+in Unreal Engine 5.8.4 for Linux rejected the older header. The fixed file ID and creation time match those
+in a binary FBX 7.4 sample exported with Blender 4.5.
+
+```sh
+flesh convert cannon.glb fire.fbx --clip fire --linear-colors
+flesh convert cannon.glb idle.fbx --clip idle --linear-colors
+```
+
+In a script use `writeFbx(glb, { clip: "fire", vertexColors: "linear" })`. Leave out `clip` for a static model.
+The default import of our two-take file produced only the first animation and named it after the file.
+Separate files gave both clips their own assets at the right lengths. Flesh chooses a standard frame rate
+that puts the ends of the takes on whole frames when possible.
+
+- The headless import kept scale, with glTF Y up becoming Unreal Z up in centimetres. A skinned figure,
+  an articulated machine and a VRM-derived GLB kept their joints and weights. Unreal added bones for rigid
+  child meshes and renamed some bones whose names differed only in case.
+- Both the static and animated cannon kept their colour and normal textures. For a painted mesh, use a
+  material that reads vertex colour. The linear option kept the colours in Unreal's render buffer within
+  8-bit rounding in the figure and machine checks.
+- Source normals matched. The default mesh build recalculated normals and tangents and reduced the static
+  cannon's triangle count. To keep the authored shading, turn off normal recomputation and check the built
+  mesh. Flesh leaves tangents to the reader. Give normal maps a UV layout with area on each triangle.
+
+These checks used mesh and animation data, without a rendered viewport. Unity has not been checked.
 
 ## Limits
 

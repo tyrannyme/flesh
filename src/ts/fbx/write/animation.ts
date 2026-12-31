@@ -166,7 +166,9 @@ export function animations(scene: Scene, input: Input, parts: Map<number, Part>)
     });
     if (!channels.length || clips.includes(name))
       throw new Error(`${name}: Give each clip a different name and at least one channel.`);
-    const stop = ticks(Math.max(...channels.map(({ track }) => track.seconds.at(-1)!)));
+    const duration = Math.max(...channels.map(({ track }) => track.seconds.at(-1)!));
+    scene.durations.push(duration);
+    const stop = ticks(duration);
     const stack = scene.object(
       "AnimationStack",
       name,

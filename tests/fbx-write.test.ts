@@ -141,6 +141,31 @@ function inspect(bytes: Uint8Array) {
   return { fbx, fields, array };
 }
 
+test("shared data leaves no stray vertices, colours, weights or morph points", () => {
+  const { make, primitive, add } = triangle();
+  const attributes = {
+    POSITION: add("VEC3", 4, [0, 0, 0, 99, 99, 99, 1, 0, 0, 0, 1, 0]),
+    TEXCOORD_0: add("VEC2", 4, [0, 0, 99, 99, 1, 0, 0, 1]),
+    COLOR_0: add("VEC3", 4, [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1]),
+    JOINTS_0: add("VEC4", 4, Array(16).fill(0)),
+    WEIGHTS_0: add("VEC4", 4, [0.25, 0.75, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]),
+  };
+  const indices = add("SCALAR", 3, [3, 0, 2]);
+  const targets = [{ POSITION: attributes.POSITION }];
+  const { array } = inspect(writeFbx(make({
+    nodes: [{ mesh: 0, skin: 0, children: [1] }, { name: "Joint" }], skins: [{ joints: [1] }],
+    meshes: [{ primitives: [{ ...primitive, attributes, indices, targets }] }],
+  })).bytes);
+  assert.deepEqual(array("PolygonVertexIndex"), [2, 0, -2]);
+  assert.deepEqual(array("Vertices"), [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  assert.deepEqual(array("UV"), [0, 1, 1, 1, 0, 0]);
+  assert.equal(array("Colors").length, 12);
+  assert.deepEqual(array("Indexes"), [0, 1, 2]);
+  assert.deepEqual(array("Indexes", 1), [0, 1, 2]);
+  assert.deepEqual(array("Weights"), [1, 1, 1]);
+  assert.deepEqual(array("Vertices", 1), array("Vertices"));
+});
+
 test("collapsed triangles and primitives without normals stay out of smooth groups", () => {
   const { make, primitive, add } = triangle();
   const { POSITION } = primitive.attributes;
@@ -168,7 +193,9 @@ test("binary FBX keeps the pivot, instances, primitive slots, colour, normals an
   const { bytes } = writeFbx(glb);
   assert.deepEqual(writeFbx(glb).bytes, bytes);
   const { fbx, array, fields } = inspect(bytes);
-  assert.ok(!fbx.includes("CreationTime"));
+  assert.deepEqual(fields.get("FileId"), [Buffer.from("521000000028b32aebb624ccc2bfc8b02aa92bfcf1", "hex")]);
+  assert.equal(fields.get("CreationTime")![0]!.toString("ascii", 5), "1970-01-01 10:00:00:000");
+  close(inspect(writeFbx(glb, { vertexColors: "linear" }).bytes).array("Colors")[0]!, 0.25);
   assert.ok(fbx.includes("Hinge\0\x01Model"));
   assert.equal(fields.get("Model")!.filter((v) => v.includes("Leaf\0\x01Model")).length, 2);
   assert.deepEqual(fields.get("Material")!.map((v) => v.includes("Blue") ? "Blue" : "Red"), ["Blue", "Red"]);
@@ -192,19 +219,22 @@ test("STEP holds to the key, cubic tangents bend a path and a take records the l
     channels: [{ sampler: 0, target: { node: 0, path: "translation" } }],
     samplers: [{ input, output, interpolation }],
   });
-  const { bytes, clips } = writeFbx(
-    make({
-      animations: [
-        animation("snap", add("VEC3", 2, [0, 0, 0, 1, 0, 0]), "STEP"),
-        animation(
-          "bounce",
-          add("VEC3", 6, [0, 0, 0, 0, 0, 0, 4, 0, 0, -4, 0, 0, 0, 0, 0, 0, 0, 0]),
-          "CUBICSPLINE",
-        ),
-      ],
-    }),
-  );
+  const source = make({
+    animations: [
+      animation("snap", add("VEC3", 2, [0, 0, 0, 1, 0, 0]), "STEP"),
+      animation(
+        "bounce",
+        add("VEC3", 6, [0, 0, 0, 0, 0, 0, 4, 0, 0, -4, 0, 0, 0, 0, 0, 0, 0, 0]),
+        "CUBICSPLINE",
+      ),
+    ],
+  });
+  const { bytes, clips } = writeFbx(source);
   assert.deepEqual(clips, ["bounce", "snap"]);
+  const one = writeFbx(source, { clip: "bounce" });
+  assert.deepEqual(one.clips, ["bounce"]);
+  assert.equal(inspect(one.bytes).fields.get("AnimationStack")!.length, 1);
+  assert.throws(() => writeFbx(source, { clip: "wrong" }), /snap, bounce/);
   const { fbx, array } = inspect(bytes);
   assert.ok(fbx.includes("loop"));
   const times = array("KeyTime");
@@ -214,6 +244,19 @@ test("STEP holds to the key, cubic tangents bend a path and a take records the l
   const bounce = array("KeyValueFloat", 3);
   assert.ok(bounce.length > 3);
   array("KeyTime", 3).forEach((t, k) => close(bounce[k]!, 4 * t * (1 - t)));
+});
+
+test("a 1.2-second take ends on a whole frame in the declared FBX time mode", () => {
+  const { add, make } = triangle();
+  const input = add("SCALAR", 2, [0, 1.2]);
+  const output = add("VEC3", 2, [0, 0, 0, 1, 0, 0]);
+  const source = make({ animations: [{
+    name: "slide", channels: [{ sampler: 0, target: { node: 0, path: "translation" } }],
+    samplers: [{ input, output }],
+  }] });
+  const { fields } = inspect(writeFbx(source).bytes);
+  const mode = fields.get("P")!.find((p) => p.includes("TimeMode"))!;
+  assert.equal(mode.readInt32LE(mode.length - 4), 6); // 30 fps
 });
 
 test("a scaled joint keeps the inverse bind even when its resting pose differs", () => {

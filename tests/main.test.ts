@@ -123,6 +123,9 @@ test("convert writes either format only to a new file, and scripts can use the F
   fs.writeFileSync(path.join(dir, "box.ts"), 'import { box } from "flesh"; export default { body: box(1, 2, 3).stand() };');
   assert.equal(run("box.ts").status, 0);
   assert.equal(run("convert", "box.glb", "box.fbx").status, 0);
+  assert.equal(run("convert", "box.glb", "linear.fbx", "--linear-colors").status, 0);
+  assert.match(run("convert", "box.glb", "fly.fbx", "--clip", "fly").stderr, /No FBX clip/);
+  assert.match(run("convert", "box.fbx", "fly.glb", "--clip", "fly").stderr, /writing FBX/);
   assert.match(run("convert", "box.fbx", "box.glb").stderr, /already exists/);
   assert.equal(run("convert", "box.fbx", "back.glb").status, 0);
   assert.equal(fs.readFileSync(path.join(dir, "back.glb")).toString("ascii", 0, 4), "glTF");
