@@ -1,5 +1,6 @@
 import type { Bone, Pose } from "./motion.ts";
-import type { Point } from "./shape.ts";
+import { join, Shape, type Point } from "./shape.ts";
+import { call, op } from "./kernel.ts";
 import { after, cross, dot, frame, length, plus, spun, STILL, turned, undo, unit, type Turn } from "./spin.ts";
 
 /** Where the joints of a person 1 m tall are, in the pose with the arms straight out. The right side is the mirror of the left. */
@@ -44,27 +45,45 @@ export const NAMES = new Set(["Root", ...BONES.flatMap(([name]) => [name, name.r
  * The bones of a person of this height, for `moving`: 22 of them, named as game engines name them, so a clip made for one figure
  * plays on another. The figure is made with its arms straight out to the sides, legs straight down, on the ground around the
  * origin. `places` says where its joints really are, the left side only (+X): `person(1.1, { Neck: [0, 0.62, 0], Head: [0, 0.66, 0] })`.
+ * Or give a standing figure from model(bytes) to find its joints. The arms can hang down or reach out.
  * `heads` is how many heads tall it is: 7.5 if left out, and about 3 for a cartoon. Places of your own go before it.
  */
-export function person(tall = 1.7, { heads, ...places }: { [joint in Joint]?: Point } & { heads?: number } = {}): Body {
+export function person(figure: number | Shape | Record<string, Shape> = 1.7, { heads, ...places }: { [joint in Joint]?: Point } & { heads?: number } = {}): Body {
+  const parts = figure instanceof Shape ? [figure] : typeof figure === "number" ? undefined : Object.values(figure ?? {});
+  if (parts && (!parts.length || !parts.every((s) => s instanceof Shape && s.mesh.corners.length)))
+    throw new Error("person: give the standing figure from model(bytes), a shape or a height in metres.");
+  const shape = parts && join(...parts);
+  const tall = typeof figure === "number" ? figure : shape!.size[1];
   if (!(tall > 0 && Number.isFinite(tall))) throw new Error(`person: a height of ${tall} m can't be. Write person(1.7).`);
   if (heads !== undefined && !(heads >= 2 && heads <= 8)) throw new Error(`person: ${JSON.stringify(heads)} heads can't be. A cartoon is about 3 heads tall, and a grown person 7.5. Write from 2 to 8.`);
   const names = Object.keys(JOINTS);
+  const fit = shape && call(op.fitPerson, [heads ?? 0], [], [{ ...shape.mesh, layers: [] }]).f;
+  if (fit && !fit.length)
+    throw new Error(`person: can't find the legs and outstretched or hanging arms of ${figure instanceof Shape ? "this shape" : Object.keys(figure).join(", ")}. Give one standing figure facing +Z, or set the joints yourself with person(${+tall.toFixed(3)}, { LeftUpperArm: [x, y, z], … }).`);
+  const point = (k: number): Point => [fit![3 * k]!, fit![3 * k + 1]!, fit![3 * k + 2]!];
+  const root: Point = fit ? point(names.length) : [0, 0, 0];
+  if (fit && Math.abs(root[0]) >= point(names.indexOf("LeftUpperLeg"))[0] - root[0])
+    throw new Error(`person: the middle of the figure is at x = ${+root[0].toFixed(3)}. Centre it on x = 0 before fitting, as in figure.at(${-root[0]}, 0, 0).`);
   for (const [name, p] of Object.entries(places)) {
     if (name.startsWith("Right")) throw new Error(`person: give the left side only, as ${name.replace("Right", "Left")}. The right side is its mirror.`);
     if (!names.includes(name)) throw new Error(`person: there is no joint "${name}". The joints are ${names.join(", ")}.`);
     if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite)) throw new Error(`person: ${name} is ${JSON.stringify(p)}. It must be a place, [x, y, z].`);
-    if (name.startsWith("Left") && !(p[0]! > 0)) throw new Error(`person: ${name} is at x = ${p[0]}. A figure looks to +Z, so its left side has x above 0.`);
+    if (name.startsWith("Left") && !(p[0]! > root[0])) throw new Error(`person: ${name} is at x = ${p[0]}. A figure looks to +Z, so its left side has x above ${root[0]}.`);
   }
   const drawn = heads === undefined ? 0 : (1 / heads - HEAD) / (1 / 3 - HEAD);
-  const at = (joint: Joint): Point => places[joint] ?? (JOINTS[joint].map((x, a) => (x + (CARTOON[joint][a]! - x) * drawn) * tall) as unknown as Point);
-  const other = ([x, y, z]: Point): Point => [-x, y, z];
-  const out: Record<string, Bone> = { Root: { from: [0, 0, 0], to: [0, 0, tall * 0.1], bends: false, rest: AHEAD } };
-  for (const [name, on, to, rest] of BONES) out[name] = { from: at(name), to: at(to), on, rest, ...(name === "LeftHand" && { palm: PALM }) };
+  const at = (joint: Joint): Point => places[joint] ?? (fit ? point(names.indexOf(joint)) : JOINTS[joint].map((x, a) => (x + (CARTOON[joint][a]! - x) * drawn) * tall) as unknown as Point);
+  const other = ([x, y, z]: Point): Point => [fit ? 2 * root[0] - x : -x, y, z];
+  const palm = (side: number): Point => {
+    if (!fit) return PALM;
+    const [x, y] = plus(at("LeftHandTip"), at("LeftHand"), -1);
+    return unit([side * y, -x, 0]);
+  };
+  const out: Record<string, Bone> = { Root: { from: root, to: plus(root, [0, 0, tall * 0.1]), bends: false, rest: AHEAD } };
+  for (const [name, on, to, rest] of BONES) out[name] = { from: at(name), to: at(to), on, rest, ...(name === "LeftHand" && { palm: palm(1) }) };
   for (const [name, on, to, rest] of BONES)
     if (name.startsWith("Left"))
       // Mirrored, an arm rests the other way about.
-      out[name.replace("Left", "Right")] = { from: other(at(name)), to: other(at(to)), on: on.replace("Left", "Right"), rest: rest === OUT ? [-0.5, 0.5, 0.5, 0.5] : rest, ...(name === "LeftHand" && { palm: PALM }) };
+      out[name.replace("Left", "Right")] = { from: other(at(name)), to: other(at(to)), on: on.replace("Left", "Right"), rest: rest === OUT ? [-0.5, 0.5, 0.5, 0.5] : rest, ...(name === "LeftHand" && { palm: palm(-1) }) };
   return out as unknown as Body;
 }
 

@@ -1,0 +1,192 @@
+namespace flesh
+
+// Surface heat, after Baran and Popović (2007). Here each connected piece first finds the bones
+// that run through it. The heat sources look inward, and a short diffusion along edges works
+// on open surfaces too. Pieces such as buttons, with no joint inside, stay rigid.
+
+@inline(always) priv fn off_axis(p: V3, a: V3, b: V3, inset: f64) -> V3 {
+    let d = b.sub(a)
+    let t = if d.dot(d) > 0.0 { std.f64.clamp(p.sub(a).dot(d) / d.dot(d), inset, 1.0 - inset) } else { 0.0 }
+    p.sub(a.add(d.mul(t)))
+}
+
+/// A bone ending at the surface of a piece shouldn't bend it. Look inside the segment.
+priv fn through_piece(low: V3, high: V3, a: V3, b: V3) -> bool {
+    let start = 0.2f64
+    let end = 0.8f64
+    for i in 0..3u64 {
+        let d = b.on(i) - a.on(i)
+        let lo = low.on(i) - a.on(i)
+        let hi = high.on(i) - a.on(i)
+        if d == 0.0 {
+            if lo > 0.0 || hi < 0.0 { return false }
+        } else {
+            start = greater(start, if d > 0.0 { lo / d } else { hi / d })
+            end = lesser(end, if d > 0.0 { hi / d } else { lo / d })
+        }
+    }
+    start <= end
+}
+
+/// In the same format as follow. The last column, stored separately, measures the reach to the skeleton.
+@overflow(wrap) pub fn bind_skin(m: Mesh, ends: [V3], on: [u64], mut out: Block) {
+    let n = m.verts()
+    let count = on.len()
+    let piece = m.pieces_of([v for v in 0..n])
+    let low = [m.at(v) for v in 0..n]
+    let high = low.clone()
+    for v in 0..n {
+        let i = piece[v]
+        low[i] = low[i].least(m.at(v))
+        high[i] = high[i].most(m.at(v))
+    }
+    let size = m.across()
+    let loose = Vec.filled<i32>(n, -1)
+    let can = Vec.filled<bool>(n * count, false)
+    let rigid = Vec.filled<u64>(n, NONE)
+    for i in 0..n {
+        if piece[i] != i { continue }
+        let middle = low[i].add(high[i]).mul(0.5)
+        let nearest = 0u64
+        let best = 0.0f64
+        let hits = 0u64
+        let one = 0u64
+        for k in 0..count {
+            let (a, b) = (ends[2*k], ends[2*k + 1])
+            // Far from the skeleton, prefer a long support to a short one by a fingertip.
+            let far = off_axis(middle, a, b, 0.1).length()
+            let reach = lesser(b.sub(a).length(), high[i].sub(low[i]).length())
+            let d = far * far / (far + reach * 0.5 + 1.0e-20)
+            if k == 0 || d < best {
+                nearest = k
+                best = d
+            }
+            if through_piece(low[i], high[i], a, b) {
+                can[i * count + k] = true
+                one = k
+                hits += 1
+            }
+        }
+        // A script may pin a loose piece from any one point. A large or distant one also
+        // needs a look. Encode its first vertex as -2-index, reserving -1 for the skin.
+        if hits == 0 {
+            let check = high[i].sub(low[i]).length() > size * 0.12 || best > size * 0.08
+            loose[i] = if check { -2 - i.to_i32() } else { i.to_i32() }
+        }
+        if hits < 2 { rigid[i] = if hits == 0 { nearest } else { one } }
+    }
+    let tri = m.triangles()
+    let boxes = tri_boxes(m, tri)
+    let found = Vec.new<u64>()
+    let normal = Vec.filled<V3>(n, v3(0.0, 0.0, 0.0))
+    for f in 0..m.faces() {
+        let area = m.area2(f)
+        for c in m.starts[f]..m.starts[f + 1] {
+            let v = m.corners[c]
+            normal[v] = normal[v].add(area)
+        }
+    }
+    let far = Vec.filled<f64>(n, 0.0)
+    let source = Vec.filled<f64>(n * count, 0.0)
+    let score = Vec.filled<f64>(count, 0.0)
+    for v in 0..n {
+        let i = piece[v]
+        out.i.push(loose[i])
+        let p = m.at(v)
+        let b = rigid[i]
+        if b == NONE {
+            let facing = normal[v].unit()
+            for k in 0..count {
+                if !can[i * count + k] { continue }
+                // Pull in the ends a little. Otherwise a joint gets an exact tie over a whole wedge.
+                let d = off_axis(p, ends[2*k], ends[2*k + 1], 0.09)
+                score[k] = d.length()
+                if b == NONE || score[k] < score[b] { b = k }
+            }
+            // The ray toward the bone must start inward and stay inside this sheet. A second
+            // layer of clothing between them is fine. Keep the penalty bounded where a scan
+            // has a hole, or the inside of a mouth looks away from every bone.
+            let near = score[b]
+            for k in 0..count {
+                if !can[i * count + k] || score[k] > near * 2.5 { continue }
+                let d = off_axis(p, ends[2*k], ends[2*k + 1], 0.09)
+                let blocked = d.dot(facing) < -0.05 * score[k]
+                if !blocked && score[k] > size * 1.0e-7 {
+                    boxes.crossed(p, p.sub(d), mut found)
+                    for t in found {
+                        if piece[m.corners[tri[t*3]]] != i { continue }
+                        let (det, along) = pass(m, tri, t, p, d.mul(-1.0))
+                        if det != 0.0 && along > 1.0e-6 && along < 1.0 {
+                            blocked = true
+                            break
+                        }
+                    }
+                }
+                if blocked { score[k] = score[k] * 1.8 }
+            }
+            for k in 0..count { if can[i * count + k] && score[k] < score[b] { b = k } }
+            // Direct relatives share a bend. Unrelated bones only meet where the mesh joins them.
+            let sum = 1.0f64
+            for k in 0..count {
+                if !can[i * count + k] || (on[k] != b && on[b] != k) || score[k] <= 0.0 { continue }
+                let t = greater(0.0, 1.0 - 4.0 * (score[k] - score[b]) / score[k])
+                source[v * count + k] = t * t
+                sum = sum + t * t
+            }
+            source[v * count + b] = 1.0
+            for k in 0..count { source[v * count + k] = source[v * count + k] / sum }
+        } else { source[v * count + b] = 1.0 }
+        far[v] = off_axis(p, ends[2*b], ends[2*b + 1], 0.0).length()
+    }
+    // Screened diffusion on the edge graph. Scale the diffusion length with the local radius.
+    // Use both directions even at a boundary, and read only the previous iterate (Jacobi).
+    let (edges, _) = m.edges()
+    let paths = Vec.new<(u64, u64, f64)>()
+    let total = Vec.filled<f64>(n, 1.0)
+    for (a, b) in edges {
+        if rigid[piece[a]] != NONE { continue }
+        let len = m.at(a).sub(m.at(b)).length()
+        let radius = lesser(far[a], far[b])
+        let w = if len > 0.0 { lesser(2.0, 0.055 * radius * radius / (len * len)) } else { 2.0 }
+        paths.push((a, b, w))
+        total[a] = total[a] + w
+        total[b] = total[b] + w
+    }
+    let heat = source.clone()
+    let next = Vec.filled<f64>(n * count, 0.0)
+    for _step in 0..12u64 {
+        if paths.is_empty() { break }
+        for (a, b, w) in paths {
+            for k in 0..count {
+                next[a * count + k] = next[a * count + k] + w * heat[b * count + k]
+                next[b * count + k] = next[b * count + k] + w * heat[a * count + k]
+            }
+        }
+        for v in 0..n {
+            if rigid[piece[v]] != NONE { continue }
+            for k in 0..count {
+                let j = v * count + k
+                heat[j] = (source[j] + next[j]) / total[v]
+                next[j] = 0.0
+            }
+        }
+    }
+    // The same four bones will move the point in the file and during the motion checks.
+    for v in 0..n {
+        let best = 0.0f64
+        let sum = 0.0f64
+        for _place in 0..4u64 {
+            let b = NONE
+            for k in 0..count {
+                let j = v * count + k
+                if heat[j] > 0.0 && (b == NONE || heat[j] > heat[b]) { b = j }
+            }
+            if b == NONE || heat[b] < best * 0.01 { break }
+            best = greater(best, heat[b])
+            sum = sum + heat[b]
+            heat[b] = -heat[b]
+        }
+        for k in 0..count { out.f.push(greater(0.0, -heat[v * count + k]) / sum) }
+    }
+    out.f.append_copy(far)
+}

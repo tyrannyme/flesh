@@ -1,0 +1,34 @@
+namespace flesh
+
+test "surface weights stay on their own open leg even where the legs touch" {
+    let m = Mesh.empty()
+    let leg = lathe([0.1, 0.0, 0.1, 0.37, 0.1, 0.46, 0.1, 0.5, 0.1, 0.54, 0.1, 0.63, 0.1, 1.0], 24, false)
+    // Leave a hole on both sides of the knee.
+    for x in [-0.1f64, 0.1] {
+        let start = m.verts()
+        for v in 0..leg.verts() { m.vert(leg.at(v).add(v3(x, 0.0, 0.0))) }
+        for f in 0..leg.faces() {
+            if f % 24 != 3 { m.face([leg.corners[c] + start for c in leg.starts[f]..leg.starts[f + 1]]) }
+        }
+    }
+    let ends = Vec.new<V3>()
+    for x in [-0.083f64, 0.083] {
+        for y in [1.0f64, 0.5, 0.5, 0.0] { ends.push(v3(x, y, 0.0)) }
+    }
+    let out = Block.new()
+    bind_skin(m, ends, [NONE, 0, NONE, 2], mut out)
+    for v in 0..m.verts() {
+        let base = 4 * v + (if v < leg.verts() { 0u64 } else { 2u64 })
+        assert (out.f[base] + out.f[base + 1] - 1.0).abs() < 1.0e-10
+        if (m.at(v).y - 0.5).abs() < 0.001 { assert (out.f[base] - 0.5).abs() < 0.08 }
+        if m.at(v).y < 0.1 { assert out.f[base + 1] > 0.99 }
+    }
+}
+
+test "a loose piece on the boundary of two bones stays rigid and reports its location" {
+    let m = box(0.2, 0.2, 0.2)
+    let out = Block.new()
+    bind_skin(m, [v3(0.0, -0.5, -0.2), v3(0.0, 0.0, -0.2), v3(0.0, 0.0, -0.2), v3(0.0, 0.5, -0.2)], [NONE, 0], mut out)
+    assert out.i.len() == m.verts() && out.i[0] == -2
+    for v in 0..m.verts() { assert out.f[2 * v] == out.f[0] && out.f[2 * v + 1] == out.f[1] && out.f[0] == 1.0 }
+}

@@ -1,6 +1,7 @@
-import { opened, read, unbind } from "./read.ts";
+import { apart, opened, read, unbind } from "./read.ts";
 import type { Part, Revision } from "./glb.ts";
-import { carried, Shape, type Point } from "./shape.ts";
+import { Socket } from "./socket.ts";
+import { carried, layerOf, Shape, type Point } from "./shape.ts";
 import { back, NOWHERE, type Matrix } from "./rig.ts";
 import { MORPH, WEIGHT } from "./kernel.ts";
 
@@ -78,6 +79,87 @@ export function model(file: Uint8Array, { clip, at }: { clip?: string; at?: numb
 export interface Changes {
   parts?: Record<string, Shape | null>;
   pivots?: Record<string, Point>;
+  /** Rigid parts and sockets to carry on the new bones. */
+  attach?: Record<string, string>;
+}
+
+/** A replacement skeleton starts from the visible rest pose. Layers from a GLB refer to a node and a
+ * joint or target index. The joint indices expire here, but the names of the expressions survive. */
+export function rebind(old: Saved, bones: string[], { parts = {}, pivots = {}, attach = {} }: Changes, notes: string[]) {
+  const file = opened(old.file);
+  const { json, stands, holds } = file;
+  const joints = new Set<number>((json.skins ?? []).flatMap((skin: any) => skin.joints));
+  const parent = new Map<number, number>();
+  for (const [at, node] of json.nodes.entries()) for (const child of node.children ?? []) parent.set(child, at);
+  const names = new Map([...old.parts].map(([name, { at }]) => [at, name]));
+  const carriers = new Map(Object.entries(attach));
+  const result: Record<string, Shape | Socket> = Object.create(null);
+  const targets = new Map<number, string[]>();
+  for (const [name, { at }] of old.parts) {
+    const from = holds.get(at) ?? at;
+    const mesh = json.meshes[json.nodes[from].mesh];
+    const keys: string[] = Array.from({ length: mesh.primitives[0].targets?.length ?? 0 }, (_, i) => mesh.extras?.targetNames?.[i] ?? `Morph ${i}`);
+    targets.set(from, keys);
+    names.set(from, name);
+    if (parts[name] !== null) notes.push(...differences(name, mesh, file));
+  }
+  for (const name of new Set([...old.parts.keys(), ...Object.keys(parts)])) {
+    const oldPart = old.parts.get(name);
+    const shape = Object.hasOwn(parts, name) ? parts[name] : oldPart?.shape;
+    if (shape === null && oldPart) continue;
+    if (!(shape instanceof Shape)) throw new Error(`moving: give "${name}" a shape or remove an existing part with null.`);
+    const keys = new Set<string>();
+    const layers = shape.mesh.layers.flatMap((layer) => {
+      const tag = carried(layer.id);
+      if (tag?.kind === "bone" && tag.name.startsWith("\0")) return [];
+      if (tag?.kind !== "morph") return [layer];
+      let target = tag.name;
+      if (target.startsWith("\0")) {
+        const [node, index] = target.slice(1).split(":").map(Number);
+        target = targets.get(node!)?.[index!] ?? "";
+        if (!target) throw new Error(`moving: "${name}" carries an unknown expression. Use a shape from this model.`);
+      }
+      if (keys.has(target)) throw new Error(`moving: "${name}" already has the morph "${target}". Give the new morph another name.`);
+      keys.add(target);
+      return [{ ...layer, id: layerOf("morph", target) }];
+    });
+    let next = new Shape({ ...shape.mesh, layers }, shape.origin);
+    const pivot = Object.hasOwn(pivots, name) ? pivots[name] : undefined;
+    if (pivot !== undefined) {
+      if (!Array.isArray(pivot) || pivot.length !== 3 || !pivot.every(Number.isFinite))
+        throw new Error(`moving: give "${name}" a pivot in metres, as in [0, 1, 0].`);
+      next = next.pivot(pivot[0], pivot[1], pivot[2]);
+    }
+    const on = carriers.get(name);
+    const above = parent.get(oldPart?.at ?? -1);
+    if (on !== undefined) next = next.follow(on);
+    else if (above !== undefined && joints.has(above) && !Object.hasOwn(parts, name) && bones.includes(json.nodes[above].name))
+      next = next.follow(json.nodes[above].name);
+    result[name] = next;
+  }
+  for (const name of Object.keys(pivots)) if (!result[name])
+    throw new Error(`moving: there is no part "${name}" for that pivot. Choose from ${Object.keys(result).join(", ")}.`);
+  const inherited = new Map<string, string>();
+  for (const [at, node] of json.nodes.entries()) {
+    if (!stands[at] || node.mesh !== undefined || node.children?.length || joints.has(at) || node.camera !== undefined || node.extensions?.KHR_lights_punctual || !node.name) continue;
+    const name = node.name;
+    if (result[name] || bones.includes(name)) throw new Error(`moving: socket "${name}" shares a name with a part, socket or bone. Give each its own name.`);
+    const { at: point, turn } = apart(stands[at]!);
+    const above = parent.get(at);
+    let on = carriers.get(name);
+    if (above !== undefined && on === undefined) {
+      const was = json.nodes[above].name;
+      if (bones.includes(was)) on = was;
+      else if (names.has(above) && result[names.get(above)!]) inherited.set(name, names.get(above)!);
+      else if (joints.has(above)) notes.push(`Socket "${name}" stays at rest because bone "${was}" is gone. Give it a bone in attach.`);
+    }
+    result[name] = new Socket(point!, turn!, on);
+  }
+  for (const [name, on] of carriers) {
+    if (!result[name]) throw new Error(`moving: there is no part or socket "${name}" to attach. Choose from ${Object.keys(result).join(", ")}.`);
+    if (!bones.includes(on)) throw new Error(`moving: "${name}" follows "${on}", which is no bone. Choose from ${bones.join(", ")}.`);
+  }
+  return { parts: result, inherited, file, targets, names, parent };
 }
 
 function inverse(m: Matrix, name: string): Matrix {

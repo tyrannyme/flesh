@@ -1,0 +1,128 @@
+namespace flesh
+
+// A symmetric standing figure, facing +Z. Our own construction. Measure the narrow section
+// above the shoulders and the gap between the legs. Follow each arm in its own direction,
+// cutting across it at the elbow and wrist. All measurements here are in shares of the height.
+
+/// The middle of a cross section close to the expected joint. Use the edges, so that a
+/// sleeve with only a ring at either end gives the same answer as one with many rings.
+@overflow(wrap) priv fn joint_section(points: [V3], edges: [(u64, u64)], p: V3, axis: V3, radius: f64) -> V3 {
+    let lo = p
+    let hi = p
+    let found = false
+    for (i, j) in edges {
+        let a = points[i].sub(p)
+        let b = points[j].sub(p)
+        let u = a.dot(axis)
+        let v = b.dot(axis)
+        if (u < 0.0) == (v < 0.0) { continue }
+        let q = a.add(b.sub(a).mul(u / (u - v)))
+        if q.dot(q) > radius * radius { continue }
+        let at = p.add(q)
+        lo = if found { lo.least(at) } else { at }
+        hi = if found { hi.most(at) } else { at }
+        found = true
+    }
+    lo.add(hi).mul(0.5)
+}
+
+@overflow(wrap) pub fn fit_person(m: Mesh, heads: f64, mut out: Block) {
+    let low = m.at(0)
+    let high = m.at(0)
+    for v in 0..m.verts() {
+        low = low.least(m.at(v))
+        high = high.most(m.at(v))
+    }
+    let h = high.y - low.y
+    if h <= 0.0 { return }
+    let (edges, _) = m.edges()
+    let up = v3(0.0, 1.0, 0.0)
+    let origin = v3((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5)
+    let points = [m.at(v).sub(origin).mul(1.0 / h) for v in 0..m.verts()]
+    // The calves give the centre even with hair at the back or a thumb in front.
+    let base = joint_section(points, edges, v3(0.0, 0.16, 0.0), up, 0.48)
+    let centre = v3(base.x, 0.0, base.z)
+    origin = origin.add(centre.mul(h))
+    for v in 0..points.len() { points[v] = points[v].sub(centre) }
+    let wide = Vec.filled<f64>(100, 0.0)
+    let gap = Vec.filled<f64>(100, 1.0)
+    for (i, j) in edges {
+        let (a, b) = (points[i], points[j])
+        let start = (lesser(a.y, b.y) * 100.0).to_u64()
+        let end = (greater(a.y, b.y) * 100.0).to_u64()
+        for k in start..std.num.min(end, 99u64) {
+            let t = ((k + 1).to_f64() * 0.01 - a.y) / (b.y - a.y)
+            let x = (a.x + t * (b.x - a.x)).abs()
+            wide[k + 1] = greater(wide[k + 1], x)
+            gap[k + 1] = lesser(gap[k + 1], x)
+        }
+    }
+    let neck = 0.0f64
+    let narrow = 1.0f64
+    for k in 60..91u64 {
+        if wide[k] > 0.0 && wide[k] < narrow {
+            narrow = wide[k]
+            neck = k.to_f64() * 0.01
+        }
+    }
+    if heads > 0.0 { neck = 1.0 - 1.0 / heads }
+    if narrow > 0.15 && heads == 0.0 || neck < 0.46 || wide[16] < 0.025 || wide[16] > 0.27 { return }
+    let hip = neck * 0.59
+    for k in 25..53u64 {
+        if gap[k] < 0.009 && gap[k - 1] >= 0.009 && gap[k - 1] < 0.2 {
+            let guess = k.to_f64() * 0.01 + 0.05
+            if (guess - hip).abs() < 0.06 { hip = guess }
+            break
+        }
+    }
+    hip = std.f64.clamp(hip, neck * 0.48, neck * 0.66)
+    let shoulder = neck - 0.065
+    let across = 0.0f64
+    for k in 35..90u64 {
+        if wide[k] > across && (k.to_f64() * 0.01 - shoulder).abs() < 0.12 { across = wide[k] }
+    }
+    // A T gives a better measurement of the shoulder than the neck does.
+    if across > 0.32 {
+        let arm = joint_section(points, edges, v3(across * 0.65, shoulder, 0.0), v3(1.0, 0.0, 0.0), 0.14)
+        if (arm.y - shoulder).abs() < 0.095 { shoulder = arm.y }
+    }
+    let x = std.f64.clamp(0.096 + (0.86 - neck) * 0.10, 0.08, 0.16)
+    let start = v3(x, shoulder, 0.0)
+    let end = start
+    let far = 0.0f64
+    for p in points {
+        if p.x < x + 0.012 || p.y < shoulder - 0.46 || p.y > shoulder + 0.075 || p.z.abs() > 0.18 { continue }
+        let d = p.sub(start).length()
+        if d > far {
+            far = d
+            end = p
+        }
+    }
+    if far < 0.23 || far > 0.61 || end.x - x < 0.015 && across < 0.13 { return }
+    let along = end.sub(start).unit()
+    let elbow = joint_section(points, edges, start.add(along.mul(far * 0.4)), along, 0.044)
+    let wrist = joint_section(points, edges, start.add(along.mul(far * 0.78)), along, 0.04)
+    let tip = wrist.add(wrist.sub(elbow).unit().mul(far * 0.22))
+    let leg = (wide[16] + gap[16]) * 0.5
+    if leg > 0.2 || wide[16] - gap[16] < 0.009 { return }
+    let knee = joint_section(points, edges, v3(leg, (hip + 0.045) * 0.5, 0.0), up, lesser(leg, 0.07))
+    knee.x = std.f64.clamp(knee.x, leg * 0.85, leg * 1.15)
+    let ankle = joint_section(points, edges, v3(leg, 0.052, 0.0), up, lesser(leg, 0.058))
+    let toes = 0.045f64
+    for p in points { if p.y < 0.06 && p.z > toes { toes = p.z } }
+    let chest = joint_section(points, edges, v3(0.0, hip + (shoulder - hip) * 0.62, 0.0), up, 0.11)
+    let head = joint_section(points, edges, v3(0.0, neck, 0.0), up, 0.085)
+    // In the joint order of person, followed by the root on the floor.
+    for p in [v3(0.0, hip, 0.0), v3(0.0, hip + (shoulder - hip) * 0.23, 0.0), v3(0.0, chest.y, chest.z),
+        v3(0.0, lesser(neck - 0.02, shoulder + 0.024), head.z), v3(0.0, neck, head.z), v3(0.0, 1.0, head.z),
+        v3(0.02, shoulder, 0.0), start, elbow, wrist, tip,
+        v3(leg, hip - 0.015, 0.0), knee, ankle, v3(ankle.x, 0.02, toes * 0.6), v3(ankle.x, 0.02, toes), v3(0.0, 0.0, 0.0)] {
+        out.point(origin.add(p.mul(h)))
+    }
+}
+
+test "a wide solid has no shoulders to fit" {
+    let out = Block.new()
+    fit_person(box(1.0, 1.0, 1.0), 0.0, mut out)
+    assert out.f.len() == 0
+}

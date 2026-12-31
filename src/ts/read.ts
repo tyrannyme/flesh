@@ -417,18 +417,22 @@ function unpack(file: Uint8Array, still: boolean, stance: Pose = {}, edit?: Edit
     return { name: names[at]!, ...(made && { shape: from === at ? made : made.matrix(placed(own(json.nodes[from]))) }), parts, ...(skin ? { skeleton: skeletons[n.skin]!.name } : { place: own(n) }), ...(targets.length ? { morphs: targets } : {}) };
   };
 
+  const clips = still ? [] : clipsOf(json, numbers, (at) => names[holders.get(at) ?? at]!);
+  return { name: json.scenes[json.scene ?? 0].name ?? "", parts: roots.map(node), skeletons, clips };
+}
+
+export function clipsOf(json: any, numbers: Opened["numbers"], part: (node: number) => string): Clip[] {
   const WHAT = { translation: "at", rotation: "turn", scale: "scale", weights: "morphs" } as const;
-  const clips = (still ? [] : json.animations ?? []).map((a: any, at: number): Clip => {
+  return (json.animations ?? []).map((a: any, at: number): Clip => {
     const name = a.name ?? `Clip ${at}`;
     const tracks = a.channels.filter((c: any) => c.target.node !== undefined).map(({ sampler, target }: any): Track => {
       const { input, output, interpolation } = a.samplers[sampler];
       if (interpolation && !["LINEAR", "STEP", "CUBICSPLINE"].includes(interpolation))
-        throw new Error(`Clip "${name}" moves "${names[target.node]}" with ${interpolation}. Export it with straight keys.`);
-      return { part: names[holders.get(target.node) ?? target.node]!, what: WHAT[target.path as keyof typeof WHAT], times: numbers(input), values: numbers(output), ...(interpolation === "STEP" ? { hold: true } : interpolation === "CUBICSPLINE" ? { curved: true } : {}) };
+        throw new Error(`Clip "${name}" moves "${part(target.node)}" with ${interpolation}. Export it with straight keys.`);
+      return { part: part(target.node), what: WHAT[target.path as keyof typeof WHAT], times: numbers(input), values: numbers(output), ...(interpolation === "STEP" ? { hold: true } : interpolation === "CUBICSPLINE" ? { curved: true } : {}) };
     });
     return { name, ...(a.extras?.loop === undefined ? {} : { loop: Boolean(a.extras.loop) }), ...(typeof a.extras?.speed === "number" && { speed: a.extras.speed }), ...(typeof a.extras?.layer === "string" && { layer: a.extras.layer }), ...others(a.extras), tracks };
   });
-  return { name: json.scenes[json.scene ?? 0].name ?? "", parts: roots.map(node), skeletons, clips };
 }
 
 /** The layers that follow and move already know. A number identifies a mesh instance even if names repeat. */
@@ -582,7 +586,7 @@ export function surfaces(file: Uint8Array): { objects: Surface[]; empties: strin
 const turned = (m: ArrayLike<number>): Matrix => [0, 1, 2].flatMap((r) => [m[r]!, m[4 + r]!, m[8 + r]!, m[12 + r]!]);
 
 /** A matrix as a place, a turn and a scale. */
-function apart(m: Matrix): Place {
+export function apart(m: Matrix): Place {
   const scale = [0, 1, 2].map((c) => Math.sqrt(m[c]! ** 2 + m[4 + c]! ** 2 + m[8 + c]! ** 2)) as [number, number, number];
   const [a, b, c, d, e, f, g, h, i] = [0, 1, 2].flatMap((r) => [0, 1, 2].map((k) => m[r * 4 + k]! / (scale[k] || 1))) as [number, number, number, number, number, number, number, number, number];
   // Inside out: turn the first axis round.

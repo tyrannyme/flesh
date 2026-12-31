@@ -126,6 +126,8 @@ const LINES: i32 = 66
 const HULL: i32 = 67
 const COMIC: i32 = 68
 const RIDE: i32 = 69
+const BIND: i32 = 79
+const FIT_PERSON: i32 = 80
 
 /// Runs one operation. False when there is none with that number.
 pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
@@ -266,7 +268,11 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let m = r.mesh()
             for c in if even { m.even_triangles() } else { m.triangles() } { out.i.push(c.to_i32()) }
         }
-        FOLLOW => {
+        FIT_PERSON => {
+            let heads = r.num()
+            fit_person(r.mesh(), heads, mut out)
+        }
+        FOLLOW | BIND => {
             let bones = r.count()
             let on = Vec.with_capacity<u64>(bones)
             for _k in 0..bones {
@@ -276,7 +282,7 @@ pub fn answer(op: i32, mut r: Reader, mut out: Block) -> bool {
             let ends = Vec.with_capacity<V3>(bones * 2)
             for _k in 0..(bones * 2) { ends.push(r.point()) }
             let m = r.mesh()
-            follow(m, ends, on, mut out)
+            if op == BIND { bind_skin(m, ends, on, mut out) } else { follow(m, ends, on, mut out) }
         }
         HAND_OVER => {
             let bones = r.count()

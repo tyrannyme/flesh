@@ -316,3 +316,37 @@ test("adding a form pads both tangents of a cubic morph track and leaves its oth
   assert.deepEqual(pose.lid!.middle, [0, 0.75, 0]);
   assert.deepEqual(pose.copy!.middle, [0, 0.75, 0]);
 });
+
+test("a replacement skeleton discards old joint indices and carries expressions, parts and sockets", () => {
+  const old = moving({
+    body: box(0.4, 2, 0.4).stand().follow(([, y]) => ({ lower: 1 - y / 2, upper: y / 2 }))
+      .morph("wide", ([x, y, z]) => [x * 2, y, z]),
+    cap: box(0.4, 0.2, 0.4).up(2).follow("upper"),
+    grip: socket([0, 2, 0], [1, 0, 0]).follow("upper"),
+  }, { bones: { lower: { from: [0, 0, 0], to: [0, 1, 0] }, upper: { on: "lower", to: [0, 2, 0] } },
+    clips: { nod: { upper: { 0: {}, 1: { turn: [0, 0, 25] } } } } });
+  for (const packed of [false, true]) {
+    const file = glb("figure", old.parts, old, { packed }).bytes;
+    const saved = model(file);
+    const bones = { base: { from: [0, 0, 0], to: [0, 1, 0] }, tip: { on: "base", to: [0, 2, 0] } } as const;
+    const bind = () => moving(saved, { bones, parts: { cap: saved.cap!.follow("tip") }, attach: { grip: "tip" },
+      clips: { bend: { tip: { 0: {}, 1: { turn: [0, 0, 90] } }, body: { 0: {}, 1: { wide: 1 } } } } });
+    const next = bind();
+    assert.ok(next.notes.some((s) => s.includes("nod")));
+    const bytes = glb("figure", next.parts, next).bytes;
+    const again = bind();
+    assert.deepEqual(glb("figure", again.parts, again).bytes, bytes);
+    const { json } = surfaces(bytes);
+    assert.deepEqual(json.skins[0].joints.map((i: number) => json.nodes[i].name), ["base", "tip"]);
+    assert.deepEqual(json.meshes.find((m: any) => m.name === "body").extras.targetNames, ["wide"]);
+    const end = model(bytes, { clip: "bend", at: 1 });
+    assert.ok(Math.abs(end.cap!.middle[0] + 1) < 0.0001);
+    assert.ok(end.body!.bounds.low[0] < -0.95);
+    const grip = json.nodes.findIndex((n: any) => n.name === "grip");
+    assert.ok(json.nodes.find((n: any) => n.name === "tip").children.includes(grip));
+    assert.ok(Math.abs(json.nodes[grip].rotation[1] - Math.SQRT1_2) < 1e-6);
+    assert.throws(() => moving(saved, { bones, attach: { grip: "lost" } }), /grip.*lost.*base/);
+    assert.throws(() => moving(saved, { bones, attach: { missing: "tip" } }), /missing.*attach/);
+    assert.deepEqual(glb("figure", moving(saved).parts, moving(saved)).bytes, file);
+  }
+});

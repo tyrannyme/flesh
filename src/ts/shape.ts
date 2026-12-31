@@ -251,7 +251,7 @@ export function gripped(shape: Shape, hands: { bone: string; [place: string]: Po
 }
 /** Whether a layer says for each point how far it is to another place. */
 const leads = (l: Layer) => l.width === 3 && ["morph", "hand"].includes(carried(l.id)?.kind ?? "");
-function layerOf(kind: Carried, name: string): number {
+export function layerOf(kind: Carried, name: string): number {
   const at = named.findIndex((n) => n.kind === kind && n.name === name);
   return FIRST + (at >= 0 ? at : named.push({ kind, name }) - 1);
 }

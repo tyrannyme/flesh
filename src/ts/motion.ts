@@ -1,13 +1,13 @@
 import { anatomy, broken, looks, measured, type Anatomy, type Look, type Wrong } from "./anatomy.ts";
 import { along, slopes } from "./ease.ts";
 import { aimed, aims, eyesOf, type Aim } from "./look.ts";
-import { saved, revise, type Changes } from "./model.ts";
-import { open, own, playback, said } from "./read.ts";
+import { saved, rebind, revise, type Changes } from "./model.ts";
+import { clipsOf, open, own, playback, said } from "./read.ts";
 import { glb, type Part, type Place } from "./glb.ts";
 import { call, MATERIAL, maths, MORPH, op, WEIGHT, type Layer } from "./kernel.ts";
 import { composed } from "./person.ts";
 import { back, NOWHERE, placed, times, type Clip, type Extras, type Matrix, type Skeleton, type Track } from "./rig.ts";
-import { carried, join, reopened, Shape, type Point } from "./shape.ts";
+import { ball, carried, join, reopened, rod, Shape, type Point } from "./shape.ts";
 import type { Parts } from "./finish.ts";
 import { Socket } from "./socket.ts";
 import { after, cross, degrees, dot, length, plus, spun, STILL, turned, undo, unit, type Turn } from "./spin.ts";
@@ -78,6 +78,9 @@ const RATE = 30;
 /** Words with a meaning of their own, so nothing that moves can have them as its name. */
 const TAKEN = ["loop", "ease", "seconds", "pose", "unnatural", "look", "mood"];
 const REST = { move: [0, 0, 0], turn: [0, 0, 0], scale: [1, 1, 1] } as const;
+
+// File tracks have typed arrays, spherical interpolation for turns and sometimes cubic tangents.
+const fileMoment = (t: Track, at: number) => said(t.times as Float64Array, t.values as Float64Array, "curved" in t ? "CUBICSPLINE" : t.hold ? "STEP" : "LINEAR", at, t.what === "turn");
 
 /** A model that moves. */
 export class Moving {
@@ -320,6 +323,30 @@ function skeleton(bones: { [name: string]: Bone }): Joint[] {
   return out;
 }
 
+/** A study to export on its own. Look from the front to see the joints through the figure from two sides. */
+export function showBones(figure: Shape | Record<string, Shape>, bones: Record<string, Bone>): Shape {
+  const shapes = figure instanceof Shape ? [figure] : Object.values(figure);
+  if (!shapes.length || !shapes.every((s) => s instanceof Shape && s.mesh.corners.length))
+    throw new Error("showBones: give a shape or the parts returned by model(bytes).");
+  const body = join(...shapes.map((s) => new Shape({ ...s.mesh, layers: s.mesh.layers.filter((l) => !carried(l.id)) })));
+  const joints = skeleton(bones).filter((j) => j.bends);
+  if (!joints.length) throw new Error("showBones: give the bones to draw, as in showBones(old, person(old)).");
+  const r = Math.max(...body.size) * 0.005;
+  const view = (side: boolean) => {
+    const flat = (side ? body.spin(-90) : body).scale(1, 1, 0.02);
+    const front = flat.bounds.high[2] + 3 * r;
+    const project = ([x, y, z]: Point): Point => [side ? -z : x, y, front];
+    const marks = joints.flatMap(({ from, to }) => {
+      const a = project(from), b = project(to);
+      return [ball(r * 1.7, 12).at(...a).color("#fff09c"),
+        ...(length(plus(a, b, -1)) > r ? [rod(a, b, r, 8).color("#ed493d")] : [])];
+    });
+    return join(flat, ...marks);
+  };
+  const front = view(false);
+  return join(front, view(true).rightOf(front, -12 * r));
+}
+
 /** Which way a palm faces, checked: it can't face along its own fingers. */
 function palmOf(name: string, palm: Point, from: Point, to: Point): Point {
   const way = three(`moving: palm of the bone ${name}`, palm);
@@ -369,8 +396,7 @@ function finished(file: Uint8Array): Moving {
   const { parts, skeletons, clips } = open(file);
   const out = new Moving(playback(file)(), parts, skeletons, clips, []);
   out.file = file;
-  // File tracks have typed arrays, spherical interpolation for turns and sometimes cubic tangents.
-  out.moment = (t, at) => said(t.times as Float64Array, t.values as Float64Array, "curved" in t ? "CUBICSPLINE" : t.hold ? "STEP" : "LINEAR", at, t.what === "turn");
+  out.moment = fileMoment;
   const joints = new Set(skeletons.flatMap((s) => s.bones));
   const paths = new Map<string, string>();
   const visit = (parts: Part[], above: string) => {
@@ -454,12 +480,14 @@ function additions(edit: ReturnType<typeof revise>, changes: Record<string, Move
  * `layers` shares the bones out between clips that play at the same time: `{ legs: "Hips", arms: "Spine" }` gives each layer a bone and all that
  * hangs on it, down to where another layer begins.
  */
-export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: requested = {}, unnatural, loose = [], parts: changes, pivots }: Changes & { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves | null }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
+export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: requested = {}, unnatural, loose = [], parts: changes, pivots, attach }: Changes & { bones?: { [name: string]: Bone }; layers?: { [name: string]: string }; clips?: { [name: string]: Moves | null }; unnatural?: Unnatural; loose?: string | readonly string[] } = {}): Moving {
   if (!(model instanceof Shape) && (!model || typeof model !== "object")) throw new Error("moving: give it the parts first, as in moving({ body, arm }, { clips }).");
   const original = saved.get(model);
-  if (original && !Object.keys(bones).length) {
-    if (Object.keys(model).length !== original.parts.size || Object.entries(model).some(([key, value]) => value !== original.parts.get(key)?.shape))
-      throw new Error("moving: the parts returned by model were changed in place. Put the changes in moving(old, { parts: { lid: newLid } }).");
+  const binding = !!original && Object.keys(bones).length > 0;
+  if (attach && !binding) throw new Error("moving: use attach with a finished model and new bones. On a new shape, write .follow(bone).");
+  if (original && (Object.keys(model).length !== original.parts.size || Object.entries(model).some(([key, value]) => value !== original.parts.get(key)?.shape)))
+    throw new Error("moving: the parts returned by model were changed in place. Put the changes in moving(old, { parts: { lid: newLid } }).");
+  if (original && !binding) {
     if (Object.keys(layers).length || unnatural !== undefined)
       throw new Error("moving: a finished file keeps its skeleton. Put layer on a clip and leave out layers and unnatural.");
     const edit = changes || pivots || Object.keys(requested).length ? revise(original, { parts: changes, pivots }, requested) : undefined;
@@ -473,11 +501,12 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: r
     }
     return out;
   }
-  if (changes || pivots || Object.values(requested).includes(null)) throw new Error("moving: give the result of model(bytes) first to change a finished model.");
-  const clips = requested as Record<string, Moves>;
-  const parts: Parts = model instanceof Shape ? { model } : model;
+  if (!original && (changes || pivots || Object.values(requested).includes(null))) throw new Error("moving: give the result of model(bytes) first to change a finished model.");
   const joints = skeleton(bones);
   const notes: string[] = [];
+  const fresh = original && rebind(original, Object.keys(bones), { parts: changes, pivots, attach }, notes);
+  const parts: Parts = fresh?.parts ?? (model instanceof Shape ? { model } : model);
+  const clips = Object.fromEntries(Object.entries(requested).filter(([, c]) => c !== null)) as Record<string, Moves>;
 
   // Every part by its path, such as `left.hand`.
   const shapes = new Map<string, Shape>();
@@ -550,7 +579,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: r
   };
   const rides = [...carrier.keys()].map((path): [string, string[]] => [path, upward(path)]);
 
-  const held = hold(shapes, joints, notes, new Set(carrier.keys()));
+  const held = hold(shapes, joints, notes, new Set(carrier.keys()), !!fresh);
   if (joints.length)
     for (const [path, above] of rides) {
       const on = above.slice(1).find((p) => !carrier.has(p))!;
@@ -568,6 +597,18 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: r
   const supported = new Set<string>();
   for (const path of held.keys()) for (const p of prefixes(path)) supported.add(p);
   for (const path of groups) things.set(path, { path, morphs: [], still: supported.has(path) ? "group" : undefined, rest: [0, 0, 0], in: STILL, own: STILL });
+  for (const [socket, part] of fresh?.inherited ?? []) {
+    const weights = held.get(part)?.weights;
+    if (!weights) { carrier.set(socket, part); continue; }
+    // Use the same triangle and barycentric shares as a rigid detail laid on a skin.
+    const { i, f } = call(op.ride, sockets.get(socket)!.place, [1], [{ ...shapes.get(part)!.mesh, layers: [] }]);
+    let best = -1;
+    for (let b = 0; b < joints.length; b++) {
+      let share = 0;
+      for (let k = 0; k < 3; k++) share += f[k]! * weights[i[k]! * joints.length + b]!;
+      if (share > best) { best = share; carrier.set(socket, b); }
+    }
+  }
   for (const [path, { carrier: name }] of sockets) {
     if (name === undefined) continue;
     const on = named(path, name);
@@ -702,6 +743,7 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: r
     notes,
   );
   out.went = went;
+  if (fresh) keepClips(out, fresh, requested);
   const eyes = [...shapes].flatMap(([path, x]) => {
     const { eye, morphs } = unpacked(x);
     if (!eye || !morphs.has("lookLeft")) return [];
@@ -732,6 +774,60 @@ export function moving(model: Shape | Parts, { bones = {}, layers = {}, clips: r
   sound(out, joints, worn(shapes, held, joints), [{ says: unnatural }, ...Object.entries(clips).map(([clip, c]) => ({ clip, says: c.unnatural }))]);
   uncover(out);
   return out;
+}
+
+/** Local keys only mean the same thing in the same frame. Keep an entire take or say why it went,
+ * so an expression never plays without the gesture it belonged to. */
+function keepClips(out: Moving, fresh: ReturnType<typeof rebind>, requested: Record<string, Moves | null>) {
+  const { file, targets, names, parent } = fresh;
+  const { json, stands, numbers } = file;
+  const rest = out.places();
+  const parts = new Map<string, Part>();
+  function visit(list: Part[], above: string) {
+    for (const part of list) {
+      parts.set(above + part.name, part);
+      visit(part.parts, above + part.name + ".");
+    }
+  }
+  visit(out.parts, "");
+  const same = (a: Matrix, b: Matrix) => a.every((v, k) => Math.abs(v - b[k]!) < 1e-5);
+  const mapped = (track: Track) => {
+    const at = Number(track.part);
+    const name = json.nodes[at]?.name;
+    const key = names.get(at);
+    if (track.what === "morphs" && key) {
+      const path = out.went.get(key);
+      const keys = targets.get(at);
+      const next = path && parts.get(path)?.morphs;
+      if (!keys || !next || keys.length !== next.length || keys.some((k, i) => k !== next[i])) return;
+      if (file.morphed(at).some((v) => v)) return;
+      return path;
+    }
+    const path = out.went.get(key ?? `\0${name}`);
+    if (!path || !stands[at] || !same(stands[at]!, rest.get(path)!)) return;
+    const above = parent.get(at);
+    const before = above === undefined ? NOWHERE : stands[above]!;
+    const after = path.includes(".") ? rest.get(path.slice(0, path.lastIndexOf("."))) : NOWHERE;
+    if (after && same(before, after) && !parts.get(path)?.skeleton) return path;
+  };
+  const kept = new Set<Track>();
+  const clips = clipsOf(json, numbers, String);
+  for (const [name, clip] of Object.entries(requested)) if (clip === null && !clips.some((c) => c.name === name))
+    throw new Error(`moving: there is no clip "${name}" to remove. Check its name.`);
+  for (const clip of clips) {
+    if (Object.hasOwn(requested, clip.name)) continue;
+    if (out.clips.some((c) => c.name === clip.name)) throw new Error(`moving: several clips are called "${clip.name}". Give them different names first.`);
+    const paths = clip.tracks.map(mapped);
+    const lost = paths.findIndex((p) => !p);
+    if (!paths.length || lost >= 0) {
+      const at = Number(clip.tracks[lost]?.part);
+      out.notes.push(`Clip "${clip.name}" no longer fits "${names.get(at) ?? json.nodes[at]?.name ?? "the model"}". Write it in clips for the new bones.`);
+      continue;
+    }
+    clip.tracks.forEach((track, i) => { track.part = paths[i]!; kept.add(track); });
+    out.clips.push(clip);
+  }
+  if (kept.size) out.moment = (track, at) => kept.has(track) ? fileMoment(track, at) : moment(track, at);
 }
 
 /** So many moments of all clips together are looked at for what they open. */
@@ -863,7 +959,7 @@ function sound(out: Moving, joints: Joint[], hands: Worn[], says: { clip?: strin
 
 /** How bones hold each part: stiffly to one of them, or with weights. Nothing for all of them where there are no bones, and nothing for the
  * parts that `ride` on another part. */
-function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride: Set<string>): Map<string, { bone: number; weights?: Float64Array }> {
+function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride: Set<string>, surface: boolean): Map<string, { bone: number; weights?: Float64Array }> {
   const out = new Map<string, { bone: number; weights?: Float64Array }>();
   const names = joints.map((j) => j.name);
   const count = joints.length;
@@ -899,7 +995,15 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride
   // Only the bones that bend. One that hangs on a root which doesn't hangs on nothing here.
   const bend = joints.flatMap((j, b) => (j.bends ? [b] : []));
   if (!bend.length) throw new Error("moving: every bone has bends: false, so none can hold the parts. Give it one that bends, or no bones at all.");
-  const asked = () => (near ??= call(op.follow, bend.flatMap((b) => [...joints[b]!.from, ...joints[b]!.to]), [bend.length, ...bend.map((b) => bend.indexOf(joints[b]!.on))], [{ ...all.mesh, layers: [] }]).f);
+  let islands: Int32Array;
+  const asked = () => {
+    if (near) return near;
+    const result = call(surface ? op.bind : op.follow, bend.flatMap((b) => [...joints[b]!.from, ...joints[b]!.to]), [bend.length, ...bend.map((b) => bend.indexOf(joints[b]!.on))], [{ ...all.mesh, layers: [] }]);
+    islands = result.i;
+    near = result.f;
+    return near;
+  };
+  const heldBy = new Set<number>();
   const size = Math.sqrt(all.size.reduce((sum, x) => sum + x * x, 0));
   let first = 0;
   for (const [path, s] of shapes) {
@@ -910,19 +1014,43 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride
     }
     const weights = said.get(path)!;
     const alone: number[] = [];
+    const check: string[] = [];
+    // A point can name the bone for a whole loose piece. Never spread a pin onto a bending
+    // surface, or override two different instructions on the same piece.
+    const pins = new Map<number, number>();
+    if (surface && weights.some((w) => w > 0) && weights.some((_, i) => i % count === 0 && free(weights, i / count))) {
+      asked();
+      for (let v = 0; v < verts; v++) {
+        const piece = islands![first + v]!;
+        if (piece === -1) continue;
+        for (let b = 0; b < count; b++) if (weights[v * count + b]! > 0)
+          pins.set(piece, (pins.get(piece) ?? b) === b ? b : -1);
+      }
+    }
     for (let v = 0; v < verts; v++) {
       if (!free(weights, v)) continue;
       alone.push(v);
       const at = first + v;
       const far = asked()[n * bend.length + at]!;
+      const piece = surface ? islands![at]! : -1;
+      const pin = pins.get(piece);
+      if (pin !== undefined && pin >= 0) {
+        weights[v * count + pin] = 1;
+        continue;
+      }
       let bone = bend[0]!;
       for (const [k, b] of bend.entries()) {
         weights[v * count + b] = asked()[at * bend.length + k]!;
         if (weights[v * count + b]! > weights[v * count + bone]!) bone = b;
       }
+      if (piece === -2 - at && bend.length > 1) {
+        const p = s.mesh.co.slice(3 * v, 3 * v + 3).map((x) => +x.toFixed(3));
+        check.push(`[${p.join(", ")}] on ${names[bone]}`);
+      }
       if (bend.length > 1 && far > size * 0.4)
         throw new Error(`moving: ${path} reaches ${+far.toPrecision(2)} m away from every bone, so none can bend it well. Hold it to one, as in ${path.split(".").pop()}.follow("${names[bone]}"), or put a bone inside it.`);
     }
+    if (check.length) notes.push(`${path} has ${check.length} loose ${check.length === 1 ? "piece" : "pieces"} beyond the bones. Check ${check.slice(0, 3).join(", ")}. Put a bone inside or use .follow("bone") on the piece.`);
     first += verts;
     // Shares, whatever they were given in.
     for (let v = 0; v < verts; v++) {
@@ -947,7 +1075,12 @@ function hold(shapes: Map<string, Shape>, joints: Joint[], notes: string[], ride
       for (let f = 0; f + 1 < starts.length; f++) for (let c = starts[f]! + 1; c < starts[f + 1]!; c++) if (main[corners[c]!] !== main[corners[c - 1]!]) torn.add(Math.max(main[corners[c]!]!, main[corners[c - 1]!]!));
       if (torn.size) notes.push(`${path} can't bend well at ${list([...torn].map((b) => names[b]!))}: it has no points around that joint. Build it with more rings there, as from tube([hip, knee, foot], radius) with a few points near the knee.`);
     }
-    out.set(path, used.size === 1 ? { bone: [...used][0]! } : { bone: -1, weights });
+    for (const b of used) heldBy.add(b);
+    out.set(path, used.size === 1 && !(surface && alone.length) ? { bone: [...used][0]! } : { bone: -1, weights });
+  }
+  if (surface) {
+    const missed = bend.filter((b) => !heldBy.has(b)).map((b) => names[b]!);
+    if (missed.length) notes.push(`${list(missed)} ${missed.length === 1 ? "holds" : "hold"} no points of ${list(shapes.keys())}. Put each bone inside its part, or give a bone that only carries others bends: false.`);
   }
   return out;
 }

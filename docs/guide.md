@@ -106,6 +106,41 @@ In a job with `change`, write `import cart from "model"` in place of reading the
 Export the shapes alone to leave out movement. Take one pose with `model(bytes, { clip: "walk", at: 0.5 })`.
 Use a GLB with one scene of triangles, embedded PNG pictures and one UV map per material. Leave out `--web` and `--packed` when keeping movement.
 
+### A new skeleton
+
+For one standing figure facing +Z, write `const bones = person(old)` and `export default moving(old, { bones, clips })`.
+Centre it on x = 0. Leave out scenery and anything held. The arms can hang down, reach out or lie between.
+Flesh measures the legs and neck, then looks for the left elbow and wrist along the arm. It mirrors the left side.
+
+Check the joints first. Import `showBones` and export `showBones(old, bones)` on its own. Run with `--from front` to see the front and side together.
+Correct a joint in metres with `person(old, { LeftLowerArm: [0.32, 1.05, 0.02] })`.
+If hair hides the neck, try `person(old, { heads: 4 })` for a figure four heads tall. For a bent or asymmetric figure, give the bones yourself.
+
+Give the shapes new bones with `bones`. A tail, a wing and a leg work the same way.
+
+```ts
+import { readFileSync } from "node:fs";
+import { model, moving } from "flesh";
+
+const cart = model(readFileSync(new URL("./cart.glb", import.meta.url)));
+const axle = { from: [0, 0.2, -0.3], to: [0, 0.2, 0.3] } as const;
+export default moving(cart, {
+  bones: { axle, frame: { from: [-0.4, 0.4, 0], to: [0.4, 0.4, 0] } },
+  parts: { wheel: cart.wheel!.follow("axle") },
+  clips: { roll: { axle: { 0: {}, 1: { turn: [0, 0, 90] } } } },
+});
+```
+
+- This starts again from the shapes where they stand. It keeps their colours, pictures and morphs. The visible pose becomes the rest pose.
+  It flattens groups and replaces the old bones. A socket keeps its place and direction. To put a socket or a rigid part on a bone,
+  write `attach: { socket_grip: "RightHand", hat: "Head" }`. A socket on a bone of the same name keeps following it.
+  The notes name old clips left out. To keep the old skeleton, leave out `bones`.
+- Put the bones inside the skin. Each point looks inward for a bone. Its neighbours along the surface share the pull, up to four bones at a point.
+  A hole in the skin is fine. Where two legs share the very same points, separate them first.
+- Loose pieces such as eyes move as a whole. Check the places the build lists. Give a part `.follow("Head")` to hold it there.
+  For a loose piece in a larger mesh, name one bone on a few of its points. For example, `coat.follow(([, , z]) => z > 0.3 ? { Chest: 1 } : undefined)`
+  holds a button by its front. Only pieces with no bone running through them take a single pin this way. On the skin, only the points named change.
+
 ## Placing
 
 | Write | Get |
