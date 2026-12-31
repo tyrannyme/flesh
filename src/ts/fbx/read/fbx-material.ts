@@ -57,22 +57,22 @@ export function materials({ file, decode }: FbxOptions, glb: Glb) {
   let visits = 0;
   function texture(map: FbxObject, sets: string[]) {
     const video = map.connected("Video")[0] ?? map;
-    const location = (
+    const written = (
       video.text("RelativeFilename") ||
       map.text("RelativeFilename") ||
       video.text("Filename") ||
       map.text("FileName") ||
       video.name
-    ).replaceAll("\\", "/");
-    const name = location.split("\0")[0]!.split(/[/:]/).at(-1)!;
+    ).split("\0")[0]!;
+    const name = written.split(/[\\/:]/).at(-1)!;
     const content = video.get("Content")?.values;
-    const key = content?.length ? "video:" + video.id : "file:" + name;
+    const key = content?.length ? "video:" + video.id : "file:" + written;
     if (!images.has(key)) {
       let bytes: Uint8Array | undefined;
       if (content?.length)
         bytes = Buffer.isBuffer(content[0]) ? content[0] : Buffer.from(content.join(""), "base64");
       if (!bytes?.length) {
-        bytes = name && name !== "." && name !== ".." ? file?.(name) : undefined;
+        bytes = name && name !== "." && name !== ".." ? file?.(name, written) : undefined;
         if (!bytes?.length) missing.add(name || "Unnamed texture");
       }
       if (bytes?.length) {

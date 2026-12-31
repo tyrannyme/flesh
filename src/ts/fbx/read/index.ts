@@ -8,8 +8,8 @@ import { deform, poses, type Shape } from "./fbx-deform.ts";
 import { materials } from "./fbx-material.ts";
 
 export interface FbxOptions {
-  /** Look up a picture by basename, without any directory from the FBX. */
-  file?(name: string): Uint8Array | undefined;
+  /** Look up a picture by basename. The original spelling is an untrusted hint for matching a known file. */
+  file?(name: string, written: string): Uint8Array | undefined;
   /** Decode an image to RGBA8, one row after another, starting at the top. */
   decode?(bytes: Uint8Array, mimeType: string): { width: number; height: number; pixels: Uint8Array };
 }

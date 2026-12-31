@@ -17,12 +17,15 @@ const { bytes, clips, missingTextures, leftOut } = readFbx(input);
 ## Pictures
 
 An embedded picture takes precedence. For other pictures, supply a synchronous
-`file` function. It receives only the last name in a path, even for Windows paths.
-No path in the FBX is opened. Pictures with the same basename share a lookup.
+`file(name, written)` function. The first argument is the basename. The second is the
+original spelling, including directories and Windows backslashes, so two textures called
+`wood.png` in different folders can be distinguished. Prefer the relative filename when
+both forms are present. Match this hint against known files. Never open it directly.
+Flesh opens no paths and asks once for each distinct spelling.
 
 ```ts
 const pictures = new Map([["paint.png", paint]]);
-const model = readFbx(input, { file: name => pictures.get(name) });
+const model = readFbx(input, { file: (name, written) => pictures.get(written) ?? pictures.get(name) });
 ```
 
 The reader keeps PNGs that Flesh can read. It can also keep JPEG and WebP bytes

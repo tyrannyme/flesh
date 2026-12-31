@@ -181,7 +181,7 @@ test("FBX preserves pivots, geometry offsets, UV seams, colours and material slo
   }
 });
 
-test("FBX reads embedded images and only asks the caller for basenames", () => {
+test("FBX reads embedded images and keeps basename lookup compatible", () => {
   const red = Buffer.from(png({ width: 1, height: 1, rgb: Uint8Array.of(255, 0, 0, 255) }));
   const names: string[] = [];
   const { result, document } = convert(
@@ -531,4 +531,48 @@ test("JPEG bytes survive unchanged or a caller can supply RGBA8 for a PNG", () =
   assert.throws(() => convert(model, {
     file, decode: () => ({ width: 1, height: 1, pixels: new Uint8Array() }),
   }), /RGBA8/);
+});
+
+test("FBX disambiguates two pictures with the same basename by the stored relative name", () => {
+  const paths: [string, string][] = [];
+  const { document, binary } = convert(fbx(String.raw`
+ Model: 1,"Model::Panel","Mesh" { ${triangle} }
+ Material: 2,"Material::Paint","" {}
+ Texture: 3,"Texture::Paint","" { RelativeFilename: "red\wood.png" FileName: "C:\export\wood.png" }
+ Texture: 4,"Texture::Light","" { RelativeFilename: "blue/wood.png" }
+ Texture: 5,"Texture::Bump","" { RelativeFilename: "red\wood.png" }
+ `, 'C:"OO",2,1 C:"OP",3,2,"DiffuseColor" C:"OP",4,2,"EmissiveColor" C:"OP",5,2,"NormalMap"'), {
+    file(name, written) {
+      paths.push([name, written]);
+      return png({ width: 1, height: 1, rgb: written.startsWith("red") ? Uint8Array.of(255, 0, 0) : Uint8Array.of(0, 0, 255) });
+    },
+  });
+  assert.deepEqual(paths, [["wood.png", "red\\wood.png"], ["wood.png", "blue/wood.png"]]);
+  const mat = document.materials[0];
+  assert.equal(document.images.length, 2);
+  const image = (i: number) => {
+    const view = document.bufferViews[document.images[document.textures[i].source].bufferView];
+    return unpng(binary.subarray(view.byteOffset, view.byteOffset + view.byteLength)).rgba;
+  };
+  assert.deepEqual([...image(mat.pbrMetallicRoughness.baseColorTexture.index)], [255, 0, 0, 255]);
+  assert.deepEqual([...image(mat.emissiveTexture.index)], [0, 0, 255, 255]);
+});
+
+test("a limb with rotation alone keeps its own position when the next limb translates", () => {
+  const { glb, document } = convert(fbx(`
+ Model: 1,"Model::Arm","Mesh" { ${triangle}
+   Properties70: { P:"Lcl Translation","Lcl Translation","","A",12.5,17,0.25 } }
+ Model: 2,"Model::Leg","Mesh" { ${triangle} }
+ AnimationStack: 3,"AnimStack::Crouch","" {}
+ AnimationLayer: 4,"AnimLayer::Base","" {}
+ AnimationCurveNode: 5,"AnimCurveNode::R","" {}
+ AnimationCurve: 6,"AnimCurve::","" { KeyTime: 0,46186158000 KeyValueFloat: 0,45 }
+ AnimationCurveNode: 7,"AnimCurveNode::T","" {}
+ AnimationCurve: 8,"AnimCurve::","" { KeyTime: 0,46186158000 KeyValueFloat: -8,-9 }
+ `, `C:"OO",4,3 C:"OO",5,4 C:"OP",5,1,"Lcl Rotation" C:"OP",6,5,"d|Z"
+ C:"OO",7,4 C:"OP",7,2,"Lcl Translation" C:"OP",8,7,"d|X"`));
+  const { stands } = opened(glb, { clip: 0, at: 0.5 });
+  const x = (name: string) => stands[document.nodes.findIndex((n: { name: string }) => n.name === name)]![3]!;
+  assert.ok(Math.abs(x("Arm") - 0.125) < 1e-6);
+  assert.ok(Math.abs(x("Leg") + 0.085) < 1e-6);
 });
