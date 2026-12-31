@@ -159,6 +159,31 @@ export default moving(cart, {
   For a loose piece in a larger mesh, name one bone on a few of its points. For example, `coat.follow(([, , z]) => z > 0.3 ? { Chest: 1 } : undefined)`
   holds a button by its front. Only pieces with no bone running through them take a single pin this way. On the skin, only the points named change.
 
+### Voxels
+
+```ts
+import { voxels } from "flesh";
+
+const tree = voxels([5, 7, 5], (g) => {
+  g.box([2, 0, 2], [1, 4, 1], "#75482d");
+  g.ellipsoid([0, 2, 0], [5, 5, 5], "#508645");
+  g.layer(4, [".....", ".....", ".....", ".....", ".o..."], { o: "#d43" });
+  g.mirror("x");
+});
+export default tree.up(7 / 32);
+```
+
+`voxels([width, height, depth], paint, { unit: 1 / 16 })` makes one shape on a centred grid. Each side takes 1 to 256 cells.
+`unit` is the width of a cell in metres. The shape has one square for each exposed side, with no faces between neighbours.
+
+- `box` and `ellipsoid` take the first cell, the size in cells and a colour. The ellipsoid fills cells whose centres fall inside it.
+  Count from `[0, 0, 0]` at the bottom left at the back. Later colours replace earlier ones. Use `null` to erase.
+- `layer(y, rows, key)` reads across from the left, row by row from back to front. A dot or space leaves the cell alone.
+- `mirror("x")` copies paint across the middle into empty cells. Pick `"y"` or `"z"` for the other directions.
+
+Read `tree.count` for filled cells, `tree.voxelSize` for the grid dimensions and `tree.colors` for the number of colours still in use,
+including those inside. As on any shape, `tree.size` measures what was built in metres.
+
 ## Placing
 
 | Write | Get |

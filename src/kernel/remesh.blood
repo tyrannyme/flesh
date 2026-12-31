@@ -25,6 +25,7 @@ pub struct Net {
     place: Vec<u64>
     /// Which of the eight corners are inside. Corner `x + 2 y + 4 z`.
     mask: Vec<u64>
+    /// Leave empty for voxels, whose corners stay on the grid.
     far: Vec<f64>
     /// The triangle nearest to the corner that is nearest to the skin.
     tri: Vec<u64>
@@ -370,8 +371,8 @@ priv struct Share { b: f64, c: f64 }
     for i in 0..12u64 { if of_[i] == y { of_[i] = x } }
 }
 
-/// The skin, from the cells it passes. `home` gets the cell that each point is in, and `under` the triangle under each face.
-@overflow(wrap) priv fn knit(step: f64, low: V3, net: Net, mut home: Vec<u64>, mut under: Vec<u64>) -> Mesh {
+/// The skin, from the cells it passes. `home` gets the cell that each point is in, and `under` the crossed edge (cell * 3 + axis) of each face.
+@overflow(wrap) pub fn knit(step: f64, low: V3, net: Net, mut home: Vec<u64>, mut under: Vec<u64>) -> Mesh {
     let n = net.place.len()
     // The passed cell before each one, along x, y and z.
     let before = Vec.filled<u64>(n * 3, NONE)
@@ -413,6 +414,10 @@ priv struct Share { b: f64, c: f64 }
             let hits = 0.0f64
             for e in 0..12u64 {
                 if (of_ >> (e * 4) & 15) != r { continue }
+                if net.far.len() == 0 {
+                    hits = 1.0
+                    break
+                }
                 let (a, b) = ends_of(e)
                 let (p, q) = (net.far[c * 8 + a], net.far[c * 8 + b])
                 let t = if p + q > 0.0 { p / (p + q) } else { 0.5 }
@@ -435,9 +440,10 @@ priv struct Share { b: f64, c: f64 }
             let e = axis * 4
             let ring: [u64; 4] = [first[c] + r, first[b] + (sheet[b] >> ((e + 1) * 4) & 15), first[both] + (sheet[both] >> ((e + 3) * 4) & 15), first[d] + (sheet[d] >> ((e + 2) * 4) & 15)]
             if (net.mask[c] & 1) == 1 { out.face(ring) } else { out.face([ring[3], ring[2], ring[1], ring[0]]) }
-            under.push(net.tri[c])
+            under.push(c * 3 + axis)
         }
     }
+    if net.far.len() == 0 { return out }
     // Where the old skin goes right through a grid point, cells beside each other can all have theirs there. Then each goes a
     // thousandth of the way to the middle of its cell, and the faces between them have an area again.
     let flat = Vec.filled<bool>(out.verts(), false)
@@ -471,7 +477,10 @@ priv struct Share { b: f64, c: f64 }
         if l.id == UV || l.id == NORMAL || l.id == SOFT || (l.on == ON_CORNER && !l.mixes) { continue }
         let data = Vec.new<f64>()
         if l.on == ON_FACE {
-            for t in under { for k in 0..l.width { data.push(l.data[owner[tri[t * 3]] * l.width + k]) } }
+            for edge in under {
+                let t = net.tri[edge / 3]
+                for k in 0..l.width { data.push(l.data[owner[tri[t * 3]] * l.width + k]) }
+            }
         } else {
             let at = Vec.with_capacity<f64>(home.len() * l.width)
             for v in 0..home.len() {

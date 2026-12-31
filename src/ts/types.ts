@@ -12,6 +12,8 @@ import type * as Looks from "./look.ts";
 import type * as Finish from "./finish.ts";
 
 const none = undefined as never;
+export type Voxels = import("./voxels.ts").Voxels;
+export const Voxels = none;
 export type Color = Shapes.Color;
 export const Color = none;
 export type Flat = Shapes.Flat;

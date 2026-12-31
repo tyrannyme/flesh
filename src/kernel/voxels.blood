@@ -1,0 +1,132 @@
+namespace flesh
+
+// A frame of empty cells all around lets the same eight reads find every corner, even on the boundary.
+priv struct Voxels { size: [u64; 3], step: [u64; 3], cell: Vec<i32> }
+
+priv fn voxel_grid(w: u64, h: u64, d: u64) -> Voxels {
+    let plane = (w + 2) * (h + 2)
+    Voxels { size: [w, h, d], step: [1, w + 2, plane], cell: Vec.filled<i32>(plane * (d + 2), 0i32) }
+}
+
+@overflow(wrap) @inline priv fn Voxels.index(g: Voxels, x: u64, y: u64, z: u64) -> u64 {
+    x + 1 + (y + 1) * g.step[1] + (z + 1) * g.step[2]
+}
+
+@overflow(wrap) priv fn Voxels.paint(mut g: Voxels, mut r: Reader) {
+    // 0 box, 1 ellipsoid, 2 mirror, 3 text layer. Ink 0 erases and -1 leaves a cell alone.
+    let kind = r.count()
+    if kind == 2 {
+        let axis = r.count()
+        for z in 0..g.size[2] { for y in 0..g.size[1] { for x in 0..g.size[0] {
+            let a = g.index(x, y, z)
+            if g.cell[a] != 0 { continue }
+            let p = [x, y, z]
+            p[axis] = g.size[axis] - 1 - p[axis]
+            let b = g.index(p[0], p[1], p[2])
+            g.cell[a] = g.cell[b]
+        } } }
+    } else if kind == 3 {
+        let (y, w, d) = (r.count(), r.count(), r.count())
+        for z in 0..d { for x in 0..w {
+            let ink = r.int()
+            let at = g.index(x, y, z)
+            if ink >= 0 { g.cell[at] = ink }
+        } }
+    } else {
+        let (a, b, c) = (r.count(), r.count(), r.count())
+        let (w, h, d) = (r.count(), r.count(), r.count())
+        let ink = r.int()
+        for z in 0..d { for y in 0..h { for x in 0..w {
+            if kind == 1 {
+                // Test the centre of the cell against the inscribed ellipsoid, in whole numbers.
+                let u = ((2 * x + 1).to_i64() - w.to_i64()) * (h * d).to_i64()
+                let v = ((2 * y + 1).to_i64() - h.to_i64()) * (w * d).to_i64()
+                let t = ((2 * z + 1).to_i64() - d.to_i64()) * (w * h).to_i64()
+                let radius = (w * h * d).to_i64()
+                if u * u + v * v + t * t > radius * radius { continue }
+            }
+            let at = g.index(a + x, b + y, c + z)
+            g.cell[at] = ink
+        } } }
+    }
+}
+
+/// The surface nets of remesh.blood with every sheet at the exact corner. Diagonal touches keep separate fans.
+@overflow(wrap) priv fn Voxels.surface(g: Voxels, unit: f64, palette: [f64]) -> Remade {
+    let (w, h, d) = (g.size[0], g.size[1], g.size[2])
+    let net = Net { place: [], mask: [], far: [], tri: [] }
+    let (row, plane) = (g.step[1], g.step[2])
+    let around = [0u64, 1, row, row + 1, plane, plane + 1, plane + row, plane + row + 1]
+    for z in 0..(d + 1) { for y in 0..(h + 1) { for x in 0..(w + 1) {
+        let base = x + y * row + z * plane
+        let mask = 0u64
+        for k in 0..8u64 { if g.cell[base + around[k]] != 0 { mask = mask | 1u64 << k } }
+        if mask == 0 || mask == 255 { continue }
+        if net.place.len() == 1000000 { return Remade { trouble: 2, mesh: Mesh.empty() } }
+        net.place.push(x | y << 21 | z << 42)
+        net.mask.push(mask)
+    } } }
+    if net.place.len() == 0 { return Remade { trouble: 1, mesh: Mesh.empty() } }
+    let low = v3(w.to_f64(), h.to_f64(), d.to_f64()).mul(-0.5)
+    let home = Vec.new<u64>()
+    let edges = Vec.new<u64>()
+    let m = knit(unit, low, net, mut home, mut edges)
+    let data = Vec.with_capacity<f64>(edges.len() * 16)
+    for edge in edges {
+        let p = net.place[edge / 3]
+        let base = (p & 0x1fffff) + (p >> 21 & 0x1fffff) * row + (p >> 42) * plane
+        let ink = if g.cell[base] != 0 { g.cell[base] } else { g.cell[base + g.step[edge % 3]] }
+        let at = (ink.to_u64() - 1) * 4
+        for _corner in 0..4u64 {
+            for k in 0..4u64 { data.push(palette[at + k]) }
+        }
+    }
+    m.layers.push(Layer { id: COLOR, on: ON_CORNER, width: 4, mixes: true, data: move data })
+    Remade { trouble: 0, mesh: move m }
+}
+
+/// Grid dimensions, then a count and the paint commands. The floats hold the unit and four channels per colour.
+@overflow(wrap) pub fn voxel_shape(mut r: Reader, mut out: Block) {
+    let (w, h, d) = (r.count(), r.count(), r.count())
+    let g = voxel_grid(w, h, d)
+    let n = r.count()
+    for _k in 0..n { g.paint(mut r) }
+    let unit = r.num()
+    let ncolors = r.count()
+    let palette = r.nums(ncolors * 4)
+    let made = g.surface(unit, palette)
+    out.i.push(made.trouble)
+    if made.trouble != 0 { return }
+    let used = Vec.filled<bool>(ncolors + 1, false)
+    let count = 0i32
+    let colors = 0i32
+    for ink in g.cell {
+        if ink == 0 { continue }
+        count += 1
+        if !used[ink.to_u64()] {
+            used[ink.to_u64()] = true
+            colors += 1
+        }
+    }
+    out.i.push(count)
+    out.i.push(colors)
+    out.mesh(made.mesh)
+}
+
+test "every arrangement of voxels around a corner closes with exactly its filled volume" {
+    let palette = [1.0f64, 1.0, 1.0, 1.0]
+    for mask in 1..256u64 {
+        let g = voxel_grid(2, 2, 2)
+        let count = 0.0f64
+        for k in 0..8u64 {
+            if (mask >> k & 1) == 0 { continue }
+            let i = g.index(k & 1, k >> 1 & 1, k >> 2)
+            g.cell[i] = 1
+            count += 1.0
+        }
+        let made = g.surface(1.0, palette)
+        assert made.trouble == 0
+        assert made.mesh.volume() == count
+        for t in made.mesh.twins() { assert t != NONE }
+    }
+}

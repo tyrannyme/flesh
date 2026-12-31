@@ -32,7 +32,7 @@ export const OBJECT = 10;
 /** On corners of imported meshes: separate UVs for finish, normal and glow. */
 export const MAPS = 11;
 
-export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22, unwrap: 23, judge: 24, worn: 25, finish: 26, drape: 27, feet: 28, follow: 43, remesh: 44, relax: 45, simplify: 46, subdivide: 48, crossing: 49, facts: 50, flush: 51, png: 52, unpng: 53, thin: 54, handOver: 55, pierced: 56, card: 57, crown: 58, lit: 59, led: 60, blend: 61, reopen: 62, steep: 63, half: 64, sunlit: 65, lines: 66, hull: 67, comic: 68, ride: 69, textureUV: 74, expression: 77, bind: 79, fitPerson: 80 } as const;
+export const op = { box: 1, lathe: 2, sweep: 3, prism: 4, ico: 5, loft: 6, voxels: 7, bevel: 10, boolean: 30, export: 20, measure: 21, draw: 22, unwrap: 23, judge: 24, worn: 25, finish: 26, drape: 27, feet: 28, follow: 43, remesh: 44, relax: 45, simplify: 46, subdivide: 48, crossing: 49, facts: 50, flush: 51, png: 52, unpng: 53, thin: 54, handOver: 55, pierced: 56, card: 57, crown: 58, lit: 59, led: 60, blend: 61, reopen: 62, steep: 63, half: 64, sunlit: 65, lines: 66, hull: 67, comic: 68, ride: 69, textureUV: 74, expression: 77, bind: 79, fitPerson: 80 } as const;
 
 interface Exports {
   memory: WebAssembly.Memory;
