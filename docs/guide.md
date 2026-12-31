@@ -88,6 +88,9 @@ smooth line through a few points, for the outline of a `plate`, a `lathe` or a `
 
 ### Parts from a finished model
 
+For a Blender project, use the GLB beside the `.blend` file. If you have only the project, open it in Blender once
+and export glTF 2.0 with **Format** set to **glTF Binary (.glb)**. Keep the project for later edits.
+
 ```ts
 import { readFileSync } from "node:fs";
 import { model, moving } from "flesh";
@@ -140,7 +143,7 @@ export default moving(cart, {
 - This starts again from the shapes where they stand. It keeps their colours, pictures and morphs. The visible pose becomes the rest pose.
   It flattens groups and replaces the old bones. A socket keeps its place and direction. To put a socket or a rigid part on a bone,
   write `attach: { socket_grip: "RightHand", hat: "Head" }`. A socket on a bone of the same name keeps following it.
-  The notes name old clips left out. To keep the old skeleton, leave out `bones`.
+  Clips keep playing when their targets and rest frames still match. The notes name old clips left out. To keep the old skeleton, leave out `bones`.
 - Put the bones inside the skin. Each point looks inward for a bone. Its neighbours along the surface share the pull, up to four bones at a point.
   A hole in the skin is fine. Where two legs share the very same points, separate them first.
 - Loose pieces such as eyes move as a whole. Check the places the build lists. Give a part `.follow("Head")` to hold it there.
