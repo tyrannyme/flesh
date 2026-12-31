@@ -107,7 +107,7 @@ For types in your editor, put this in the `tsconfig.json` beside your scripts, w
 - **Changing them:** union, cut and overlap, rounded and cut edges, soft blends as in clay, subdivision, remeshing, decimation, bending by any function you write.
 - **Surfaces:** one word for wood, stone, metal, leather, cloth, glaze, skin, bark and leaves. `finish` paints the whole model into one picture, with grain, soft shade and as much wear as you say. You can also paint by place, tile a PNG or lay out an atlas by face. `psx` paints a model as an old console showed it, in one small picture with hard pixels.
 - **Movement:** bones, weights, morphs and clips. Hands and limbs that know how a body bends.
-- **Files:** GLB with textures, skeletons and clips, named parts, and named empty places for a game to put things. A script can take the shapes of a finished GLB in one pose and change them.
+- **Files:** GLB with textures, skeletons and clips, named parts, and named empty places for a game to put things. A script can change the shapes of a finished GLB or fit a new skeleton to them.
 
 [The guide](docs/guide.md) has all of it. [How it works](docs/how-it-works.md) says what happens inside and which papers it follows.
 
@@ -118,11 +118,11 @@ For types in your editor, put this in the `tsconfig.json` beside your scripts, w
 - **Realism.** Its surfaces are clean and a little cartoonish. There is no sculpting. Bring your own photos as PNG files.
 - **Collision shapes and levels of detail.** It makes none. Your engine has to, or you write a second, simpler model.
 - **Compressed files.** Textures are PNG, at 1024 or 2048 pixels, three for a finished model. The files are small, 0.6 to 4 MB. On the graphics card those pictures take about 16 or 64 MB unless your engine compresses them, so make small props with `finish(model, 0.3, { size: 512 })`.
-- **Other formats.** It reads and writes GLB. No FBX, no `.blend`, no USD.
+- **Other formats.** It reads and writes GLB. It can also [read FBX](docs/fbx-read.md) and [write binary FBX](docs/fbx-write.md). It leaves out some material maps. For a `.blend` file, use the GLB beside it or export one from Blender. It does not read USD.
 
 ## How it compares with Blender
 
-Blender does far more, and it is the better tool for anyone who works with a mouse, sculpts, simulates or renders film. If its Python is what you use it for, Flesh may do the same job from a smaller box: 2.4 MB instead of about 1 GB.
+Blender does far more, and it is the better tool for anyone who works with a mouse, sculpts, simulates or renders film. If its Python is what you use it for, Flesh may do the same job in a download under 3 MB.
 
 We measured one thing: how long a coding agent takes to make a model from the same short description, once with Flesh and once with Blender's Python. Each run was the first try, and each model went through the same automatic checks for game assets, those of [CatKit](https://github.com/tyrannyme/catkit).
 

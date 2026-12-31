@@ -22,6 +22,9 @@ Mend each `!` unless it is meant. Even a sound model needs a look.
 Repeat `--close` for more views. `--only legs,seat` isolates those parts. `--from front,left,30` picks the views.
 `--triangles` draws the extra picture in grey clay with a line around every triangle, to see where they are spent.
 
+Use `flesh chair.ts --wireframe faces` for polygon borders, or `--wireframe hard` for just the sharp edges and open borders.
+These write `chair-faces.png` or `chair-hard.png`. Both work with `--at`, `--from` and `--close`.
+
 In the renderer, `picture(parts, { size: 512, wireframe: "faces" })` shows the edges of each polygon, leaving out the
 diagonals added to draw it. A GLB has only triangles, so `"faces"` and `"triangles"` give the same picture there.
 Use `"hard"` for open borders, marked sharp edges and edges where the shading normals split. All three draw only visible
@@ -85,6 +88,17 @@ export default { hull };
 
 `mirrored([[x, y], …])` turns the right half of an outline, from the bottom up, into the whole one. `curve(points, steps?)` gives a
 smooth line through a few points, for the outline of a `plate`, a `lathe` or a `loft`.
+
+### FBX
+
+`flesh convert chair.glb chair.fbx` makes a binary FBX 7.4. `flesh convert chair.fbx chair.glb` makes a GLB.
+Give the result a new name. The command keeps embedded pictures and lists missing ones and known losses.
+It never opens picture paths from a model. Use a host program to supply external pictures.
+
+In a file script, `import { readFbx, writeFbx } from "flesh/fbx"`. Use `model(readFbx(input).bytes)` for the shapes
+of an FBX and `writeFbx(glb).bytes` for an FBX from a finished GLB. Keep the original until you have checked the
+pictures and clips in the receiving program. See [reading FBX](fbx-read.md) and [writing FBX](fbx-write.md) for
+the picture callbacks, units, animation and limits.
 
 ### Parts from a finished model
 

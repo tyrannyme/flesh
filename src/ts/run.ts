@@ -16,6 +16,7 @@ let within = "";
 registerHooks({
   resolve(name, context, next) {
     if (name === "flesh") return { url: words, shortCircuit: true };
+    if (name === "flesh/fbx") return { url: new URL("./fbx.ts", import.meta.url).href, shortCircuit: true };
     const found = next(name, context);
     if (!within || !found.url.startsWith("file:") || found.url.startsWith(engine)) return found;
     // A script's own files are read again on every run; the engine's are not. And a script imports, whatever the project around it says its files are.

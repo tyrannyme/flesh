@@ -13,6 +13,14 @@ script.ts ── src/ts (the words) ── numbers ── flesh.wasm (Blood)
 
 A shape is a value: every method gives a new one. Names come from the object a script exports. There is no scene, no selection and no active object.
 
+## File interchange
+
+The `flesh/fbx` entry reads and writes scene records in memory. It keeps FBX coordinates, pivots, bind matrices and
+animation curves separate from the mesh operations. It loads only when requested. The transform maths and polygon
+projection use a subset of three.js with Earcut. Their versions and licences are in [NOTICE.txt](../src/ts/fbx/NOTICE.txt).
+After updating three.js, check its copy of Earcut and run `node tools/fbx-math.ts` with Bun 1.5 installed.
+The generated module uses the same trigonometry as scripts. The installed command needs only Node.
+
 ## The mesh
 
 Flat arrays: positions, where each face starts, and a vertex for each corner of a face. Faces may have any number of sides. Everything else is a

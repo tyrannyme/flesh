@@ -47,6 +47,9 @@ test("the six moments of a clip can be looked at from near, from a side, and wit
     assert.deepEqual(size("door-close.png"), [2880, 1920]);
     assert.match(look("--only", "handle").stderr, /There is no part named handle/);
     assert.match(look("--triangles").stdout, /door-triangles.png {2}six moments of open/);
+    assert.match(look("--wireframe", "hard").stdout, /door-hard.png {2}six moments of open/);
+    assert.match(look("--wireframe", "faces").stdout, /door-faces.png {2}six moments of open/);
+    assert.match(look("--wireframe", "all").stderr, /Choose --wireframe/);
     const alone = spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), "door.glb", "--triangles", "--dark", "--close", "post"], { cwd: dir, encoding: "utf8" });
     assert.match(alone.stdout, /door-triangles.png$/m, alone.stderr);
     assert.deepEqual(size("door-triangles.png"), [1440, 720]);
@@ -111,4 +114,22 @@ test("a packed pose stands on the same ground when its file is read back", () =>
   } finally {
     fs.rmSync(dir, { recursive: true });
   }
+});
+
+test("convert writes either format only to a new file, and scripts can use the FBX reader outside the installation", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flesh-"));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const run = (...args: string[]) => spawnSync(process.execPath, [path.join(import.meta.dirname, "../src/ts/main.ts"), ...args], { cwd: dir, encoding: "utf8" });
+  fs.writeFileSync(path.join(dir, "box.ts"), 'import { box } from "flesh"; export default { body: box(1, 2, 3).stand() };');
+  assert.equal(run("box.ts").status, 0);
+  assert.equal(run("convert", "box.glb", "box.fbx").status, 0);
+  assert.match(run("convert", "box.fbx", "box.glb").stderr, /already exists/);
+  assert.equal(run("convert", "box.fbx", "back.glb").status, 0);
+  assert.equal(fs.readFileSync(path.join(dir, "back.glb")).toString("ascii", 0, 4), "glTF");
+  fs.writeFileSync(path.join(dir, "edit.ts"), `import { readFileSync } from "node:fs";
+import { model } from "flesh";
+import { readFbx } from "flesh/fbx";
+export default model(readFbx(readFileSync("box.fbx")).bytes);`);
+  const edit = run("edit.ts");
+  assert.equal(edit.status, 0, edit.stderr);
 });

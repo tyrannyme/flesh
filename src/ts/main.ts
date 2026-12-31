@@ -15,13 +15,13 @@ for (let at = 0; (at = args.indexOf("--close")) >= 0; ) closes.push(args.splice(
 // `--psx` may say the fog: `--psx "#22302f,30"`, its colour and how far one sees.
 const psx = args.indexOf("--psx");
 if (psx >= 0) values["--psx"] = /^#|^,?-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(args[psx + 1] ?? "") ? args.splice(psx, 2)[1]! : (args.splice(psx, 1), "");
-for (const flag of ["--only", "--at", "--from", "--beside"]) {
+for (const flag of ["--only", "--at", "--from", "--beside", "--wireframe"]) {
   const at = args.indexOf(flag);
   if (at >= 0) values[flag] = args.splice(at, 2)[1] ?? "";
 }
 const stray = args.find((a) => a.startsWith("--") && a !== "--facts" && a !== "--help" && a !== "--version" && a !== "--web" && a !== "--packed" && a !== "--dark" && a !== "--unsigned" && a !== "--triangles");
 if (stray) {
-  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --unsigned, --dark, --triangles, --psx, --facts and --version. For another view, --from front,left,above.`);
+  console.error(`There is no ${stray}. There are --close, --only, --from, --at, --beside, --web, --packed, --unsigned, --dark, --triangles, --wireframe, --psx, --facts and --version. For another view, --from front,left,above.`);
   process.exit(1);
 }
 if (args.includes("--version")) {
@@ -37,6 +37,7 @@ const examples = (fs.existsSync(folder) ? fs.readdirSync(folder) : []).filter((f
 if (!file || args.includes("--help")) {
   console.log(`flesh: a script in, a model out.
 
+  flesh convert chair.glb chair.fbx   writes a new binary FBX. Reverse the arguments to make a GLB
   flesh chair.ts     writes chair.glb, and chair.png with the model from four sides
   flesh old.glb      shows and measures a finished model. Its picture goes into the folder you are in
   flesh old.glb --facts  what CatKit's automatic checks need to know of a finished model, as JSON
@@ -51,6 +52,7 @@ if (!file || args.includes("--help")) {
   --only door,frame    also a picture of these parts alone, to see what the others hide
   --from front,left,30 the extra picture from these sides: front, back, left, right, above, below, or degrees around, where 90 is right
   --triangles          the extra picture in grey clay, with a line around every triangle of the file
+  --wireframe faces    polygon edges on clay. Use hard for sharp edges and borders, triangles for every triangle
   --dark               the pictures in a dark room, with one hard shade and a pink and a blue edge of light, as a comic's night has them. Meant for ink and flat colours
   --psx                the pictures as a console of 1998 made them, few and hard pixels, and one more of the model in fog, near, further and far.
                        --psx "#22302f,30" says the fog's colour and how many metres one sees
@@ -63,6 +65,24 @@ if (!file || args.includes("--help")) {
                        with --close, --only or --from, the six moments show that part or that side
 `);
   process.exit(args.length && !args.includes("--help") ? 1 : 0);
+}
+if (file === "convert") {
+  const [, source, target] = args;
+  try {
+    const fromFbx = source && /\.fbx$/i.test(source);
+    if (args.length !== 3 || !source || !target || !(fromFbx ? /\.glb$/i.test(target) : /\.glb$/i.test(source) && /\.fbx$/i.test(target)))
+      throw new Error("Use flesh convert chair.glb chair.fbx or flesh convert chair.fbx chair.glb.");
+    const { readFbx, writeFbx } = await import("./fbx.ts");
+    const result = (fromFbx ? readFbx : writeFbx)(fs.readFileSync(source));
+    fs.writeFileSync(target, result.bytes, { flag: "wx" });
+    for (const name of result.missingTextures) console.log(`! Missing picture ${name}`);
+    for (const note of result.leftOut) console.log(`! ${note}`);
+    console.log(target);
+  } catch (error) {
+    console.error((error as NodeJS.ErrnoException).code === "EEXIST" ? `${target} already exists. Give the new file another name.` : (error as Error).message);
+    process.exit(1);
+  }
+  process.exit(0);
 }
 if (file === "guide") {
   const which = path.basename(args[args.indexOf(file) + 1] ?? "guide").replace(/\.(ts|md)$/, "");
@@ -95,6 +115,9 @@ const clock = performance.now.bind(performance);
 steady();
 try {
   if (!fs.existsSync(file)) throw new Error("There is no such file.");
+  const mesh = values["--wireframe"] ?? (args.includes("--triangles") ? "triangles" : undefined);
+  if (mesh !== undefined && mesh !== "triangles" && mesh !== "faces" && mesh !== "hard")
+    throw new Error("Choose --wireframe triangles, --wireframe faces or --wireframe hard.");
   const done = /\.glb$/i.test(file);
   const [light, packed, unsigned] = ["--web", "--packed", "--unsigned"].map((a) => args.includes(a));
   if (done && (light || packed || unsigned)) throw new Error(`${light ? "--web" : packed ? "--packed" : "--unsigned"} says how the model of a script is written, and this one is finished. Build it from its script again.`);
@@ -154,7 +177,7 @@ try {
     fs.writeFileSync(`${to}-fog.png`, png(one));
     drawn.push(`${to}-fog.png  in fog, seen from ${far.map((d) => metres(d)).join(", ")} m`);
   }
-  const mesh = args.includes("--triangles");
+
   let parts = seen;
   let strip: Part[][] | undefined;
   if (values["--at"] !== undefined) {
@@ -203,14 +226,14 @@ try {
     });
     // One row for each close-up. A clip has a row of moments for each side, too.
     // Thin lines need room, so there are two sides and not four.
-    const how = { ...(mesh ? { from: [FOUR[0]!, FOUR[2]!], size: 720, triangles: true } : {}), ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }), ...room };
+    const how: Parameters<typeof picture>[1] = { ...(mesh ? { from: [FOUR[0]!, FOUR[2]!], size: 720, wireframe: mesh } : {}), ...(from ? { from } : {}), ...(ground === undefined ? {} : { floor: ground }), ...room };
     const rows = strip
-      ? (closes.length ? closes : [undefined]).flatMap((c) => (from ?? [undefined]).map((side) => moments(strip!.map(only), ground, 480, mesh ? { ...room, triangles: true } : room, side, c === undefined ? undefined : strip!.map((now) => framed(c, now)))))
+      ? (closes.length ? closes : [undefined]).flatMap((c) => (from ?? [undefined]).map((side) => moments(strip!.map(only), ground, 480, mesh ? { ...room, wireframe: mesh } : room, side, c === undefined ? undefined : strip!.map((now) => framed(c, now)))))
       : closes.length ? closes.map((c) => picture(only(parts), { ...how, frame: framed(c, parts) })) : [picture(only(parts), how)];
     const { width } = rows[0]!;
     const rgb = new Uint8Array(rows.reduce((n, r) => n + r.rgb.length, 0));
     rows.reduce((at, r) => (rgb.set(r.rgb, at), rgb.fill(255, at, at && at + width * 4 * 3), at + r.rgb.length), 0);
-    const extra = `${to}-${mesh ? "triangles" : values["--at"] && !closes.length && !values["--only"] ? "at" : "close"}.png`;
+    const extra = `${to}-${mesh ?? (values["--at"] && !closes.length && !values["--only"] ? "at" : "close")}.png`;
     fs.writeFileSync(extra, (mesh ? png : shown)({ width, height: rows.reduce((n, r) => n + r.height, 0), rgb }));
     const what = strip ? `${extra}  six moments of ${values["--at"]}, from its start to its end` : extra;
     const each = strip && from && from.length > 1 ? (closes.length ? closes : [""]).flatMap((c) => values["--from"]!.split(",").map((side) => `${c ? `${c} from ` : ""}${side}`)) : closes;
