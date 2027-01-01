@@ -29,7 +29,7 @@ test("every copy of a card shares its one picture, in a finished file too, and t
   const [few, many] = [2, 40].map((n) => glb("m", partsOf(model(n), "m")).bytes) as [Uint8Array, Uint8Array];
   assert.equal(parsed(many).images.length, parsed(few).images.length);
   const cut = parsed(many).materials.filter((m) => m.alphaMode === "MASK");
-  assert.deepEqual(cut.map((m) => [m.name, m.doubleSided]), [["CatKit cards: leaves", true]]);
+  assert.deepEqual(cut.map((m) => [m.name, m.doubleSided]), [["Flesh cards: leaves", true]]);
   assert.equal(madeOf(model(2).tree).find((m) => m.cut)!.image, madeOf(card)[0]!.image);
   assert.ok(Buffer.from(many).equals(Buffer.from(glb("m", partsOf(model(40), "m")).bytes)), "the same bytes twice");
   const painted = paint({ card, post: box(1, 1, 1) }, () => "#ff0000", 64);

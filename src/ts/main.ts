@@ -45,7 +45,7 @@ if (!file || args.includes("--help")) {
   flesh convert bird.glb fly.fbx --clip fly --linear-colors   one clip with linear vertex colours for Unreal
   flesh chair.ts     writes chair.glb, and chair.png with the model from four sides
   flesh old.glb      shows and measures a finished model. Its picture goes into the folder you are in
-  flesh old.glb --facts  what CatKit's automatic checks need to know of a finished model, as JSON
+  flesh old.glb --facts  measurements of a finished model for automatic checks, as JSON
   flesh guide        how to make a model, and every word a script can use. Read it before the first one
   flesh guide moving how to move a Blender script
   flesh guide chair  a script to learn from. There are ${examples.join(", ")}

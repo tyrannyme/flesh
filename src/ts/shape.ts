@@ -279,8 +279,9 @@ export let drawn: (shape: Shape, how: { size: number; light: Point; shade: Color
 export let unlit: (shape: Shape) => Shape;
 /** Cards with the shade of where they hang, among each other and the rest of the model. `finish` asks for it. */
 export let crowned: (cards: Shape, rest?: Shape) => Shape;
-/** What games and checks know a material of cards by, before its own name. */
-const CARDS = "CatKit cards";
+const CARDS = "Flesh cards";
+/** The older prefix is part of the file format. Keep the material name as read. */
+export const isCardName = (name: string): boolean => name.startsWith(CARDS) || name.startsWith("CatKit cards");
 /** Whether a material shows a picture with gaps on a sheet. Such a picture stays as it is, and is shared by all that has it. */
 export const cutOut = (m: Material): boolean => Boolean(m.cut && m.image);
 /** The gaps in the pictures of some cards, for the kernel. */

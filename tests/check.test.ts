@@ -6,6 +6,7 @@ import { glb } from "../src/ts/glb.ts";
 import { ball, box, eye, join, material, mesh, moving, socket } from "../src/ts/index.ts";
 import { partsOf } from "../src/ts/script.ts";
 import { png } from "../src/ts/png.ts";
+import { read } from "../src/ts/read.ts";
 
 const notes = (model: object) => check(partsOf(model, "model")).notes;
 const base = box(1, 1, 1).stand();
@@ -30,7 +31,7 @@ test("a socket name belongs to the whole kit, including empty groups and carried
 
 test("a card needs both sides and a picture with holes, and a cutout must not blend like glass", () => {
   const board = base.paint(() => "#fff", 64);
-  const card = (alpha: number[], double = true, glass = 0, name = "CatKit cards: fern") => {
+  const card = (alpha: number[], double = true, glass = 0, name = "Flesh cards: fern") => {
     const rgb = Uint8Array.from(alpha.flatMap((a) => [255, 255, 255, a]));
     const image = { name: "fern", png: png({ width: alpha.length, height: 1, rgb }) };
     return material(name, "#fff", { image, cut: !glass, double, glass });
@@ -44,6 +45,21 @@ test("a card needs both sides and a picture with holes, and a cutout must not bl
   assert.ok(!said([0, 255]).some((s) => /invisible|no holes|glass|vanishes|no UVs/.test(s)));
   assert.deepEqual(said([0, 255], false, 0.6, "pane"), []);
   assert.deepEqual(said([255], false, 0, "patch").filter((s) => /no holes|vanishes/.test(s)), []);
+});
+
+test("old and new card names survive a round trip and group separated sheets together", () => {
+  const sheet = mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]]).uv(([x, y]) => [x, y]);
+  const image = { name: "leaf", png: png({ width: 1, height: 1, rgb: Uint8Array.of(90, 160, 55, 255) }) };
+  for (const name of ["CatKit cards: fern", "Flesh cards: fern", "painted panel"]) {
+    const cards = join(sheet, sheet.right(2)).of(material(name, "#fff", { image, cut: true, double: true }));
+    const file = glb("fern", partsOf({ cards }, "fern")).bytes;
+    const reopened = read(file);
+    const again = glb("fern", reopened).bytes;
+    const isCard = name !== "painted panel";
+    assert.deepEqual(facts(again).materials, [name]);
+    assert.equal(facts(again).parts, isCard ? 1 : 2);
+    assert.equal(check(reopened).notes.some((s) => s.includes("no holes")), isCard);
+  }
 });
 
 test("seams do not hide inside-out shells or make a two-sided shell show holes", () => {

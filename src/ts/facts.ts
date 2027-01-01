@@ -1,10 +1,11 @@
 import { call, COLOR, MATERIAL, maths, type Mesh, OBJECT, op, UV } from "./kernel.ts";
 import { pixelsOf, wrapping } from "./png.ts";
 import { imageOf, surfaces } from "./read.ts";
+import { isCardName } from "./shape.ts";
 
 type Three = [number, number, number];
 
-/** What CatKit's automatic checks judge, in the form it stores: metres, with Z up. */
+/** Measurements of a finished model in metres, with Z up. */
 export interface Facts {
   objects: { name: string; triangles: number; degenerate: number; degenerateAt?: Three; area: number; min: Three; max: Three }[];
   materials: string[];
@@ -97,7 +98,7 @@ export function facts(file: Uint8Array): Facts {
         factors.push(alpha, cutoff);
       }
     }
-    return [(m.doubleSided ? 1 : 0) + ((names[k] ?? "").startsWith("CatKit cards") ? 2 : 0) + (m.alphaMode === "BLEND" ? 4 : 0), index];
+    return [(m.doubleSided ? 1 : 0) + (isCardName(names[k] ?? "") ? 2 : 0) + (m.alphaMode === "BLEND" ? 4 : 0), index];
   });
   const images = new Map<number, Uint8Array>();
   const drawn = pictures.flatMap((texture) => {

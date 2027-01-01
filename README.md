@@ -124,7 +124,7 @@ For types in your editor, put this in the `tsconfig.json` beside your scripts, w
 
 Blender does far more, and it is the better tool for anyone who works with a mouse, sculpts, simulates or renders film. If its Python is what you use it for, Flesh may do the same job in a download under 3 MB.
 
-We measured one thing: how long a coding agent takes to make a model from the same short description, once with Flesh and once with Blender's Python. Each run was the first try, and each model went through the same automatic checks for game assets, those of [CatKit](https://github.com/tyrannyme/catkit).
+We measured one thing: how long a coding agent takes to make a model from the same short description, once with Flesh and once with Blender's Python. Each run was the first try, and each model went through the same automatic checks for game assets.
 
 | December 2026 | Flesh | Blender |
 |---|---|---|

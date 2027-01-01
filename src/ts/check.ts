@@ -10,7 +10,7 @@ import { pixelsOf, wrapping } from "./png.ts";
 import { handsIn } from "./hand.ts";
 import { hanging, pace, sliding } from "./slide.ts";
 import { NOWHERE, placed, times, type Matrix } from "./rig.ts";
-import { carried, cutOut, distance, form, join, materials, type Material, type Point, Shape } from "./shape.ts";
+import { carried, cutOut, distance, form, isCardName, join, materials, type Material, type Point, Shape } from "./shape.ts";
 
 export const flat = (parts: Part[], above = ""): { name: string; shape: Shape }[] =>
   parts.flatMap((p) => [...(p.shape ? [{ name: above + p.name, shape: p.shape }] : []), ...flat(p.parts, `${above}${p.name}.`)]);
@@ -72,7 +72,7 @@ function socketNotes(parts: Part[], motion?: Moving): string[] {
 /** Judge a cutout by the alpha that reaches the file, including the glass factor. A glass pane can be clear everywhere. */
 function cutoutNotes(m: Material, part: string): string[] {
   const blend = m.glass || m.pane;
-  if (!blend && !(m.cut && m.name.startsWith("CatKit cards"))) return [];
+  if (!blend && !(m.cut && isCardName(m.name))) return [];
   const name = `"${m.name || m.image?.name || "Glass"}" in ${part}`;
   const pixels = m.image && pixelsOf(m.image.png);
   const notes: string[] = [];
@@ -231,7 +231,7 @@ function apartBy(p: Flush): string {
   return `Move one ${+by.toFixed(by < 0.01 ? 4 : 3)} m or more in or out${p.lean < 0.5 ? "" : ", or let it end steeper there: a stroke of ink sinks its ends in"}.`;
 }
 
-/** Every two parts that flicker against each other, the worst first. The kernel's rule is that of CatKit's checks. */
+/** Every two parts that flicker against each other, the worst first. */
 function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
   const used = new Set(mesh.layers.find((l) => l.id === MATERIAL)?.data ?? [0]);
   const pictures = [...new Set([...used].flatMap((k) => materials[k]!.image ?? []))];
@@ -263,7 +263,7 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
       const [lean, gap, area] = [r.num(), r.num(), r.num()];
       const sizes = [[r.num(), r.num(), r.num()], [r.num(), r.num(), r.num()]];
       // A single object’s leaf cards form one mass in the finished file. Other cutouts can flicker.
-      if (same || (first === second && materials[first]!.name.startsWith("CatKit cards") && a === b)) continue;
+      if (same || (first === second && isCardName(materials[first]!.name) && a === b)) continue;
       const names = [all[a]!.name, all[b]!.name].sort() as [string, string];
       const known = pairs.get(names.join("\n")) ?? { a: names[0], b: names[1], points: 0, area: 0, most: -1, at, lean, half, gap, sizes };
       pairs.set(names.join("\n"), known);
@@ -271,8 +271,8 @@ function flush(all: { name: string; shape: Shape }[], mesh: Mesh): Flush[] {
       known.area += area;
       if (area > known.most) Object.assign(known, { most: area, at, lean, gap, sizes });
     }
-    // Fewer than three points, or less area than three of them stand for, is a sliver along an edge. Where the two lean, CatKit's checks
-    // sample the finished file a little differently and may find one more, so two are enough.
+    // Fewer than three points, or less area than three of them stand for, is a sliver along an edge. Where the two lean, the checks on the exported file
+    // sample a little differently and may find one more, so two are enough.
     const enough = (p: Flush) => (p.lean > 0.5 ? 2 : 3);
     return [...pairs.values()].filter((p) => p.points >= enough(p) || p.area > (half * 0.01) ** 2 * enough(p)).sort((p, q) => q.area - p.area);
   };
@@ -373,20 +373,20 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     for (const p of kit) {
       const y = under(p);
       if (y > low[1]! + touch && forms([p]).some(({ name }) => loose.has(name)))
-        ideas.push(`${p.name} begins ${n(y - low[1]!)} above the kit's lowest point. That is right with what sunk says, but the GLB doesn't store it, and CatKit takes ${p.name} for floating. For CatKit, list the parts that float in acceptance.separateParts.`);
+        ideas.push(`${p.name} begins ${n(y - low[1]!)} above the kit's lowest point. The GLB omits sunk, so Automodel takes ${p.name} for floating. List the parts that float in acceptance.separateParts.`);
     }
   }
   for (const { shape } of all) {
     const r = call(op.measure, [], [], [shape.mesh]);
     facts.push({ triangles: r.i[1]!, pieces: r.i[2]!, closed: !r.i[0] });
   }
-  // CatKit applies this budget to the whole file unless a pack or model declares its own.
+  // Automodel applies this budget to the whole file unless a pack or model declares its own.
   const triangles = facts.reduce((sum, part) => sum + part.triangles, 0);
   if (triangles > 25_000) {
     const largest = facts.reduce((best, p, i) => p.triangles > facts[best]!.triangles ? i : best, 0);
     const count = facts[largest]!.triangles;
     const target = Math.floor(count * 25_000 / triangles);
-    ideas.push(`${triangles.toLocaleString("en")} triangles are more than the 25,000 that CatKit allows by default. ${all[largest]!.name} has the most (${count.toLocaleString("en")}). Unless your budget is higher, use fewer sides${target >= 4 ? ` or try .simplify(${target}) on that part` : ""}.`);
+    ideas.push(`${triangles.toLocaleString("en")} triangles are more than the 25,000 that Automodel allows by default. ${all[largest]!.name} has the most (${count.toLocaleString("en")}). Unless your budget is higher, use fewer sides${target >= 4 ? ` or try .simplify(${target}) on that part` : ""}.`);
   }
   if (kit) ideas.unshift("The parts all stand apart, so this is taken for a kit. If it is one model, close the gaps.");
   if (!kit && all.length > 1) {
@@ -405,9 +405,9 @@ export function check(parts: Part[], handed = forms(parts).some(({ shape }) => h
     const groups = kit.map((p) => forms([p]));
     const seen = new Set<string>();
     for (const group of groups) notes.push(...faults(group, n, seen));
-    // CatKit measures the row as one model, and what is a gap follows its size. With one solid in each part there is no gap to look at.
+    // Automodel measures the row as one model, and what is a gap follows its size. With one solid in each part there is no gap to look at.
     const row = groups.some((g) => g.length > 1) || facts.some((f) => f.pieces > 1) ? flush(all, join(...all.map((p) => p.shape)).mesh).filter((p) => p.points >= 3 && !seen.has(pair(p))) : [];
-    for (const p of row.slice(0, 3)) ideas.push(`${oneplane(p)}. That is enough for a piece of its size, but CatKit measures the whole row as one model and refuses it. For CatKit: ${apartBy(p)}`);
+    for (const p of row.slice(0, 3)) ideas.push(`${oneplane(p)}. That is enough for a piece of its size, but Automodel measures the whole row as one model and refuses it. ${apartBy(p)}`);
     if (row.length > 3) ideas.push(`${row.length - 3} more ${row.length === 4 ? "pair lies" : "pairs lie"} as close, for a row of this size.`);
   } else notes.push(...faults(all, n));
   notes.push(...cardNotes(all, Math.hypot(...size), n));

@@ -1,8 +1,7 @@
 namespace flesh
 
-// What CatKit's automatic checks judge, measured from a finished model: which pieces touch, stand or hang, faces that share a plane,
-// slits, shells that look inward, edges with too many faces, and how well it sits on a grid. The rules are those of CatKit's
-// `catkit_check_facts` and the functions it uses. Lengths are compared to the model's radius, which is half its diagonal.
+// Measure which pieces touch, stand or hang, faces that share a plane, slits, shells that look inward,
+// edges with too many faces and how well the model sits on a grid. Compare lengths to half its diagonal.
 
 /// On faces: which object each belongs to.
 pub const OBJECT: i32 = 10

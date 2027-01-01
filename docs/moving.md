@@ -51,13 +51,13 @@ outside the square.
 | There | Here |
 | --- | --- |
 | cube, cylinder, cone, uv or ico sphere, torus | `box`, `drum`, `cone`, `ball`, `rock`, `ring` |
-| a profile turned around Z, `catkit_profile_mesh` | `lathe` |
-| a curve with a bevel depth, `catkit_sweep` | `tube` |
-| a loft through rings, `catkit_loft` | `loft` |
+| a helper that turns a profile around Z | `lathe` |
+| a curve with a bevel depth | `tube` |
+| a loft through rings | `loft` |
 | an outline pulled into depth, a solidified plane | `plate` |
 | a text object | `text` |
 | a mesh from vertices and faces | first ask what it is: mostly a `plate`, a `lathe` or a `loft`. Else `mesh(points, faces)` |
-| Bevel modifier, `catkit_soften` | `.round(radius)` |
+| Bevel modifier or a helper that rounds edges | `.round(radius)` |
 | Boolean modifier: difference, union, intersect | `.cut`, `.union`, `.keep` |
 | triangulate, measure area or signed volume | `.triangulate()`, `.measure()` |
 | Curve modifier, a patch shrunk onto a surface, nearest point | `.along(path)`, `.onto(shape, place)`, `shape.near(place)` |
@@ -74,12 +74,12 @@ outside the square.
 | a named material that a game recolours | `material(name, color)` and `.of(it)` |
 | material slots, material index on a polygon | `shape.materials`, `.ofFaces((p, face) => …)` |
 | a palette texture | `.of(atlas).uv(…)` to keep it, or `.color` with the same hex for plain colours |
-| `catkit_detail_material`, noise and bump nodes, baking | `.wood()` and the like, then `finish(model, wear)` |
-| painting by place, `catkit_paint_surface` | `.paint((p, here) => …, 1024)` |
+| material detail from noise and bump nodes, baking | `.wood()` and the like, then `finish(model, wear)` |
+| painting by place | `.paint((p, here) => …, 1024)` |
 | ambient occlusion baked into colours, dirt, edge wear | `finish` |
 | an armature, weights, keyframes | `moving(parts, { bones, clips })` |
 | `random.seed(3)` | `random(3)`: other numbers, so scattered things land elsewhere |
-| `catkit_center()` | `.stand()`, or build it around the middle |
+| a helper that centres a model on the ground | `.stand()`, or build it around the middle |
 
 ## What goes wrong
 

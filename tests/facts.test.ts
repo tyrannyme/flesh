@@ -132,7 +132,7 @@ test("what passes through, looks inward, leaves a slit or crowds an edge is foun
   assert.deepEqual(one(wall, { co: block([1, 1, 0.04], [1.02, 1.02, 0.06]) }).pairs!.map((p) => [p.crossing, p.distance]), [[false, 0]]);
   assert.deepEqual(one({ co: wall.co, order: [...CORNERS].reverse() }).inverted!.map((i) => [i.faces, i.inverted, i.open]), [[12, 12, undefined]]);
   assert.deepEqual(one({ co: wall.co, order: [...CORNERS.slice(6), 1, 0, 3, 2, 0, 3].slice(0, 33) }).inverted!.map((i) => [i.inverted, i.open]), [[1, true]]);
-  // Lines start a tenth of a millimetre off the edge, as CatKit has it.
+  // Lines start a tenth of a millimetre off the edge.
   assert.deepEqual(one(wall, { co: block([0, 2.04, 0], [2, 3, 0.1]) }).gaps!.map((g) => [g.parts.join(), g.width]), [["P0,P1", 0.0399]]);
   // A sheet that stands on an edge of the wall, and a triangle of no width on another, which is nothing.
   const fin = one({ co: [...wall.co, 0, 3, 0], order: [...CORNERS, 6, 2, 8, 0, 0, 1] });
@@ -144,7 +144,7 @@ test("nothing at all has facts too", () => {
   assert.deepEqual([f.objects, f.parts, f.grid.faces], [[], 0, 0]);
 });
 
-test("a build says what the facts would have CatKit refuse, and nothing of slivers and like colours", () => {
+test("a build says what the checks on the finished file would refuse, and nothing of slivers and like colours", () => {
   const body = box(1, 1, 1).color("#c33");
   const sign = box(0.4, 0.4, 0.4).at(0, 0, 0.3);
   const cases: [string, Record<string, Shape>, boolean][] = [

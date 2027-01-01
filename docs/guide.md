@@ -1090,5 +1090,5 @@ Without clips, too, `door.follow("hut")` and `socket([0, 1, 0]).follow("hut")` h
 - **No tangents.** Engines work them out when they load the file.
 - **Clips** by name. `loop: true` is in the clip's `extras` as `loop`, for glTF has no word of its own for it: read it there, or turn looping on in the engine.
 - **Places** made with `socket([x, y, z], [facing])` are empty nodes: export them under a name such as `socket_muzzle`, and `.follow("barrel")` hangs one on a part or a bone.
-  Write the names in small letters, each once in the whole file, also in a kit, with a side at the end: `socket_steam_L`, `socket_curve_in`. CatKit refuses others.
+  Write the names in small letters, each once in the whole file, also in a kit, with a side at the end: `socket_steam_L`, `socket_curve_in`. Automodel checks these names.
 - **No collision shapes and no simpler versions for far away.** Export a second, plain model from the same script if you need one: `{ hull: box(1, 2, 1) }`, or `shape.simplify(300)`.

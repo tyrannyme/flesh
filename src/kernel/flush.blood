@@ -1,7 +1,7 @@
 namespace flesh
 
 // Two surfaces in one place, which flicker where a game draws them: faces of two pieces that lie in one plane, look the same way and show.
-// The rule is that of CatKit's automatic checks, for its facts and for what a build says of a model.
+// Use the same rule for a finished file and for a model being built.
 
 /// How things look. For a `whole` check of a model as it is made, colours are light, not yet as pictures store them, and the area that two
 /// faces share counts as well as the points found in an even spread, because large faces have few of those.
